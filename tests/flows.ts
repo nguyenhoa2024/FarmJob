@@ -247,13 +247,23 @@ const flows: Flow[] = [
     await s.admin("POST", "/users", { username: "while.frozen", password: "first-password-1", role: "viewer" }); await other.locator("main").getByText("while.frozen", { exact: true }).first().waitFor({ timeout: 5000 });
     await cdp.send("Debugger.resume"); await cdp.send("Debugger.disable"); await live(v.page); await v.page.locator("main").getByText("while.frozen", { exact: true }).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
   }],
+  ["another user signs in elsewhere in the browser: an old tab gets none of their events", "restart2" as "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^403 GET .*\/stream$/); await v.login("viewer"); await live(v.page); const old = await v.ctx.newPage(); await old.goto(s.url + "/#/overview"); await live(old);
+    const cdp = await v.ctx.newCDPSession(old); await cdp.send("Debugger.enable"); await cdp.send("Debugger.pause"); // sleeps through the change
+    await button(v.page, /^Sign out$/).click(); await v.login("admin5"); await live(v.page);
+    const statuses: number[] = []; old.on("response", (r) => { if (r.url().endsWith("/api/v1/stream")) statuses.push(r.status()); }); await cdp.send("Debugger.resume"); await cdp.send("Debugger.disable");
+    await until("the old tab follows the new session", async () => (await old.locator("body").innerText()).includes("admin5")); await live(old); assert.ok(statuses.slice(0, -1).every((x) => x === 403 || x === 401) , statuses.join()); await v.ctx.close();
+  }],
   ["users and enrollment codes: pages come from the server", "devices2" as "devices", async (s) => {
     const v = await visitor(s), main = v.page.locator("main"); await v.login("admin4"); await live(v.page); const asked: string[] = []; v.page.on("request", (r) => { const u = new URL(r.url()); if (/\/(users|enrollment-codes)$/.test(u.pathname) && r.method() === "GET") asked.push(u.search); });
     const have = (await s.admin("GET", "/users")).total; for (let i = have; i < 50; i++) await s.admin("POST", "/users", { username: `page.user${i}`, password: "first-password-1", role: "viewer" });
     const rows = () => main.locator("tbody tr").filter({ visible: true }).count(), names = () => main.locator("tbody tr td:first-child").allInnerTexts(), next = () => button(main, /^Next/).click();
     await v.go("/users"); await until("25 rows", async () => (await rows()) === 25); const one = await names(); await next(); await until("other rows", async () => (await rows()) === 25 && (await names())[0] !== one[0]); assert.equal((await names()).filter((n) => one.includes(n)).length, 0);
-    // the new user opens page 3, where it is the only row
-    await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-username").fill("page.last"); await v.page.locator("#new-user-password").fill("first-password-1"); await dialog(v.page).locator('button[type="submit"]').click(); await until("page 3", async () => (await names()).join().includes("page.last") && (await rows()) === 1);
+    // while page 1 loads, the rows of page 2 cannot be changed, not even with the keyboard
+    await v.page.route("**/api/v1/users?page=1&**", async (r) => { await new Promise((x) => setTimeout(x, 800)); await r.continue(); }); await button(main, /^Previous/).click(); await until("old rows are disabled", () => main.locator("tbody select").first().isDisabled(), 700); assert.notEqual((await names())[0], one[0]); await until("page 1", async () => (await names())[0] === one[0]); assert.ok(await main.locator("tbody select").first().isEnabled()); await v.page.unroute("**/api/v1/users?page=1&**"); await next(); await until("page 2", async () => (await names())[0] !== one[0]);
+    // another admin adds one first; the new user is still shown, on page 1
+    await s.admin("POST", "/users", { username: "page.other", password: "first-password-1", role: "viewer" });
+    await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-username").fill("page.last"); await v.page.locator("#new-user-password").fill("first-password-1"); await dialog(v.page).locator('button[type="submit"]').click(); await until("new user first", async () => (await names())[0]!.includes("page.last") && (await rows()) === 25);
     await v.go("/enrollment-codes"); await until("25 codes", async () => (await rows()) === 25); const before = (await names())[0]; await next(); await until("the rest", async () => (await names())[0] !== before && (await rows()) === Math.min(25, (await s.admin("GET", "/enrollment-codes")).total - 25));
     await v.page.locator("#enroll-label").fill("made on page two"); await main.locator('form button[type="submit"]').click(); await until("back on page 1", async () => (await names()).includes("made on page two") && (await rows()) === 25);
     assert.ok(asked.length && asked.every((q) => /page=\d+&page_size=25/.test(q)), asked.join()); v.check(); await v.ctx.close();

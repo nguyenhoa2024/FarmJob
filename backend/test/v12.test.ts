@@ -27,8 +27,7 @@ for (const list of ['users', 'enrollment-codes']) test(list + ' are paged by the
   const names = Array.from({ length: 59 }, (_, i) => 'item' + String(i).padStart(2, '0'))
   if (list === 'users') names.forEach(n => user(n, 'viewer'))
   else names.forEach(n => app.store.run('insert into codes values(?,?,?,?,?,?,null,null)', randomUUID(), 'digest-' + n, n, admin, iso(1), iso(2)))
-  // users: oldest first. codes: newest first.
-  const all = list === 'users' ? ['admin', ...names] : names.toReversed()
+  const all = list === 'users' ? [...names.toReversed(), 'admin'] : names.toReversed()
   const key = list === 'users' ? 'username' : 'label'
   const first = await get('/' + list, headers)
   assert.deepEqual([first.body.page, first.body.page_size, first.body.total, first.body.items.length], [1, 25, all.length, 25])
@@ -57,5 +56,9 @@ test('streams are limited per session and per user', async t => {
   for (const s of sessions.slice(1, 4)) for (let i = 0; i < 4; i++) assert.equal(await open(s), 200)
   assert.equal(app.streamCount(), 16)
   assert.equal(await open(sessions[4]), 429)
-  assert.equal(await open(login(user('bob', 'viewer'))), 200)
+  const bob = login(user('bob', 'viewer'))
+  assert.equal(await open(bob), 200)
+  // the cookie changed under a tab that still belongs to the old session
+  assert.equal(await open({ ...bob, 'x-csrf-token': sessions[0]['x-csrf-token'] }), 403)
+  assert.equal(await open({ cookie: bob.cookie }), 200)
 })

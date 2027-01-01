@@ -189,6 +189,17 @@ describe('SharedSse', () => {
     expect(list.map((t) => t.seen)).toEqual([[4], [4]]);
   });
 
+  it('reconnects when the connection stays open but goes silent', async () => {
+    const { list, srv } = tabs(2);
+    for (const t of list) t.sse.start();
+    await settle();
+    await settle(55_000); // a dead connection: nothing arrives, nothing closes
+    expect(srv.total()).toBe(2);
+    expect(srv.count()).toBe(1);
+    expect(list.map((t) => t.state)).toEqual(['connected', 'connected']);
+    expect(list.every((t) => t.reloads > 0)).toBe(true);
+  });
+
   it('keeps sessions apart', async () => {
     const b = browser();
     const one = tabs(1, 'one', b);

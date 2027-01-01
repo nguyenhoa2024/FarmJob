@@ -28,7 +28,13 @@ done
 conf=$home/config/backend.env
 if [[ -e $conf || -L $conf ]]; then
   [[ -f $conf && ! -L $conf && -O $conf ]] || fail "backend.env must be a regular file you own"
-  set -a; . "$conf"; set +a
+  # Read like systemd reads it: plain NAME=value lines, never run as shell code.
+  while IFS= read -r l || [[ -n $l ]]; do
+    [[ -n ${l//[[:space:]]/} && $l != \#* ]] || continue
+    [[ $l =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || fail "backend.env: not a NAME=value line: ${l%%=*}"
+    k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}; [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]] && v=${BASH_REMATCH[1]}
+    [[ $k != PATH && $k != LD_* && $k != BASH_* ]] || fail "backend.env must not set $k"; export "$k=$v"
+  done <"$conf"
 fi
 export DB_PATH=${DB_PATH:-$home/data/devices.db} BACKUP_DIR=${BACKUP_DIR:-$home/backups}
 release_dir() { # prints the release path after checking that it is a real directory in releases/

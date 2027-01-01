@@ -10,6 +10,9 @@ import type {
 
 export interface SseClientOptions {
   url?: string;
+  headers?: Record<string, string>;
+  /** The server sends something at least every 15 s. Without it the connection is dead, even if it is open. */
+  silenceMs?: number;
   throttleMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -66,6 +69,8 @@ export function parseRetryAfterMs(
 
 export class SseClient {
   private readonly url: string;
+  private readonly headers: Record<string, string>;
+  private readonly silenceMs: number;
   private readonly throttleMs: number;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
@@ -97,6 +102,8 @@ export class SseClient {
   private reconnectTimer: unknown = null;
   private flushTimer: unknown = null;
   private pollTimer: unknown = null;
+  private silenceTimer: unknown = null;
+  private lastByteAt = 0;
 
   private pendingDevices = new Map<string, Device>();
   private pendingAlerts = new Map<string, Alert>();
@@ -106,6 +113,8 @@ export class SseClient {
 
   constructor(opts: SseClientOptions = {}) {
     this.url = opts.url ?? '/api/v1/stream';
+    this.headers = opts.headers ?? {};
+    this.silenceMs = opts.silenceMs ?? 40_000;
     this.throttleMs = opts.throttleMs ?? 150;
     this.baseBackoffMs = opts.baseBackoffMs ?? 500;
     this.maxBackoffMs = opts.maxBackoffMs ?? 15_000;
@@ -249,7 +258,7 @@ export class SseClient {
     try {
       response = await this.fetchFn(this.url, {
         method: 'GET',
-        headers: { Accept: 'text/event-stream' },
+        headers: { ...this.headers, Accept: 'text/event-stream' },
         credentials: 'same-origin',
         cache: 'no-store',
         signal: ctrl.signal,
@@ -304,6 +313,8 @@ export class SseClient {
       this.onReconnected?.();
     }
 
+    this.lastByteAt = Date.now();
+    this.watchSilence(gen);
     try {
       await this.consumeStream(response.body, gen);
     } catch {
@@ -341,6 +352,7 @@ export class SseClient {
       while (this.active && gen === this.connectionGeneration) {
         const { value, done } = await reader.read();
         if (done) break;
+        this.lastByteAt = Date.now();
         buffer += decoder.decode(value, { stream: true });
 
         let nlIdx = buffer.indexOf('\n');
@@ -402,6 +414,16 @@ export class SseClient {
         // Ignore unframed payloads
       }
     }
+  }
+
+  private watchSilence(gen: number): void {
+    if (this.silenceTimer !== null) this.clearTimer(this.silenceTimer);
+    this.silenceTimer = this.setTimer(() => {
+      this.silenceTimer = null;
+      if (!this.active || gen !== this.connectionGeneration || this.state !== 'connected') return;
+      if (Date.now() - this.lastByteAt >= this.silenceMs) this.handleNormalFailure(gen);
+      else this.watchSilence(gen);
+    }, this.silenceMs / 4);
   }
 
   private handleNormalFailure(gen: number): void {
@@ -527,6 +549,10 @@ export class SseClient {
   }
 
   private clearTimers(): void {
+    if (this.silenceTimer !== null) {
+      this.clearTimer(this.silenceTimer);
+      this.silenceTimer = null;
+    }
     if (this.reconnectTimer !== null) {
       this.clearTimer(this.reconnectTimer);
       this.reconnectTimer = null;

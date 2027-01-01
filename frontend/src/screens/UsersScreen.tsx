@@ -118,10 +118,9 @@ export function UsersScreen() {
         password: newPassword,
         role: newRole,
       });
-      // the newest user is last: go there, or reload when already there
-      const last = Math.ceil((total + 1) / PAGE_SIZE);
-      if (last === page) reload(true);
-      else setPage(last);
+      // the newest user is first
+      if (page === 1) reload(true);
+      else setPage(1);
       setCreateOpen(false);
       setNewUsername('');
       setNewPassword('');
@@ -244,7 +243,7 @@ export function UsersScreen() {
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="users-mobile-list">
             {users.map((u) => {
               const isSelf = session?.user.id === u.id;
-              const busy = busyUserId === u.id;
+              const busy = busyUserId === u.id || !ready; // rows of the previous page are only shown
               return (
                 <div key={u.id} className="p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -348,7 +347,7 @@ export function UsersScreen() {
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {users.map((u) => {
                   const isSelf = session?.user.id === u.id;
-                  const busy = busyUserId === u.id;
+                  const busy = busyUserId === u.id || !ready; // rows of the previous page are only shown
                   return (
                     <tr key={u.id} className="hover:bg-[var(--bg-hover)]">
                       <td className="px-4 py-2.5 whitespace-nowrap font-medium text-[var(--fg-primary)]">

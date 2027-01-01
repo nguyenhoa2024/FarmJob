@@ -134,7 +134,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     logout: (sid: Value) => namedRun('logout', 'delete from sessions where hash=?', sid),
     changePassword: (digest: Value, id: Value) => namedRun('changePassword', 'update users set password=? where id=?', digest, id),
     expireOthers: (id: Value, sid: Value) => namedRun('expireOthers', 'delete from sessions where user_id=? and hash<>?', id, sid),
-    users: (q: Row) => page('users', [], [], 'rowid', q),
+    users: (q: Row) => page('users', [], [], 'rowid desc', q),
     usernameExists: (username: Value) => namedOne('usernameExists', 'select id from users where username=?', username),
     user: (id: Value) => namedOne('user', 'select * from users where id=?', id),
     editUser: (role: Value, disabled: Value, digest: Value, id: Value) => namedRun('editUser', 'update users set role=?,disabled=?,password=? where id=?', role, disabled, digest, id),

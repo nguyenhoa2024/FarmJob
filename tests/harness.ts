@@ -11,7 +11,7 @@ export const frontend = process.env.FRONTEND_DIR ?? join(root, "frontend");
 export type Api = (method: string, path: string, body?: unknown) => Promise<any>;
 const json = { "content-type": "application/json" };
 
-export async function startStack(o: { devices: boolean; synthetic?: number; quiet?: boolean }) {
+export async function startStack(o: { devices: boolean; synthetic?: number; quiet?: boolean; inspect?: boolean }) {
   const tmp = scratch(), dir = tmp.dir;
   const port = await new Promise<number>((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
   const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(frontend, "dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: o.quiet ? "3600" : "2", LOG_LEVEL: "warn", DISK_PATH: root };
@@ -19,7 +19,7 @@ export async function startStack(o: { devices: boolean; synthetic?: number; quie
   const cwd = join(root, "backend"), log: string[] = [];
   let proc: ChildProcess | undefined;
   const start = async () => {
-    proc = spawn(process.execPath, ["src/main.ts"], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    proc = spawn(process.execPath, [...(o.inspect ? ["--inspect=127.0.0.1:0"] : []), "src/main.ts"], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     for (const s of [proc.stdout!, proc.stderr!]) s.on("data", (x) => log.push(String(x)));
     for (let i = 0; i < 100; i++) { try { if ((await fetch(api + "/health/ready")).ok) { tmp.own("e2e.db"); return; } } catch { /* starting */ } await sleep(100); }
     throw new Error("backend did not start: " + log.join(""));

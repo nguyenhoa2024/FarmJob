@@ -143,6 +143,9 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             fail(503, 'NOT_READY')
           }
           if (path === '/stream') {
+            // A tab may still show a session that another tab has replaced. Its stream must not carry the new user's events.
+            const expected = req.headers['x-csrf-token']
+            if (expected !== undefined && !equal(String(expected), hash('csrf:' + raw))) fail(403, 'CSRF')
             // A session is one browser, which allows 6 connections per host. More streams would leave none for requests.
             const own = [...streams].filter(s => s.id === auth.id)
             if (own.length >= 16 || own.filter(s => s.sid === sid).length >= 4) { res.header('Retry-After', 15); fail(429, 'RATE_LIMITED') }

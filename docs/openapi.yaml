@@ -112,7 +112,7 @@ paths:
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/SettingsPatch'}}}}
       responses: {'200': {description: Settings}}
   /users:
-    get: {summary: 'admin. Oldest first.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: User[], page, page_size, total}'}}}
+    get: {summary: 'admin. Newest first.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: User[], page, page_size, total}'}}}
     post: {summary: 'admin. 409 USERNAME_TAKEN', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password, role], properties: {username: {type: string, pattern: '^[a-z0-9._-]{3,32}$'}, password: {type: string, minLength: 10, maxLength: 200}, role: {$ref: '#/components/schemas/Role'}}}}}}, responses: {'201': {description: User}}}
   /users/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -125,8 +125,9 @@ paths:
         Events (data is JSON): device.updated = Device; alert.updated = Alert; activity.created = Activity;
         metrics.sample = MetricSample; overview.changed = Overview (at most 1 per second).
         No replay: clients refetch visible data after every reconnect.
+        A client that sends X-CSRF-Token gets 403 CSRF when the cookie belongs to another session by now.
         At most 4 streams per session and 16 per user, else 429 RATE_LIMITED with Retry-After. The website shares one stream between all tabs.
-      responses: {'200': {description: stream}, '429': {$ref: '#/components/responses/Error'}}
+      responses: {'200': {description: stream}, '403': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: fj_session}

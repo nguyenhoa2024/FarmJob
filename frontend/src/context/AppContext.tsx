@@ -244,6 +244,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const client = new SharedSse(session.csrf_token, {
       url: '/api/v1/stream',
+      headers: { 'X-CSRF-Token': session.csrf_token },
       throttleMs: 150,
       onStateChange: (nextState) => {
         setSseState(nextState);

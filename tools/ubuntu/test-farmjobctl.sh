@@ -80,6 +80,6 @@ ok "keeps the directory and names the file when something else wrote there"
 name=$(MODE=ok "$rel" release); [[ $(left) == 3 && -s $home/build/releases/$name/web/index.html ]] || bad "good build"; ok "good build publishes and removes its work directory"
 printf 'PORT=1\nSTATIC_DIR=web\nCOORDINATOR_DB_PATH=/x\n' >"$home/config/backend.env"; chmod 644 "$home/config/backend.env"; sum() { find "$home" -xdev -printf '%p %s %T@\n' | sort | sha256sum; }; was=$(sum)
 if out=$("$ctl" check); then bad "check passed a bad setup"; fi; [[ $out == *"FAIL  backend.env must have mode 600"* && $out == *"FAIL  STATIC_DIR"* && $out == *"ok    port 1 is free"* && $out == *"ok    active release"* && $(sum) == "$was" ]] || bad "check: $out"
-sed -i 's|^STATIC_DIR=.*|STATIC_DIR=/web|' "$home/config/backend.env"; chmod 600 "$home/config/backend.env"; "$ctl" check >/dev/null || bad "check refuses a good setup"; ok "check reports what is missing and changes nothing"
+sed -i 's|^STATIC_DIR=.*|STATIC_DIR=/web|' "$home/config/backend.env"; chmod 600 "$home/config/backend.env"; echo 'LOG_LEVEL=$(touch "$FARMJOB_HOME/ran")`touch "$FARMJOB_HOME/ran"`' >>"$home/config/backend.env"; "$ctl" check >/dev/null || bad "check refuses a good setup: $("$ctl" check)"; [[ ! -e $home/ran ]] || bad "check ran code from backend.env"; ok "check reports what is missing and changes nothing"
 [[ $n == 17 ]] || bad "only $n checks ran"
 echo "$n checks passed"
