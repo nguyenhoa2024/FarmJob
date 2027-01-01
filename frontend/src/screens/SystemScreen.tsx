@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { buildRoute } from '../lib/router.ts';
@@ -14,6 +15,7 @@ import {
 import { IconRefresh } from '../components/icons.tsx';
 
 const RANGES: MetricRange[] = ['1h', '6h', '24h', '7d'];
+const RANGE_HOURS: Record<MetricRange, number> = { '1h': 1, '6h': 6, '24h': 24, '7d': 168 };
 
 export function SystemScreen() {
   const {
@@ -24,8 +26,6 @@ export function SystemScreen() {
     fmtShortTime,
     fmtShortDateTime,
     fmtDateTime,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const rangeRaw = route.query.get('range') ?? '1h';
@@ -35,48 +35,25 @@ export function SystemScreen() {
 
   const [current, setCurrent] = useState<MetricSample | null>(null);
   const [samples, setSamples] = useState<MetricSample[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
 
-  const loadMetrics = useCallback(
-    async (silent = false, signal?: AbortSignal) => {
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getSystemMetrics(rangeParam, signal);
-        setCurrent(res.current);
-        setSamples(res.items);
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
+  const fetchRange = useCallback(
+    (signal: AbortSignal) => apiClient.getSystemMetrics(rangeParam, signal),
     [rangeParam],
   );
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void loadMetrics(false, ctrl.signal);
-    return () => ctrl.abort();
-  }, [loadMetrics]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadMetrics(true);
-    });
-  }, [subscribeSseReconnect, loadMetrics]);
-
-  useEffect(() => {
-    return subscribeSseBatch((patch) => {
-      if (!patch.metricsSample) return;
-      const sample = patch.metricsSample;
-      setCurrent(sample);
-      setSamples((prev) => [...prev, sample].slice(-720));
-    });
-  }, [subscribeSseBatch]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchRange,
+    (res) => {
+      setCurrent(res.current);
+      setSamples(res.items);
+    },
+    (patch) => {
+      if (!patch.metricsSample) return null;
+      setCurrent(patch.metricsSample);
+      // The server averages the range into 720 points: a new one appears once per bucket.
+      return (RANGE_HOURS[rangeParam] * 3_600_000) / 720;
+    },
+  );
 
   const formatX = rangeParam === '7d' ? fmtShortDateTime : fmtShortTime;
 
@@ -127,7 +104,7 @@ export function SystemScreen() {
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="group"
-            aria-label="Time range"
+            aria-label={t('system.range')}
             className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5"
           >
             {RANGES.map((r) => {
@@ -152,7 +129,7 @@ export function SystemScreen() {
             })}
           </div>
 
-          <Button onClick={() => void loadMetrics(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
@@ -164,7 +141,7 @@ export function SystemScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadMetrics(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 

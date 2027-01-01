@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canAckAlerts } from '../lib/permissions.ts';
@@ -28,8 +29,6 @@ export function AlertsScreen() {
     tError,
     fmtDateTime,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const isMobile = useIsMobileLayout();
@@ -53,8 +52,6 @@ export function AlertsScreen() {
 
   const [items, setItems] = useState<Alert[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [ackingId, setAckingId] = useState<string | null>(null);
 
   const updateUrl = useCallback(
@@ -84,57 +81,35 @@ export function AlertsScreen() {
     [stateParam, typeParam, pageParam, pageSizeParam, navigate],
   );
 
-  const fetchAlerts = useCallback(
-    async (silent = false, signal?: AbortSignal) => {
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getAlerts(
-          {
-            state: stateParam || undefined,
-            type: typeParam || undefined,
-            page: pageParam,
-            page_size: pageSizeParam,
-          },
-          signal,
-        );
-        setItems(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
+  const fetchPage = useCallback(
+    (signal: AbortSignal) =>
+      apiClient.getAlerts(
+        {
+          state: stateParam || undefined,
+          type: typeParam || undefined,
+          page: pageParam,
+          page_size: pageSizeParam,
+        },
+        signal,
+      ),
     [stateParam, typeParam, pageParam, pageSizeParam],
   );
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void fetchAlerts(false, ctrl.signal);
-    return () => ctrl.abort();
-  }, [fetchAlerts]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void fetchAlerts(true);
-    });
-  }, [subscribeSseReconnect, fetchAlerts]);
-
-  useEffect(() => {
-    return subscribeSseBatch((patch) => {
-      if (patch.alerts.size === 0) return;
-      setItems((prev) => prev.map((row) => patch.alerts.get(row.id) ?? row));
-    });
-  }, [subscribeSseBatch]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchPage,
+    (res) => {
+      setItems(res.items);
+      setTotal(res.total);
+    },
+    (patch) => (patch.alerts.size > 0 ? 300 : null),
+  );
 
   const handleAck = async (id: string) => {
     setAckingId(id);
     try {
       const updated = await apiClient.ackAlert(id);
       setItems((prev) => prev.map((row) => (row.id === id ? updated : row)));
+      reload(true);
       pushToast({ kind: 'success', message: t('alerts.ackedToast') });
     } catch (err) {
       pushToast({
@@ -160,7 +135,7 @@ export function AlertsScreen() {
           <h1 className="text-lg font-semibold tracking-tight">{t('alerts.title')}</h1>
           <p className="text-[13px] text-[var(--fg-muted)]">{t('alerts.subtitle')}</p>
         </div>
-        <Button onClick={() => void fetchAlerts(false)} className="self-start sm:self-auto">
+        <Button onClick={() => reload()} className="self-start sm:self-auto">
           <IconRefresh width={14} height={14} />
           <span>{t('common.refresh')}</span>
         </Button>
@@ -217,7 +192,7 @@ export function AlertsScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void fetchAlerts(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 

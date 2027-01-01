@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canAckAlerts, isAdmin } from '../lib/permissions.ts';
@@ -36,8 +37,6 @@ export function OverviewScreen() {
     fmtRelative,
     fmtDateTime,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const adminRole = isAdmin(session?.user.role);
@@ -48,90 +47,37 @@ export function OverviewScreen() {
   const [openAlerts, setOpenAlerts] = useState<Alert[]>([]);
   const [recentActivity, setRecentActivity] = useState<Activity[]>([]);
   const [latestBackup, setLatestBackup] = useState<Backup | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [ackingId, setAckingId] = useState<string | null>(null);
 
-  const loadData = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const [ov, metricsRes, alertsRes, activityRes, backupsRes] =
-          await Promise.all([
-            apiClient.getOverview(),
-            apiClient.getSystemMetrics('1h'),
-            apiClient.getAlerts({ state: 'OPEN', page: 1, page_size: 6 }),
-            apiClient.getActivity({ page: 1, page_size: 6 }),
-            adminRole
-              ? apiClient.getBackups().catch(() => ({ items: [] as Backup[] }))
-              : Promise.resolve({ items: [] as Backup[] }),
-          ]);
-        setOverview(ov);
-        setRecentMetrics(metricsRes.items);
-        setOpenAlerts(alertsRes.items);
-        setRecentActivity(activityRes.items);
-        setLatestBackup(backupsRes.items[0] ?? null);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
+  const fetchAll = useCallback(
+    (signal: AbortSignal) =>
+      Promise.all([
+        apiClient.getOverview(signal),
+        apiClient.getSystemMetrics('1h', signal),
+        apiClient.getAlerts({ state: 'OPEN', page: 1, page_size: 6 }, signal),
+        apiClient.getActivity({ page: 1, page_size: 6 }, signal),
+        adminRole ? apiClient.getBackups(signal) : Promise.resolve({ items: [] as Backup[] }),
+      ]),
     [adminRole],
   );
-
-  useEffect(() => {
-    void loadData(false);
-  }, [loadData]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadData(true);
-    });
-  }, [subscribeSseReconnect, loadData]);
-
-  useEffect(() => {
-    return subscribeSseBatch((patch) => {
-      if (patch.overview) {
-        setOverview(patch.overview);
-      } else if (patch.metricsSample) {
-        const sample = patch.metricsSample;
-        setOverview((prev) => (prev ? { ...prev, metrics: sample } : prev));
-      }
-
-      if (patch.metricsSample) {
-        const sample = patch.metricsSample;
-        setRecentMetrics((prev) => [...prev, sample].slice(-120));
-      }
-
-      if (patch.alerts.size > 0) {
-        setOpenAlerts((prev) => {
-          const map = new Map(prev.map((a) => [a.id, a]));
-          for (const updated of patch.alerts.values()) {
-            if (updated.state === 'OPEN') {
-              map.set(updated.id, updated);
-            } else {
-              map.delete(updated.id);
-            }
-          }
-          return Array.from(map.values())
-            .sort((a, b) => b.opened_at.localeCompare(a.opened_at))
-            .slice(0, 6);
-        });
-      }
-
-      if (patch.activities.length > 0) {
-        setRecentActivity((prev) => {
-          const seen = new Set(prev.map((x) => x.id));
-          const fresh = patch.activities.filter((x) => !seen.has(x.id));
-          if (fresh.length === 0) return prev;
-          return [...fresh.reverse(), ...prev].slice(0, 6);
-        });
-      }
-    });
-  }, [subscribeSseBatch]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchAll,
+    ([ov, metricsRes, alertsRes, activityRes, backupsRes]) => {
+      setOverview(ov);
+      setRecentMetrics(metricsRes.items);
+      setOpenAlerts(alertsRes.items);
+      setRecentActivity(activityRes.items);
+      setLatestBackup(backupsRes.items[0] ?? null);
+    },
+    (patch) => {
+      const sample = patch.metricsSample;
+      if (patch.overview) setOverview(patch.overview);
+      else if (sample) setOverview((prev) => (prev ? { ...prev, metrics: sample } : prev));
+      if (patch.alerts.size > 0) return 300;
+      return sample || patch.activities.length > 0 ? 5000 : null;
+    },
+  );
 
   const handleAck = async (alertId: string) => {
     setAckingId(alertId);
@@ -191,7 +137,7 @@ export function OverviewScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadData(false)}
+          onRetry={() => reload()}
         />
       </div>
     );
@@ -386,7 +332,7 @@ export function OverviewScreen() {
               {t('overview.subtitleServer')}
             </p>
           </div>
-          <Button onClick={() => void loadData(false)} className="self-start sm:self-auto">
+          <Button onClick={() => reload()} className="self-start sm:self-auto">
             <IconRefresh width={14} height={14} />
             <span>{t('common.refresh')}</span>
           </Button>
@@ -678,7 +624,7 @@ export function OverviewScreen() {
             {t('overview.subtitleWithDevices')}
           </p>
         </div>
-        <Button onClick={() => void loadData(false)} className="self-start sm:self-auto">
+        <Button onClick={() => reload()} className="self-start sm:self-auto">
           <IconRefresh width={14} height={14} />
           <span>{t('common.refresh')}</span>
         </Button>

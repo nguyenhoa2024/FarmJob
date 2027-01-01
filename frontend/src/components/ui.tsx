@@ -1,3 +1,4 @@
+import { useApp } from '../context/AppContext.tsx';
 import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   IconCheck,
@@ -296,6 +297,7 @@ export function Pagination({
   onPageSizeChange?: (nextSize: number) => void;
 }) {
   const totalPages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
+  const { t } = useApp();
   const canPrev = page > 1;
   const canNext = page < totalPages;
 
@@ -305,7 +307,7 @@ export function Pagination({
         <span className="text-[13px] text-[var(--fg-secondary)]">{summaryText}</span>
         {onPageSizeChange && perPageFormatter ? (
           <select
-            aria-label="Page size"
+            aria-label={t('pagination.size')}
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
             className="min-h-10 lg:min-h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 pr-7 text-[13px] text-[var(--fg-primary)]"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportDevices, canSeeDeviceIp } from '../lib/permissions.ts';
@@ -113,8 +114,6 @@ export function DevicesScreen() {
     fmtRelative,
     fmtDateTime,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const isMobile = useIsMobileLayout();
@@ -149,8 +148,6 @@ export function DevicesScreen() {
 
   const [items, setItems] = useState<Device[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [exporting, setExporting] = useState(false);
 
   const [visibleCols, setVisibleCols] = useState<Set<OptionalColumnKey>>(() =>
@@ -221,78 +218,41 @@ export function DevicesScreen() {
     return () => window.clearTimeout(handle);
   }, [devicesEnabled, searchInput, qParam, updateUrlParams]);
 
-  const fetchDevices = useCallback(
-    async (silent = false, signal?: AbortSignal) => {
-      if (!devicesEnabled) return;
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getDevices(
-          {
-            q: qParam || undefined,
-            approval: approvalParam || undefined,
-            status: statusParam || undefined,
-            outdated: outdatedParam,
-            sort: sortParam,
-            order: orderParam,
-            page: pageParam,
-            page_size: pageSizeParam,
-          },
-          signal,
-        );
-        setItems(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [
-      devicesEnabled,
-      qParam,
-      approvalParam,
-      statusParam,
-      outdatedParam,
-      sortParam,
-      orderParam,
-      pageParam,
-      pageSizeParam,
-    ],
+  const fetchPage = useCallback(
+    (signal: AbortSignal) =>
+      apiClient.getDevices(
+        {
+          q: qParam || undefined,
+          approval: approvalParam || undefined,
+          status: statusParam || undefined,
+          outdated: outdatedParam,
+          sort: sortParam,
+          order: orderParam,
+          page: pageParam,
+          page_size: pageSizeParam,
+        },
+        signal,
+      ),
+    [qParam, approvalParam, statusParam, outdatedParam, sortParam, orderParam, pageParam, pageSizeParam],
   );
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    const ctrl = new AbortController();
-    void fetchDevices(false, ctrl.signal);
-    return () => ctrl.abort();
-  }, [devicesEnabled, fetchDevices]);
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    return subscribeSseReconnect(() => {
-      void fetchDevices(true);
-    });
-  }, [devicesEnabled, subscribeSseReconnect, fetchDevices]);
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    return subscribeSseBatch((patch) => {
-      if (patch.devices.size === 0) return;
-      setItems((prev) => {
-        let changed = false;
-        const next = prev.map((row) => {
-          const updated = patch.devices.get(row.id);
-          if (!updated) return row;
-          changed = true;
-          return updated;
-        });
-        return changed ? next : prev;
-      });
-    });
-  }, [devicesEnabled, subscribeSseBatch]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    devicesEnabled,
+    fetchPage,
+    (res) => {
+      setItems(res.items);
+      setTotal(res.total);
+    },
+    (patch) => {
+      if (patch.devices.size === 0) return null;
+      // rows on screen change at once; the reload corrects membership, order and total
+      setItems((prev) =>
+        prev.some((row) => patch.devices.has(row.id))
+          ? prev.map((row) => patch.devices.get(row.id) ?? row)
+          : prev,
+      );
+      return 1000;
+    },
+  );
 
   useEffect(() => {
     if (!colsOpen) return;
@@ -445,7 +405,7 @@ export function DevicesScreen() {
             </Button>
           ) : null}
 
-          <Button onClick={() => void fetchDevices(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
@@ -582,7 +542,7 @@ export function DevicesScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void fetchDevices(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 

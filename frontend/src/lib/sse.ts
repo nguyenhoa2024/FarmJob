@@ -247,7 +247,8 @@ export class SseClient {
       return;
     }
 
-    const isReconnect = this.hasConnectedOnce;
+    // also after failed first attempts: changes since the page loaded were missed
+    const isReconnect = this.hasConnectedOnce || this.attempt > 0 || this.rateLimitAttempt > 0;
     this.hasConnectedOnce = true;
     this.attempt = 0;
     this.rateLimitAttempt = 0;

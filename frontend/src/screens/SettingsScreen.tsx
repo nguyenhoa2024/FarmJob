@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canEditSettings } from '../lib/permissions.ts';
@@ -28,8 +29,6 @@ export function SettingsScreen() {
   const editable = canEditSettings(session?.user.role);
 
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
 
   const [heartbeatSec, setHeartbeatSec] = useState(60);
   const [offlineSec, setOfflineSec] = useState(180);
@@ -57,26 +56,27 @@ export function SettingsScreen() {
     setRetentionDays(s.activity_retention_days);
   }, []);
 
-  const loadSettings = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getSettings();
-        applySettingsToForm(res);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
+  const dirty =
+    settings !== null &&
+    (heartbeatSec !== settings.heartbeat_interval_seconds ||
+      offlineSec !== settings.offline_after_seconds ||
+      minAppVersion !== (settings.min_app_version ?? '') ||
+      cpuAlert !== settings.cpu_alert_percent ||
+      memAlert !== settings.memory_alert_percent ||
+      diskAlert !== settings.disk_alert_percent ||
+      retentionDays !== settings.activity_retention_days);
+  const discardRef = useRef(false);
+  const fetchSettings = useCallback((signal: AbortSignal) => apiClient.getSettings(signal), []);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchSettings,
+    (res) => {
+      // Never overwrite what someone is typing. Saving an old version is refused with 409 and explained.
+      if (discardRef.current || (!dirty && !saving)) applySettingsToForm(res);
+      discardRef.current = false;
     },
-    [applySettingsToForm],
+    (patch) => (patch.activities.some((a) => a.action.startsWith('settings.')) ? 300 : null),
   );
-
-  useEffect(() => {
-    void loadSettings(false);
-  }, [loadSettings]);
 
   const handleSave = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -164,7 +164,7 @@ export function SettingsScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadSettings(false)}
+          onRetry={() => reload()}
         />
       </div>
     );
@@ -199,7 +199,8 @@ export function SettingsScreen() {
         <Button
           onClick={() => {
             setConflictReloaded(false);
-            void loadSettings(false);
+            discardRef.current = true; // asked for: the server's values replace unsaved edits
+            reload();
           }}
           className="self-start sm:self-auto"
         >

@@ -201,6 +201,7 @@ describe('SseClient (fake clock)', () => {
     clock.advanceBy(1);
     await settle();
     expect(client.getState()).toBe('connected');
+    expect(count.reconnected).toBe(1); // first success after a refusal: the page may be out of date
     client.stop();
   });
 

@@ -304,7 +304,7 @@ export function Layout({ children }: { children: ReactNode }) {
     ];
 
     return (
-      <nav aria-label="Main" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+      <nav aria-label={t('shell.mainNav')} className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
         {sections.map((sec) => {
           const items = navItems.filter((i) => i.section === sec.id);
           if (items.length === 0) return null;
@@ -377,7 +377,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Desktop Collapsible Sidebar */}
       <aside
-        aria-label="Sidebar"
+        aria-label={t('shell.sidebar')}
         className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
           collapsed ? 'lg:w-14' : 'lg:w-60'
         }`}

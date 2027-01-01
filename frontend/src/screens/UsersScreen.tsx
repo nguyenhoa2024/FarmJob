@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canManageUsers } from '../lib/permissions.ts';
@@ -13,9 +14,12 @@ import {
   INPUT_CLS,
   PANEL_CLS,
   SELECT_CLS,
+  Pagination,
   TableSkeleton,
 } from '../components/ui.tsx';
 import { IconPlus, IconRefresh } from '../components/icons.tsx';
+
+const PAGE_SIZE = 25;
 
 export function UsersScreen() {
   const {
@@ -25,15 +29,12 @@ export function UsersScreen() {
     tError,
     fmtDateTime,
     pushToast,
-    subscribeSseReconnect,
   } = useApp();
 
   const isMobile = useIsMobileLayout();
   const allowed = canManageUsers(session?.user.role);
 
   const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   // Create user modal
@@ -56,33 +57,31 @@ export function UsersScreen() {
   // Disable user confirmation modal
   const [disableTarget, setDisableTarget] = useState<User | null>(null);
 
-  const loadUsers = useCallback(
-    async (silent = false) => {
-      if (!allowed) return;
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getUsers();
-        setUsers(res.items);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [allowed],
+  const fetchUsers = useCallback((signal: AbortSignal) => apiClient.getUsers(signal), []);
+  const { loading, loadErr, reload } = useLiveLoad(
+    allowed,
+    fetchUsers,
+    (res) => setUsers(res.items),
+    (patch) => (patch.activities.some((a) => /^(user|auth)\./.test(a.action)) ? 1000 : null),
   );
 
-  useEffect(() => {
-    void loadUsers(false);
-  }, [loadUsers]);
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visible = users.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadUsers(true);
-    });
-  }, [subscribeSseReconnect, loadUsers]);
+  // passwords must not outlive their dialog
+  const closeCreate = () => {
+    setCreateOpen(false);
+    setNewPassword('');
+    setCreateErr(null);
+  };
+  const closeReset = () => {
+    setResetTarget(null);
+    setResetPassword('');
+    setResetValidationKey(null);
+    setResetErr(null);
+  };
 
   if (!allowed) {
     return (
@@ -212,7 +211,7 @@ export function UsersScreen() {
             <IconPlus width={14} height={14} />
             <span>{t('users.createBtn')}</span>
           </Button>
-          <Button onClick={() => void loadUsers(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
@@ -224,7 +223,7 @@ export function UsersScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadUsers(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 
@@ -234,7 +233,7 @@ export function UsersScreen() {
         ) : isMobile ? (
           /* Mobile List of Rows (< 768px) */
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="users-mobile-list">
-            {users.map((u) => {
+            {visible.map((u) => {
               const isSelf = session?.user.id === u.id;
               const busy = busyUserId === u.id;
               return (
@@ -338,7 +337,7 @@ export function UsersScreen() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {users.map((u) => {
+                {visible.map((u) => {
                   const isSelf = session?.user.id === u.id;
                   const busy = busyUserId === u.id;
                   return (
@@ -422,6 +421,22 @@ export function UsersScreen() {
             </table>
           </div>
         )}
+        {users.length > PAGE_SIZE ? (
+          <Pagination
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            total={users.length}
+            summaryText={t('pagination.summary', {
+              from: (safePage - 1) * PAGE_SIZE + 1,
+              to: Math.min(users.length, safePage * PAGE_SIZE),
+              total: users.length,
+            })}
+            pageOfText={t('pagination.pageOf', { page: safePage, totalPages })}
+            prevLabel={t('pagination.prev')}
+            nextLabel={t('pagination.next')}
+            onPageChange={setPage}
+          />
+        ) : null}
       </div>
 
       {/* Create User Modal */}
@@ -430,7 +445,7 @@ export function UsersScreen() {
         title={t('users.createTitle')}
         closeLabel={t('common.close')}
         busy={creating}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
       >
         <form onSubmit={(e) => void handleCreateUser(e)} className="space-y-3">
           {createErr ? (
@@ -505,7 +520,7 @@ export function UsersScreen() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button disabled={creating} onClick={() => setCreateOpen(false)}>
+            <Button disabled={creating} onClick={closeCreate}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={creating}>
@@ -524,7 +539,7 @@ export function UsersScreen() {
         description={t('users.resetPasswordDesc')}
         closeLabel={t('common.close')}
         busy={resetSaving}
-        onClose={() => setResetTarget(null)}
+        onClose={closeReset}
       >
         <form onSubmit={(e) => void handleResetPassword(e)} className="space-y-3">
           {resetErrorMsg ? (
@@ -555,7 +570,7 @@ export function UsersScreen() {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button disabled={resetSaving} onClick={() => setResetTarget(null)}>
+            <Button disabled={resetSaving} onClick={closeReset}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={resetSaving}>

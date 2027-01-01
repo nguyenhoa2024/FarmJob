@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportActivity } from '../lib/permissions.ts';
@@ -44,8 +45,6 @@ export function ActivityScreen() {
     tError,
     fmtDateTime,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const isMobile = useIsMobileLayout();
@@ -76,8 +75,6 @@ export function ActivityScreen() {
 
   const [items, setItems] = useState<Activity[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [exporting, setExporting] = useState(false);
 
   const updateUrl = useCallback(
@@ -158,92 +155,32 @@ export function ActivityScreen() {
     updateUrl,
   ]);
 
-  const fetchActivity = useCallback(
-    async (silent = false, signal?: AbortSignal) => {
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getActivity(
-          {
-            q: qParam || undefined,
-            actor_type: actorParam || undefined,
-            action: actionParam || undefined,
-            device_id: deviceIdParam || undefined,
-            from: fromParam || undefined,
-            to: toParam || undefined,
-            page: pageParam,
-            page_size: pageSizeParam,
-          },
-          signal,
-        );
-        setItems(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [
-      qParam,
-      actorParam,
-      actionParam,
-      deviceIdParam,
-      fromParam,
-      toParam,
-      pageParam,
-      pageSizeParam,
-    ],
+  const fetchPage = useCallback(
+    (signal: AbortSignal) =>
+      apiClient.getActivity(
+        {
+          q: qParam || undefined,
+          actor_type: actorParam || undefined,
+          action: actionParam || undefined,
+          device_id: deviceIdParam || undefined,
+          from: fromParam || undefined,
+          to: toParam || undefined,
+          page: pageParam,
+          page_size: pageSizeParam,
+        },
+        signal,
+      ),
+    [qParam, actorParam, actionParam, deviceIdParam, fromParam, toParam, pageParam, pageSizeParam],
   );
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void fetchActivity(false, ctrl.signal);
-    return () => ctrl.abort();
-  }, [fetchActivity]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void fetchActivity(true);
-    });
-  }, [subscribeSseReconnect, fetchActivity]);
-
-  useEffect(() => {
-    return subscribeSseBatch((patch) => {
-      if (patch.activities.length === 0 || pageParam !== 1) return;
-      const matching = patch.activities.filter((act) => {
-        if (actorParam && act.actor_type !== actorParam) return false;
-        if (actionParam && !act.action.toLowerCase().includes(actionParam.toLowerCase())) {
-          return false;
-        }
-        if (deviceIdParam && act.device_id !== deviceIdParam) return false;
-        if (qParam) {
-          const needle = qParam.toLowerCase();
-          const hay = `${act.actor_name} ${act.action} ${act.target_id ?? ''}`.toLowerCase();
-          if (!hay.includes(needle)) return false;
-        }
-        return true;
-      });
-      if (matching.length === 0) return;
-      setItems((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        const fresh = matching.filter((x) => !seen.has(x.id));
-        if (fresh.length === 0) return prev;
-        setTotal((tot) => tot + fresh.length);
-        return [...fresh.reverse(), ...prev].slice(0, pageSizeParam);
-      });
-    });
-  }, [
-    subscribeSseBatch,
-    pageParam,
-    pageSizeParam,
-    actorParam,
-    actionParam,
-    deviceIdParam,
-    qParam,
-  ]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchPage,
+    (res) => {
+      setItems(res.items);
+      setTotal(res.total);
+    },
+    (patch) => (patch.activities.length > 0 ? 1000 : null),
+  );
 
   const handleExport = async () => {
     setExporting(true);
@@ -303,7 +240,7 @@ export function ActivityScreen() {
               <span>{exporting ? t('common.exporting') : t('common.exportCsv')}</span>
             </Button>
           ) : null}
-          <Button onClick={() => void fetchActivity(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
@@ -422,7 +359,7 @@ export function ActivityScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void fetchActivity(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import type { AiTask, AiTaskPriority, AiTaskState } from '../types/api.ts';
@@ -49,38 +50,21 @@ export function AiBoardScreen() {
     tError,
     fmtDateTime,
     fmtRelative,
-    subscribeSseReconnect,
   } = useApp();
 
   const [available, setAvailable] = useState<boolean | null>(null);
   const [tasks, setTasks] = useState<AiTask[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
 
-  const loadTasks = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setLoadErr(null);
-    try {
-      const res = await apiClient.getAiTasks();
+  const fetchTasks = useCallback((signal: AbortSignal) => apiClient.getAiTasks(signal), []);
+  const { loading, loadErr, reload } = useLiveLoad(
+    true,
+    fetchTasks,
+    (res) => {
       setAvailable(res.available);
       setTasks(res.items);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      setLoadErr(err);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadTasks(false);
-  }, [loadTasks]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadTasks(true);
-    });
-  }, [subscribeSseReconnect, loadTasks]);
+    },
+    (patch) => (patch.metricsSample ? 15_000 : null), // the coordinator has no events of its own
+  );
 
   const nowMs = Date.now();
   const activeCount = tasks.filter(
@@ -102,7 +86,7 @@ export function AiBoardScreen() {
           <h1 className="text-lg font-semibold tracking-tight">{t('ai.title')}</h1>
           <p className="text-[13px] text-[var(--fg-muted)]">{t('ai.subtitle')}</p>
         </div>
-        <Button onClick={() => void loadTasks(false)} className="self-start sm:self-auto">
+        <Button onClick={() => reload()} className="self-start sm:self-auto">
           <IconRefresh width={14} height={14} />
           <span>{t('common.refresh')}</span>
         </Button>
@@ -114,7 +98,7 @@ export function AiBoardScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadTasks(false)}
+          onRetry={() => reload()}
         />
       ) : loading && available === null ? (
         <div className="space-y-3" role="status" aria-busy="true">
@@ -127,7 +111,7 @@ export function AiBoardScreen() {
             title={t('ai.unavailableTitle')}
             description={t('ai.unavailableDesc')}
             action={
-              <Button onClick={() => void loadTasks(false)}>
+              <Button onClick={() => reload()}>
                 <IconRefresh width={14} height={14} />
                 <span>{t('common.retry')}</span>
               </Button>

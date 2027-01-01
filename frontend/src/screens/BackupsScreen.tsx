@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { isAdmin } from '../lib/permissions.ts';
@@ -24,44 +25,21 @@ export function BackupsScreen() {
     fmtDateTime,
     fmtRelative,
     pushToast,
-    subscribeSseReconnect,
   } = useApp();
 
   const allowed = isAdmin(session?.user.role);
 
   const [backups, setBackups] = useState<Backup[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<unknown>(null);
 
-  const loadBackups = useCallback(
-    async (silent = false) => {
-      if (!allowed) return;
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const res = await apiClient.getBackups();
-        setBackups(res.items);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [allowed],
+  const fetchBackups = useCallback((signal: AbortSignal) => apiClient.getBackups(signal), []);
+  const { loading, loadErr, reload } = useLiveLoad(
+    allowed,
+    fetchBackups,
+    (res) => setBackups(res.items),
+    (patch) => (patch.activities.some((a) => a.action.startsWith('backup.')) ? 300 : null),
   );
-
-  useEffect(() => {
-    void loadBackups(false);
-  }, [loadBackups]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadBackups(true);
-    });
-  }, [subscribeSseReconnect, loadBackups]);
 
   if (!allowed) {
     return (
@@ -121,7 +99,7 @@ export function BackupsScreen() {
           </Button>
           <Button
             disabled={creating}
-            onClick={() => void loadBackups(false)}
+            onClick={() => reload()}
             aria-label={t('common.refresh')}
           >
             <IconRefresh width={14} height={14} />
@@ -167,7 +145,7 @@ export function BackupsScreen() {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadBackups(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 

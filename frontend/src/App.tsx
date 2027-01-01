@@ -53,7 +53,10 @@ function AppRouter() {
       screen = devicesEnabled ? <DevicesScreen /> : <OverviewScreen />;
     } else if (route.segments[0] === 'devices' && route.segments[1]) {
       screen = devicesEnabled ? (
-        <DeviceDetailScreen deviceId={decodeURIComponent(route.segments[1])} />
+        <DeviceDetailScreen
+          key={route.segments[1]} // another device is another page: no state is carried over
+          deviceId={decodeURIComponent(route.segments[1])}
+        />
       ) : (
         <OverviewScreen />
       );

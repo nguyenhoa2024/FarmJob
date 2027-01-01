@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canModifyDevice, canSeeDeviceIp } from '../lib/permissions.ts';
@@ -35,8 +36,6 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
     fmtShortTime,
     fmtRelative,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
 
   const isMobile = useIsMobileLayout();
@@ -48,8 +47,6 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   const [activityPage, setActivityPage] = useState(1);
   const activityPageSize = 15;
 
-  const [loading, setLoading] = useState(true);
-  const [loadErr, setLoadErr] = useState<unknown>(null);
 
   // Dialog states
   const [editOpen, setEditOpen] = useState(false);
@@ -61,68 +58,33 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   const [confirmAction, setConfirmAction] = useState<'approve' | 'revoke' | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
-  const loadCore = useCallback(
-    async (silent = false) => {
-      if (!devicesEnabled) return;
-      if (!silent) setLoading(true);
-      setLoadErr(null);
-      try {
-        const [dev, hb, act] = await Promise.all([
-          apiClient.getDevice(deviceId),
-          apiClient.getDeviceHeartbeats(deviceId, 100),
-          apiClient.getActivity({
-            device_id: deviceId,
-            page: activityPage,
-            page_size: activityPageSize,
-          }),
-        ]);
-        setDevice(dev);
-        setHeartbeats(hb.items);
-        setActivities(act.items);
-        setActivityTotal(act.total);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setLoadErr(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [devicesEnabled, deviceId, activityPage],
+  const fetchAll = useCallback(
+    (signal: AbortSignal) =>
+      Promise.all([
+        apiClient.getDevice(deviceId, signal),
+        apiClient.getDeviceHeartbeats(deviceId, 100, signal),
+        apiClient.getActivity(
+          { device_id: deviceId, page: activityPage, page_size: activityPageSize },
+          signal,
+        ),
+      ]),
+    [deviceId, activityPage],
   );
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    void loadCore(false);
-  }, [devicesEnabled, loadCore]);
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    return subscribeSseReconnect(() => {
-      void loadCore(true);
-    });
-  }, [devicesEnabled, subscribeSseReconnect, loadCore]);
-
-  useEffect(() => {
-    if (!devicesEnabled) return;
-    return subscribeSseBatch((patch) => {
-      const updatedDev = patch.devices.get(deviceId);
-      if (updatedDev) {
-        setDevice(updatedDev);
-      }
-      if (patch.activities.length > 0 && activityPage === 1) {
-        const relevant = patch.activities.filter((a) => a.device_id === deviceId);
-        if (relevant.length > 0) {
-          setActivities((prev) => {
-            const seen = new Set(prev.map((x) => x.id));
-            const fresh = relevant.filter((x) => !seen.has(x.id));
-            if (fresh.length === 0) return prev;
-            setActivityTotal((tot) => tot + fresh.length);
-            return [...fresh.reverse(), ...prev].slice(0, activityPageSize);
-          });
-        }
-      }
-    });
-  }, [devicesEnabled, subscribeSseBatch, deviceId, activityPage]);
+  const { loading, loadErr, reload } = useLiveLoad(
+    devicesEnabled,
+    fetchAll,
+    ([dev, hb, act]) => {
+      setDevice(dev);
+      setHeartbeats(hb.items);
+      setActivities(act.items);
+      setActivityTotal(act.total);
+    },
+    (patch) => {
+      const updated = patch.devices.get(deviceId);
+      if (updated) setDevice(updated);
+      return updated || patch.activities.some((a) => a.device_id === deviceId) ? 1000 : null;
+    },
+  );
 
   if (!devicesEnabled) {
     return null;
@@ -173,7 +135,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             : t('deviceDetail.revokedToast'),
       });
       setConfirmAction(null);
-      void loadCore(true);
+      reload(true);
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -217,7 +179,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadCore(false)}
+          onRetry={() => reload()}
         />
       </div>
     );
@@ -296,7 +258,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               ) : null}
             </>
           ) : null}
-          <Button onClick={() => void loadCore(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
