@@ -51,11 +51,11 @@ release)
   [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
   mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")
   ino=$(stat -c %i -- "$work"); trap 'remove_build "$work" "$ino"' EXIT
-  git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml | tar -x -C "$work"
+  git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml tools/ubuntu | tar -x -C "$work"
   (cd "$work/backend" && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >/dev/null)
   (cd "$work/frontend" && npm ci --no-audit --no-fund >/dev/null && npm run -s build >/dev/null)
   [[ -s $work/frontend/dist/index.html ]] || fail "frontend build produced no index.html"
-  out=$(mktemp -d "$releases/.build-XXXXXX"); mv -- "$work/backend" "$work/docs" "$out/"; mv -- "$work/frontend/dist" "$out/web"
+  out=$(mktemp -d "$releases/.build-XXXXXX"); mv -- "$work/backend" "$work/docs" "$work/tools" "$out/"; mv -- "$work/frontend/dist" "$out/web"
   echo "$sha" >"$out/COMMIT"; chmod -R go-rwx "$out"
   mv -T -- "$out" "$releases/$name"; echo "$name" ;;
 activate)
