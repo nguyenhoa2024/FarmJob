@@ -3,6 +3,7 @@ import type { Row, open } from '../db.ts'
 import type { engine } from '../engine.ts'
 
 export interface Context {
+  devicesEnabled: boolean
   repo: ReturnType<typeof open>['repo']
   service: ReturnType<typeof engine>
   req: FastifyRequest

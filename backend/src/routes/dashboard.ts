@@ -12,7 +12,7 @@ export function dashboard(ctx: Context) {
       if (next.offline_after_seconds < 2 * next.heartbeat_interval_seconds) fail(400, 'VALIDATION')
       repo.saveSettings(next)
       audit('settings.updated')
-      for (const d of repo.allDevices()) sync(device(d, next))
+      if (ctx.devicesEnabled) for (const d of repo.allDevices()) sync(device(d, next))
       return next
     }
     case '/ai/tasks': return repo.tasks(coordinatorDbPath)

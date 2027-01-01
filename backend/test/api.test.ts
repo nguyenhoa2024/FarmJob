@@ -8,7 +8,7 @@ import { open, password, iso, type Row } from '../src/db.ts'
 import { spec } from '../src/contract.ts'
 import { sampler } from '../src/metrics.ts'
 
-test('migration cycle, backup and restore', () => {
+test('migration cycle, backup and restore', async () => {
   const base = resolve('../.farmjob-tmp')
   mkdirSync(base, { recursive: true, mode: 0o700 })
   assert.equal(realpathSync(base), base)
@@ -20,7 +20,7 @@ test('migration cycle, backup and restore', () => {
   try {
     store.migrate(); store.migrate(true); store.migrate()
     store.addUser('test', 'digest', 'admin', iso(0))
-    store.backup(file)
+    await store.backup(file)
     files.set(file, lstatSync(file).ino)
     assert.equal(statSync(file).mode & 511, 384)
     const restored = open(file)
@@ -44,7 +44,7 @@ test('migration cycle, backup and restore', () => {
 })
 test('API integration', async t => {
   let now = Date.now(), logs = ''
-  const app = buildApp({ config: { dbPath: ':memory:', coordinatorDbPath: '/missing' }, loops: false, clock: () => now, logStream: { write: line => { logs += line } } })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: ':memory:', backupDir: resolve('../.farmjob-tmp'), coordinatorDbPath: '/missing' }, loops: false, clock: () => now, logStream: { write: line => { logs += line } } })
   t.after(() => app.close())
   const addr = await app.listen({ host: '127.0.0.1', port: 0 })
   const pass = randomUUID(), digest = await password(pass)
@@ -72,7 +72,7 @@ test('API integration', async t => {
         }
         await call(method, path, {}, undefined, 401)
         if (op.security?.[0].device) continue
-        const adminOnly = path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
+        const adminOnly = path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
         const operatorOnly = path === '/enrollment-codes' || path === '/devices/export.csv' || verb !== 'get' && !path.startsWith('/auth')
         for (const role of ['viewer', 'operator', 'admin']) {
           const forbidden = role !== 'admin' && (adminOnly || role === 'viewer' && operatorOnly)
@@ -177,7 +177,7 @@ test('API integration', async t => {
 
 test('retention and bounded login/device traffic, shutdown with active SSE', async t => {
   let now = Date.now()
-  const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent' }, clock: () => now })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: ':memory:', logLevel: 'silent' }, clock: () => now })
   t.after(() => app.close())
   const addr = await app.listen({ host: '127.0.0.1', port: 0 })
   const pass = randomUUID()
@@ -234,7 +234,7 @@ test('SPA fallback, JSON API errors and coordinator projection', async t => {
     coordinator.exec(`create table tasks(id,title,priority,state,owner,reviewer,branch,generation,lease_expires_at,last_seen_at,commit_sha,blocked_reason,depends_on,updated_at);
       insert into tasks(id,depends_on) values ('FJ-02','["FJ-01"]')`)
   } finally { coordinator.close() }
-  const app = buildApp({ config: { dbPath: ':memory:', staticDir: dir, coordinatorDbPath }, loops: false })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: ':memory:', staticDir: dir, coordinatorDbPath }, loops: false })
   t.after(() => app.close())
   assert.equal((await app.inject('/device/demo.v1')).body, '<main>console</main>')
   const missing = await app.inject('/api/unknown')

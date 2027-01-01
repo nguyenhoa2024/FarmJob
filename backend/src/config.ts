@@ -1,4 +1,17 @@
 const data = '/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/'
 export function env(e = process.env) {
-  return { host: e.HOST || '127.0.0.1', port: Number(e.PORT ?? 8870), dbPath: e.DB_PATH || data + 'devices.db', coordinatorDbPath: e.COORDINATOR_DB_PATH || data + 'coordinator.db', staticDir: e.STATIC_DIR, cookieSecure: e.COOKIE_SECURE === 'true', trustProxy: e.TRUST_PROXY?.split(',').map(x => x.trim()).filter(Boolean) ?? [], diskPath: e.DISK_PATH || '/', metricsIntervalSeconds: Number(e.METRICS_INTERVAL_SECONDS ?? 15), logLevel: e.LOG_LEVEL || 'info' }
+  return {
+    devicesEnabled: e.DEVICES_ENABLED === 'true',
+    backupDir: e.BACKUP_DIR || '/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/backups',
+    host: e.HOST || '127.0.0.1',
+    port: Number(e.PORT ?? 8870),
+    dbPath: e.DB_PATH || data + 'devices.db',
+    coordinatorDbPath: e.COORDINATOR_DB_PATH || data + 'coordinator.db',
+    staticDir: e.STATIC_DIR,
+    cookieSecure: e.COOKIE_SECURE === 'true',
+    trustProxy: e.TRUST_PROXY?.split(',').map(x => x.trim()).filter(Boolean) ?? [],
+    diskPath: e.DISK_PATH || '/',
+    metricsIntervalSeconds: Number(e.METRICS_INTERVAL_SECONDS ?? 15),
+    logLevel: e.LOG_LEVEL || 'info'
+  }
 }

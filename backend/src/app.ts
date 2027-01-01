@@ -1,3 +1,4 @@
+import { listBackups } from './store/backup.ts'
 import { randomUUID } from 'node:crypto'
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
@@ -17,7 +18,7 @@ import { spec, validation } from './contract.ts'
 import { env } from './config.ts'
 
 function access(path: string, method: string) {
-  if (path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && method === 'patch') return 'admin'
+  if (path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && method === 'patch') return 'admin'
   if (path === '/enrollment-codes' || path === '/devices/export.csv' || method !== 'get' && /^\/(devices|alerts)/.test(path)) return 'operator'
   return 'viewer'
 }
@@ -28,6 +29,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   app.register(cookie)
   const store = open(c.dbPath, statement => app.log.warn({ statement }, 'Slow query'))
   store.migrate()
+  let backupRunning: ReturnType<typeof store.onlineBackup> | undefined
   const { repo, transaction } = store
   if (!Number.isFinite(c.metricsIntervalSeconds) || c.metricsIntervalSeconds <= 0) throw Error('Invalid metrics interval')
   const at = () => iso(clock())
@@ -49,7 +51,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
     }
   }
   let pending: [string, Row][] = []
-  const service = engine(repo, clock, (name, data) => pending.push([name, data]))
+  const service = engine(repo, clock, (name, data) => pending.push([name, data]), c.devicesEnabled)
   const { settings, overview } = service
   // Hold notifications until COMMIT succeeds, including session revocations.
   function write<T>(fn: () => T) {
@@ -90,7 +92,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   })
   const cookieOpts = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: c.cookieSecure }
   function session(user: Row, raw: string, created: number) {
-    return { user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
+    return { modules: { devices: c.devicesEnabled }, user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
   }
   const dummy = secret() + '.' + secret() + secret()
   for (const [path, ops] of Object.entries(spec.paths as Record<string, Row>)) {
@@ -118,8 +120,23 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             if (clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
             return u
           }
+          const deviceRoute = path.startsWith('/device') || path === '/enrollment-codes'
+          if (!c.devicesEnabled && security[0]?.device) fail(404, 'MODULE_DISABLED')
           const auth = authorize()
+          if (!c.devicesEnabled && deviceRoute) fail(404, 'MODULE_DISABLED')
           if (!valid(b, q)) fail(400, 'VALIDATION')
+          if (path === '/system/backups') {
+            if (method === 'get') return listBackups(c.backupDir)
+            if (backupRunning) fail(409, 'BACKUP_RUNNING')
+            backupRunning = store.onlineBackup(c.backupDir, clock())
+            try {
+              const item = await backupRunning
+              write(() => service.activity('backup.created', auth, 'backup', item.name, req.id))
+              res.code(201)
+              return item
+            } finally { backupRunning = undefined }
+          }
+          if (path === '/openapi.json') return spec
           if (path === '/health/live') return { status: 'ok' }
           if (path === '/health/ready') {
             try { if (settings()) return { status: 'ok' } } catch { }
@@ -159,7 +176,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             }
             const s = settings()
             const ctx: Context = {
-              path, method, repo, service, actor, auth, s, req, res, b, q, id, at, clock, audit,
+              devicesEnabled: c.devicesEnabled, path, method, repo, service, actor, auth, s, req, res, b, q, id, at, clock, audit,
               raw, sid, digest, verified, session, cookieOpts, coordinatorDbPath: c.coordinatorDbPath,
               changed: () => { dirty = true }, notify: (name, row) => pending.push([name, row])
             }
@@ -176,13 +193,13 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   function every(ms: number, fn: () => void) {
     intervals.push(setInterval(() => { try { fn() } catch { app.log.error('Background task failed') } }, ms).unref())
   }
-  const detect = () => write(service.detect)
+  const detect = () => { if (c.devicesEnabled) write(service.detect) }
   const sample = (m: Row) => write(() => service.sample(m))
   if (loops) {
     const read = readMetrics ?? sampler(c.diskPath)
     every(c.metricsIntervalSeconds * 1000, () => sample(read()))
-    every(5000, detect)
-    every(3600000, () => void store.purge(clock()).catch(() => app.log.error('Purge failed')))
+    if (c.devicesEnabled) every(5000, detect)
+    every(3600000, () => void store.purge(clock(), c.devicesEnabled).catch(() => app.log.error('Purge failed')))
   }
   every(15000, () => {
     checkStreams(); broadcast('', {})
