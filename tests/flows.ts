@@ -1,0 +1,177 @@
+// Business flows through the real website, each result confirmed through the API of the real backend.
+// Independent flows run in parallel, each with its own account. The restart flow has its own server.
+// node tests/flows.ts [--only NAME]
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { frontend, startStack } from "./harness.ts";
+
+const { chromium } = createRequire(join(frontend, "package.json"))("@playwright/test") as typeof import("@playwright/test");
+type Page = import("@playwright/test").Page;
+type Stack = Awaited<ReturnType<typeof startStack>>;
+const { values: a } = parseArgs({ options: { only: { type: "string" } } });
+const until = async (what: string, f: () => Promise<unknown> | unknown, ms = 10_000) => {
+  let last: unknown; for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) { try { if (await f()) return; } catch (e) { last = e; } }
+  throw new Error(`timed out: ${what}${last ? ` (${String(last).slice(0, 200)})` : ""}`);
+};
+const browser = await chromium.launch();
+
+/** A browser of its own. JS errors and HTTP errors that the flow did not announce make it fail. */
+async function visitor(s: Stack) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light", acceptDownloads: true });
+  await ctx.addInitScript(() => { try { if (!localStorage.getItem("fj_lang")) localStorage.setItem("fj_lang", "en"); } catch { /* about:blank */ } });
+  const page = await ctx.newPage(), errors: string[] = [], allowed: RegExp[] = [/^401 GET .*\/auth\/me$/];
+  page.on("pageerror", (e) => errors.push("JS " + e.message));
+  page.on("response", (r) => { const x = `${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`; if (r.status() >= 400) errors.push(x); });
+  const login = async (user: string, password = s.password) => {
+    await page.goto(s.url + "/#/login"); await page.locator("#login-username").fill(user); await page.locator("#login-password").fill(password); await page.locator('button[type="submit"]').click();
+  };
+  const go = async (path: string) => { await page.goto(`${s.url}/#${path}`); await page.locator("main h1").first().waitFor(); };
+  const check = () => assert.deepEqual(errors.filter((e) => !allowed.some((r) => r.test(e))), []);
+  return { ctx, page, login, go, allowed, check };
+}
+const live = (p: Page) => p.getByTestId("sse-status").filter({ hasText: /^\s*Live/ }).waitFor({ timeout: 15_000 });
+const button = (p: Page | import("@playwright/test").Locator, name: RegExp) => p.getByRole("button", { name }).first();
+const dialog = (p: Page) => p.getByRole("dialog");
+
+type Flow = [name: string, on: "core" | "devices", run: (s: Stack) => Promise<void>];
+const flows: Flow[] = [
+  ["login, wrong password, intended page, logout", "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^401 POST .*\/auth\/login$/);
+    await v.page.goto(s.url + "/#/settings"); await v.page.locator("#login-username").waitFor();
+    await v.page.locator("#login-username").fill("viewer"); await v.page.locator("#login-password").fill("not-the-password"); await v.page.locator('button[type="submit"]').click();
+    await v.page.getByRole("alert").waitFor();
+    await v.page.locator("#login-password").fill(s.password); await v.page.locator('button[type="submit"]').click();
+    await v.page.locator("#cfg-cpu-alert").waitFor(); assert.match(v.page.url(), /#\/settings/);
+    await live(v.page); await button(v.page, /^Sign out$/).click(); await v.page.locator("#login-username").waitFor();
+    assert.equal((await v.ctx.request.get(s.url + "/api/v1/auth/me")).status(), 401); v.check(); await v.ctx.close();
+  }],
+  ["language and theme survive a reload", "core", async (s) => {
+    const v = await visitor(s); await v.login("admin0"); await live(v.page);
+    await v.page.getByRole("button", { name: "vi", exact: true }).first().click(); await v.page.getByRole("button", { name: /^Tối$/ }).first().click();
+    const state = () => v.page.evaluate(() => [document.documentElement.lang, document.documentElement.dataset.theme]);
+    assert.deepEqual(await state(), ["vi", "dark"]); await v.page.reload(); await v.page.locator("main h1").first().waitFor(); assert.deepEqual(await state(), ["vi", "dark"]);
+    v.check(); await v.ctx.close();
+  }],
+  ["settings: save, conflict, read-only for viewer", "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^409 PATCH .*\/settings$/); await v.login("admin1"); await live(v.page); await v.go("/settings");
+    const field = v.page.locator("#cfg-cpu-alert"), save = button(v.page, /^Save changes$/);
+    await field.fill("91"); await save.click(); await until("setting saved", async () => (await s.admin("GET", "/settings")).cpu_alert_percent === 91);
+    await v.page.reload(); await field.waitFor(); await until("field shows 91", async () => (await field.inputValue()) === "91");
+    // Another admin saves first. Block this page from hearing about it, so that it submits the old version.
+    await v.page.route("**/api/v1/settings", async (r) => r.request().method() === "GET" ? r.abort() : r.continue());
+    const now = await s.admin("GET", "/settings"); await s.admin("PATCH", "/settings", { version: now.version, memory_alert_percent: 88 });
+    await field.fill("70"); await v.page.unroute("**/api/v1/settings"); await save.click();
+    await v.page.getByTestId("settings-conflict-banner").waitFor(); const after = await s.admin("GET", "/settings"); assert.equal(after.cpu_alert_percent, 91); assert.equal(after.memory_alert_percent, 88);
+    v.check(); await v.ctx.close();
+    const w = await visitor(s); await w.login("viewer"); await live(w.page); await w.go("/settings"); await w.page.getByTestId("settings-readonly-banner").waitFor(); assert.equal(await button(w.page, /^Save changes$/).count(), 0); w.check(); await w.ctx.close();
+  }],
+  ["users: create, duplicate, change role, disable, reset password", "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^409 POST .*\/users$/); await v.login("admin2"); await live(v.page); await v.go("/users");
+    const find = async (n: string) => (await s.admin("GET", "/users")).items.find((u: any) => u.username === n);
+    const create = async (n: string) => { await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-username").fill(n); await v.page.locator("#new-user-password").fill("first-password-1"); await v.page.locator("#new-user-role").selectOption("viewer"); await dialog(v.page).locator('button[type="submit"]').click(); };
+    await create("flow.user"); await until("user created", async () => (await find("flow.user"))?.role === "viewer"); await dialog(v.page).waitFor({ state: "detached" });
+    await create("flow.user"); await dialog(v.page).getByText(/already taken/).waitFor(); await v.page.keyboard.press("Escape");
+    const guest = await visitor(s); guest.allowed.push(/^401 /); await guest.login("flow.user", "first-password-1"); await live(guest.page);
+    await v.page.getByRole("combobox", { name: /flow\.user/ }).first().selectOption("operator"); 
+    await until("role changed", async () => { const c = dialog(v.page); if (await c.count()) await c.locator("button").last().click(); return (await find("flow.user")).role === "operator"; });
+    await until("old session ended", async () => (await guest.ctx.request.get(s.url + "/api/v1/auth/me")).status() === 401);
+    await guest.page.locator("#login-username").waitFor({ timeout: 15_000 });
+    const row = v.page.locator("tr, li, [data-row]").filter({ hasText: "flow.user" }).first();
+    await button(row, /^Reset password/).click(); await v.page.locator("#reset-user-pw").fill("second-password-2"); await dialog(v.page).locator('button[type="submit"]').click(); await dialog(v.page).waitFor({ state: "detached" });
+    await guest.login("flow.user", "second-password-2"); await live(guest.page);
+    await button(row, /^Disable/).click(); await dialog(v.page).getByRole("button", { name: /^(Disable|Confirm)/ }).click(); await until("user disabled", async () => (await find("flow.user")).disabled === true);
+    v.check(); guest.check(); await guest.ctx.close(); await v.ctx.close();
+  }],
+  ["own password change", "core", async (s) => {
+    await s.admin("POST", "/users", { username: "flow.pw", password: "first-password-1", role: "viewer" });
+    const v = await visitor(s); v.allowed.push(/^(400|401|403|409|422) POST .*\/auth\/password$/); await v.login("flow.pw", "first-password-1"); await live(v.page);
+    await button(v.page, /^Change password$/).click(); const set = async (cur: string) => { await v.page.locator("#pw-current").fill(cur); await v.page.locator("#pw-new").fill("second-password-2"); await v.page.locator("#pw-confirm").fill("second-password-2"); await dialog(v.page).locator('button[type="submit"]').click(); };
+    await set("wrong-password-9"); await dialog(v.page).getByText(/current password is incorrect/i).waitFor(); await set("first-password-1"); await dialog(v.page).waitFor({ state: "detached" });
+    const login = (password: string) => fetch(s.url + "/api/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "flow.pw", password }) }).then((r) => r.status);
+    assert.equal(await login("first-password-1"), 401); assert.equal(await login("second-password-2"), 200); v.check(); await v.ctx.close();
+  }],
+  ["backup is created and listed", "core", async (s) => {
+    const v = await visitor(s); await v.login("admin3"); await live(v.page); await v.go("/backups");
+    const before = (await s.admin("GET", "/system/backups")).items.length;
+    await button(v.page.locator("main"), /(create|new|back ?up now).*/i).click(); if (await dialog(v.page).count()) await dialog(v.page).locator("button").last().click();
+    let items: any[] = []; await until("backup listed by the API", async () => (items = (await s.admin("GET", "/system/backups")).items).length === before + 1);
+    await v.page.locator("main").getByText(items[0].name).first().waitFor(); assert.ok(items[0].size_bytes > 0); v.check(); await v.ctx.close();
+  }],
+  ["API document page lists real operations", "core", async (s) => {
+    const v = await visitor(s); await v.login("viewer"); await live(v.page);
+    const href = await v.page.locator("nav a[href]").evaluateAll((l) => l.map((e) => (e as HTMLAnchorElement).href).find((h) => /api/i.test(new URL(h).hash))); assert.ok(href, "no API menu entry");
+    await v.page.goto(href); await v.page.locator("main").getByText("/auth/login").first().waitFor(); assert.equal(await v.page.locator("main").getByText("/device/heartbeat").count(), 0, "device operations shown with the module off"); v.check(); await v.ctx.close();
+  }],
+  ["roles: pages and menu", "core", async (s) => {
+    for (const [role, shown] of [["viewer", false], ["operator", false], ["admin4", true]] as const) {
+      const v = await visitor(s); v.allowed.push(/^403 GET /); await v.login(role); await live(v.page);
+      for (const p of ["users", "backups"]) assert.equal((await v.page.locator(`nav a[href$="/${p}"]`).count()) > 0, shown, `${role} ${p} menu`);
+      if (!shown) for (const p of ["users", "backups"]) {
+        await v.go("/" + p); await v.page.waitForTimeout(300); const text = await v.page.locator("main").innerText();
+        assert.ok(/Insufficient permissions/.test(text) || !v.page.url().endsWith("/" + p), `${role} opened ${p}`); assert.ok(!/flow\.|admin0|\.db\b/.test(text), `${role} sees data of ${p}`); assert.equal(await button(v.page.locator("main"), /^(New user|Create)/).count(), 0);
+      }
+      assert.equal(await v.page.locator('nav a[href$="/devices"]').count(), 0, "device menu with the module off"); v.check(); await v.ctx.close();
+    }
+  }],
+  ["every menu entry opens by clicking, on desktop and phone", "core", async (s) => {
+    const v = await visitor(s); await v.login("admin5"); await live(v.page); const hrefs = await v.page.locator("nav a[href]").evaluateAll((l) => [...new Set(l.map((e) => e.getAttribute("href")!))]); assert.ok(hrefs.length >= 8);
+    for (const phone of [false, true]) { if (phone) await v.page.setViewportSize({ width: 390, height: 844 }); const seen = new Set<string>();
+      for (const h of hrefs) { if (phone) await button(v.page, /^Open navigation menu$/).click(); await v.page.locator(`nav a[href="${h}"]:visible`).first().click(); await until(h, () => v.page.url().endsWith(h)); await v.page.waitForTimeout(150); seen.add(await v.page.locator("main h1").first().innerText()); if (phone) assert.equal(await v.page.locator(`nav a[href="${h}"]:visible`).count(), 0, "drawer stays open"); }
+      assert.equal(seen.size, hrefs.length, "pages share a title: " + [...seen].join(", ")); }
+    v.check(); await v.ctx.close();
+  }],
+  ["pages show the server's real numbers", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); const main = v.page.locator("main");
+    const near = async (path: string) => { await v.go(path); await until(`${path} shows disk, memory and CPU`, async () => {
+      const m = (await s.admin("GET", "/system/metrics?range=1h")).current, text = (await main.innerText()).replace(/,/g, "."), n = [...text.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => +x[1]!);
+      return [(100 * m.disk_used_gb) / m.disk_total_gb, (100 * m.mem_used_mb) / m.mem_total_mb].every((x) => n.some((y) => Math.abs(x - y) < 1.5)) && n.length >= 3; }); };
+    await near("/overview"); await near("/system");
+    await v.go("/activity"); const total = (await s.admin("GET", "/activity?page_size=1")).total; await until("activity total", async () => (await main.innerText()).replace(/[.,](?=\d{3})/g, "").includes(String(total)) || (await s.admin("GET", "/activity?page_size=1")).total !== total);
+    await v.go("/settings"); await until("retention", async () => (await v.page.locator("#cfg-retention").inputValue()) === "90"); v.check(); await v.ctx.close();
+  }],
+  ["device: approve, live update, edit, revoke", "devices", async (s) => {
+    const v = await visitor(s), d = s.devices[0]!; await v.login("admin0"); await live(v.page); await v.go(`/devices/${d.id}`);
+    const get = () => s.admin("GET", `/devices/${d.id}`), confirm = (n: RegExp) => dialog(v.page).getByRole("button", { name: n }).last().click();
+    await button(v.page, /^Approve device$/).click(); await confirm(/^(Approve|Confirm)/); await until("approved", async () => (await get()).approval === "APPROVED");
+    // the page may not ask for the device again: the new value can only come through the stream
+    await v.page.waitForTimeout(500); const own = (u: URL) => u.pathname === `/api/v1/devices/${d.id}` || /\/heartbeats$/.test(u.pathname); await v.page.route(own, (r) => r.request().method() === "GET" ? r.abort() : r.continue());
+    await s.beat(d, 0.37); await v.page.locator("main").getByText(/\b37\s?%/).first().waitFor({ timeout: 5000 }); await v.page.unroute(own);
+    if (!(await v.page.locator("#dev-edit-name").isVisible())) await button(v.page, /^Edit/).click();
+    await v.page.locator("#dev-edit-name").fill("Renamed <b>phone</b>"); await button(v.page, /^Save changes$/).click(); await until("renamed", async () => (await get()).name === "Renamed <b>phone</b>"); assert.equal(await v.page.locator("main b").filter({ hasText: /^phone$/ }).count(), 0, "name rendered as HTML");
+    await button(v.page, /^Revoke access$/).click(); await confirm(/^(Revoke|Confirm)/); await until("revoked", async () => (await get()).approval === "REVOKED"); assert.equal((await s.beat(d)).status, 401); v.check(); await v.ctx.close();
+  }],
+  ["devices: search, CSV export, one-time code", "devices", async (s) => {
+    const v = await visitor(s); await v.login("admin1"); await live(v.page); await v.go("/devices");
+    await v.page.getByRole("searchbox").or(v.page.getByRole("textbox", { name: /^Search/ })).first().fill("Máy thử 07"); await until("one result", async () => (await v.page.locator("main").getByText(/Máy thử \d\d/).count()) >= 1 && (await v.page.locator("main").getByText(/Máy thử (?!07)\d\d/).count()) === 0);
+    const [file] = await Promise.all([v.page.waitForEvent("download"), button(v.page, /^Export CSV$/).click()]); assert.match(file.suggestedFilename(), /\.csv$/);
+    const lines = readFileSync(await file.path(), "utf8").replace(/^\ufeff/, "").trim().split(/\r?\n/); assert.equal(lines.length, 2, "header and the one filtered device"); assert.ok(lines[1]!.includes("Máy thử 07") && lines[1]!.includes("iPhone15,2"), lines[1]);
+    await v.go("/enrollment-codes"); if (!(await v.page.locator("#enroll-label").isVisible())) await button(v.page, /code/i).click();
+    await v.page.locator("#enroll-label").fill("flow"); await button(v.page, /^Generate code$/).click(); const code = (await v.page.getByTestId("revealed-enrollment-code").innerText()).trim(); 
+    const enroll = () => fetch(s.api + "/device/enroll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, install_id: randomUUID(), name: "Flow phone", model: "iPhone15,2", os_version: "18.1", app_version: "1.2.0", app_build: "12" }) }).then((r) => r.status);
+    assert.equal(await enroll(), 201, "shown code does not enroll"); assert.ok((await enroll()) >= 400, "code worked twice");
+    await v.page.reload(); await v.page.locator("main h1").first().waitFor(); await v.page.waitForTimeout(500); assert.ok(!(await v.page.content()).includes(code), "code visible after reload"); v.check(); await v.ctx.close();
+  }],
+  ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/activity");
+    await s.stop("SIGKILL"); await v.page.getByTestId("sse-status").filter({ hasNotText: /^\s*Live/ }).waitFor({ timeout: 10_000 });
+    await s.start(); await live(v.page); const made = await s.admin("POST", "/users", { username: "after.restart", password: "first-password-1", role: "viewer" });
+    const target = new RegExp(`after\\.restart|${made.id.slice(0, 8)}`); // only the new record carries this id
+    await v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: target }).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
+  }],
+];
+
+let failed = 0, ran = 0;
+try {
+  await Promise.all(["core", "devices", "restart"].map(async (kind) => {
+    const mine = flows.filter(([n, on]) => on === kind && (!a.only || n.includes(a.only))); if (!mine.length) return;
+    const s = await startStack({ devices: kind === "devices" });
+    try { await Promise.all(mine.map(async ([name, , run]) => { const t = Date.now(); ran++; try { await run(s); console.log(`ok   ${name} (${Date.now() - t} ms)`); } catch (e) { failed++; console.log(`FAIL ${name}: ${String(e).slice(0, 500)}`); } })); }
+    finally { await s.close(); }
+  }));
+} finally { await browser.close(); }
+console.log(`${ran - failed}/${ran} flows passed`);
+process.exit(failed || !ran ? 1 : process.exitCode ?? 0);

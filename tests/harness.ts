@@ -1,7 +1,7 @@
 // Starts a private backend on a temporary database with the real website build and synthetic data.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { onExit, scratch } from "./scratch.ts";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,22 +11,21 @@ export const frontend = process.env.FRONTEND_DIR ?? join(root, "frontend");
 export type Api = (method: string, path: string, body?: unknown) => Promise<any>;
 const json = { "content-type": "application/json" };
 
-export async function startStack(o: { devices: boolean; synthetic?: number }) {
-  mkdirSync(join(root, ".farmjob-tmp"), { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(join(root, ".farmjob-tmp/e2e-"));
+export async function startStack(o: { devices: boolean; synthetic?: number; quiet?: boolean }) {
+  const tmp = scratch(), dir = tmp.dir;
   const port = await new Promise<number>((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
-  const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(frontend, "dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: "2", LOG_LEVEL: "warn", DISK_PATH: root };
+  const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(frontend, "dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: o.quiet ? "3600" : "2", LOG_LEVEL: "warn", DISK_PATH: root };
   const password = randomBytes(9).toString("hex"), url = `http://127.0.0.1:${port}`, api = url + "/api/v1";
   const cwd = join(root, "backend"), log: string[] = [];
   let proc: ChildProcess | undefined;
   const start = async () => {
     proc = spawn(process.execPath, ["src/main.ts"], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     for (const s of [proc.stdout!, proc.stderr!]) s.on("data", (x) => log.push(String(x)));
-    for (let i = 0; i < 100; i++) { try { if ((await fetch(api + "/health/ready")).ok) return; } catch { /* starting */ } await sleep(100); }
+    for (let i = 0; i < 100; i++) { try { if ((await fetch(api + "/health/ready")).ok) { tmp.own("e2e.db"); return; } } catch { /* starting */ } await sleep(100); }
     throw new Error("backend did not start: " + log.join(""));
   };
   const stop = async (signal: NodeJS.Signals = "SIGTERM") => { if (proc && proc.exitCode === null && proc.signalCode === null) { const p = new Promise((r) => proc!.once("exit", r)); proc.kill(signal); await p; } };
-  const close = async () => { await stop(); rmSync(dir, { recursive: true }); };
+  const close = onExit(async () => { await stop(); if (tmp.clean() !== "CLEAN") process.exitCode = 1; });
   try {
     execFileSync(process.execPath, ["src/cli.ts", "create-admin", "admin"], { cwd, env, input: password + "\n", stdio: ["pipe", "ignore", "inherit"] });
     await start();
@@ -52,6 +51,8 @@ export async function startStack(o: { devices: boolean; synthetic?: number }) {
       await beat(d, (i % 10) / 10);
       await device(d, "/device/events/batch", { schema_version: 1, events: [{ event_id: randomUUID(), type: "app.launched", occurred_at: new Date(Date.now() - i * 1_800_000).toISOString() }] });
     }
+    // quiet: nothing may change on its own while buttons are tried
+    if (o.quiet) await admin("PATCH", "/settings", { version: (await admin("GET", "/settings")).version, offline_after_seconds: 86400 });
     return { url, api, password, admin, devices, beat, start, stop, close, log };
   } catch (e) { await close(); throw e; }
 }
