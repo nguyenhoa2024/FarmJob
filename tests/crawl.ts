@@ -82,25 +82,24 @@ async function checkLayout(page: Page, href: string, tag: string, titles: Map<st
   return f;
 }
 
-async function pressAll(page: Page, href: string, tag: string, at: (x: string) => void) {
+async function pressAll(page: Page, href: string, tag: string, at: (x: string) => void, scope = "main button") {
   await open(page, href);
-  const idle = (await observe(page, 2500)).changes; // clocks and live data change these on their own
-  const names = await page.locator("main button:visible:enabled").evaluateAll((b) => b.map((x) => (x.getAttribute("aria-label") || x.textContent || "").trim().slice(0, 60)));
+  const idle = await observe(page, 1500); if (idle.changes.size || idle.reqs.size) bad(`${tag} ${short(href)}: changes on its own although timers and live data are off: ${[...idle.reqs.keys(), ...idle.changes].slice(0, 2).join(" ").slice(0, 200)}`);
+  const names = await page.locator(`${scope}:visible:enabled`).evaluateAll((b) => b.map((x) => (x.getAttribute("aria-label") || x.textContent || "").trim().slice(0, 60)));
   const total = new Map<string, number>(), nth = new Map<string, number>(); for (const n of names) total.set(n, (total.get(n) ?? 0) + 1);
   for (let i = 0; i < names.length; i++) {
     const name = names[i]!, k = (nth.get(name) ?? 0) + 1, all = total.get(name)!; nth.set(name, k);
     if (all > 3 && k !== 1 && k !== Math.ceil(all / 2) && k !== all) { repeats.add(`${short(href)} "${name}" x${all}`); continue; } // one action per table row: first, middle, last
     at(`${tag} ${short(href)} "${name}"`);
     await open(page, href);
-    const b = page.locator("main button:visible:enabled").nth(i);
+    const b = page.locator(`${scope}:visible:enabled`).nth(i);
+    if (/^(sign out|đăng xuất)$/i.test(name)) continue; // ends the session; covered by the flows
     if (!name) bad(`${tag} ${short(href)}: button ${i} has no accessible name`);
     if (!(await b.count())) { bad(`${tag} ${short(href)}: button "${name}" vanished after reload`); continue; }
     const current = await b.evaluate((x) => x.getAttribute("aria-pressed") === "true" || x.getAttribute("aria-selected") === "true" || x.getAttribute("aria-checked") === "true");
-    const press = async (target: typeof b) => { // true: effect of its own, false: none, null: not clickable
-      const before = await observe(page, 300); let clicked = true;
-      const after = await observe(page, 300, async () => { try { await target.click({ timeout: 2000 }); } catch { clicked = false; } });
-      if (!clicked) return null;
-      return after.moved || [...after.reqs.keys()].some((x) => !before.reqs.has(x)) || [...after.changes].some((x) => !before.changes.has(x) && !idle.has(x)) ? true : { again: [...after.reqs.keys()] };
+    const press = async (target: typeof b) => { // true: effect, false: none, null: not clickable. Nothing else changes the page, so whatever follows the click is its effect.
+      let clicked = true; const after = await observe(page, 300, async () => { try { await target.click({ timeout: 2000 }); } catch { clicked = false; } });
+      return clicked ? after.moved || after.reqs.size > 0 || [...after.changes].some((x) => !/^attributes(class|style|data-)/.test(x)) || after.changes.size > 1 : null;
     };
     let r = await press(b);
     if (r === null) { bad(`${tag} ${short(href)}: button "${name}" cannot be clicked`); continue; }
@@ -109,11 +108,7 @@ async function pressAll(page: Page, href: string, tag: string, at: (x: string) =
       const other = b.locator("xpath=../button[not(@aria-pressed='true') and not(@aria-selected='true') and not(@aria-checked='true')]").first();
       if (await other.count()) { await b.evaluate((x) => x.setAttribute("data-crawl", "1")); await other.click(); await page.waitForTimeout(300); const t = page.locator('[data-crawl="1"]'); if (await t.count()) r = await press(t); } else exempt.add(`${short(href)} "${name}"`);
       if (r !== true && await other.count()) bad(`${tag} ${short(href)}: selected button "${name}" does not react after choosing another`);
-    } else if (r !== true) { // same request as background polling: it must follow the click every time and not appear in every quiet window
-      let hits = r && r.again.length ? 1 : 0, quiet = 0;
-      for (let n = 0; hits && n < 2; n++) { await page.waitForTimeout(300); if ((await observe(page, 300)).reqs.size) quiet++; if ((await observe(page, 300, () => b.click({ timeout: 2000 }).catch(() => {}))).reqs.size) hits++; }
-      if (hits < 3 || quiet === 2) bad(`${tag} ${short(href)}: button "${name}" has no effect`);
-    }
+    } else if (r !== true) bad(`${tag} ${short(href)}: button "${name}" has no effect`);
     const dialog = page.locator('[role="dialog"]:visible').first();
     if (await dialog.count()) {
       const box = await dialog.boundingBox(), v = page.viewportSize()!;
@@ -123,13 +118,13 @@ async function pressAll(page: Page, href: string, tag: string, at: (x: string) =
       if (await page.locator('[role="dialog"]:visible').count()) bad(`${tag} ${short(href)}: Escape does not close the dialog from "${name}"`);
       // Press what is inside too. Writes are cut off, so that parallel browsers keep their data; the flows confirm the real result.
       if (k === 1) for (let j = 0; j < inner; j++) {
-        await open(page, href); await page.locator("main button:visible:enabled").nth(i).click(); await dialog.waitFor({ timeout: 3000 }).catch(() => {});
+        await open(page, href); await b.click(); await dialog.waitFor({ timeout: 3000 }).catch(() => {});
         const x = dialog.locator("button:visible:enabled").nth(j); if (!(await x.count())) { bad(`${tag} ${short(href)}: dialog of "${name}" changed between openings`); break; }
         const label = ((await x.getAttribute("aria-label")) || (await x.innerText())).trim(); at(`${tag} ${short(href)} "${name}" > "${label}"`);
         const cut = (route: any) => route.request().method() === "GET" ? route.continue() : route.abort(); await page.route("**/api/**", cut);
         const invalid = await dialog.locator(":invalid").count(), got = await press(x); pressed++; await page.unroute("**/api/**", cut);
         // an empty required field: the browser itself shows the message and focuses the field
-        if (got !== true && !(invalid && (await x.getAttribute("type").catch(() => "")) === "submit")) bad(`${tag} ${short(href)}: dialog button "${name}" > "${label}" ${got === null ? "cannot be clicked" : "has no effect"}`);
+        if (got !== true && !(invalid && (await x.evaluate((e) => (e as HTMLButtonElement).type).catch(() => "")) === "submit")) bad(`${tag} ${short(href)}: dialog button "${name}" > "${label}" ${got === null ? "cannot be clicked" : "has no effect"}`);
       }
     }
   }
@@ -137,11 +132,11 @@ async function pressAll(page: Page, href: string, tag: string, at: (x: string) =
 
 const browser = await chromium.launch();
 try {
-  const runs = await Promise.allSettled([false, true].map(async (devices) => {
+  const layout = a.only === "buttons" ? [] : [false, true].map(async (devices) => {
     const mod = devices ? "devices" : "core", stack = await startStack({ devices });
     try {
       const jobs: Promise<void>[] = [];
-      if (a.only !== "buttons") for (const [n, [width, height]] of VIEWPORTS.entries()) jobs.push((async () => {
+      for (const [n, [width, height]] of VIEWPORTS.entries()) jobs.push((async () => {
         const door = await browser.newContext(); await signIn(door, stack.url, `admin${n}`, stack.password); const storageState = await door.storageState(); await door.close(); // one login: they are rate limited
         for (const lang of ["vi", "en"]) for (const scheme of ["light", "dark"] as const) {
           const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 800, storageState });
@@ -162,22 +157,25 @@ try {
           await ctx.close();
         }
       })());
-      if (a.only !== "layout") for (const role of ["admin", "operator", "viewer"] as const) for (const [width, height] of [[1440, 900], [390, 844]] as const) jobs.push((async () => {
-        const tag = `[${mod} ${role} ${width}]`, ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 800, permissions: ["clipboard-read", "clipboard-write"] });
-        await signIn(ctx, stack.url, role, stack.password);
-        const first = await ctx.newPage(); await first.goto(stack.url); await first.locator("nav a[href]").first().waitFor({ state: "attached" });
-        const all = await menu(first), list = all.find((x) => /devices$/.test(x)); await first.close();
-        if (list) all.push(`${list}/${stack.devices[2]!.id}`, `${list}/${stack.devices[0]!.id}`);
-        await Promise.all([0, 1].map(async (k) => { // two tabs per browser: four streams per user in total
-          const page = await ctx.newPage(); let here = ""; watch(page, () => here);
-          for (const href of all.filter((_, i) => i % 2 === k)) await pressAll(page, href, tag, (x) => { here = x; });
-        }));
-        await ctx.close();
-      })());
       for (const r of await Promise.allSettled(jobs)) if (r.status === "rejected") bad(`${mod} aborted: ${String(r.reason).slice(0, 300)}`);
       if (/INTERNAL_ERROR|Background task failed/.test(stack.log.join(""))) bad("backend logged an internal error");
     } finally { await stack.close(); }
-  }));
+  });
+  // every combination has its own quiet backend, so no other browser can cause a change that looks like an effect
+  const buttons = a.only === "layout" ? [] : [false, true].flatMap((devices) => (["admin", "operator", "viewer"] as const).flatMap((role) => ([[1440, 900], [390, 844]] as const).flatMap(([width, height]) => (role === "admin" ? [0, 1] : [0]).map(async (part) => {
+    const parts = role === "admin" ? 2 : 1, tag = `[${devices ? "devices" : "core"} ${role} ${width}]`, stack = await startStack({ devices, quiet: true });
+    try {
+      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 800, permissions: ["clipboard-read", "clipboard-write"] });
+      await ctx.addInitScript(() => { window.setInterval = (() => 0) as any; }); // no clocks, no polling
+      await signIn(ctx, stack.url, role, stack.password);
+      const page = await ctx.newPage(); let here = tag; watch(page, () => here); await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
+      const all = await menu(page), list = all.find((x) => /devices$/.test(x)); if (list) all.push(`${list}/${stack.devices[2]!.id}`, `${list}/${stack.devices[0]!.id}`);
+      if (part === 0) await pressAll(page, all[0]!, tag, (x) => { here = x; }, "button:not(main *)");
+      for (const href of all.filter((_, i) => i % parts === part)) await pressAll(page, href, tag, (x) => { here = x; });
+      await ctx.close(); if (/INTERNAL_ERROR|Background task failed/.test(stack.log.join(""))) bad(`${tag} backend logged an internal error`);
+    } finally { await stack.close(); }
+  }))));
+  const runs = await Promise.allSettled([...layout, ...buttons]);
   for (const r of runs) if (r.status === "rejected") bad(`stack failed: ${String(r.reason).slice(0, 300)}`);
 } finally { await browser.close(); }
 console.log(JSON.stringify({ pages_checked: pagesSeen, buttons_pressed: pressed, problems: problems.size, already_selected_without_effect: [...exempt], repeated_rows_sampled: [...repeats] }));

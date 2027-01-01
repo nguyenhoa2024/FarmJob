@@ -119,9 +119,6 @@ try {
   // leak check: compare median memory of the second and the last quarter of the steady phase
   const q = Math.floor(rss.length / 4), leak = pct(rss.slice(3 * q), 50) / pct(rss.slice(q, 2 * q), 50) - 1;
   down = true; await sleep(OUTAGE);
-  // samples belong to the phase in which the request was SENT, so slow answers that arrive after the phase still count
-  const early = (v: typeof ack) => v.filter((x) => x.t < steadyEnd).map((x) => x.ms);
-  const steady = { ack: [50, 95, 99].map((p) => pct(early(ack), p)), ui: [50, 95, 99].map((p) => pct(early(seen), p)), cpu: steadyCpu };
   const missedUpdates = waiting.size; // everything sent in the steady phase had the whole outage to arrive
   // recovery is over when every event that was queued at reconnect has been accepted; newer events do not matter
   let pending = devices.flatMap((d) => d.queue.map((e) => `${d.id}:${e.event_id}`)); const backlog = pending.length, r0 = performance.now(); down = false;
@@ -132,6 +129,9 @@ try {
   running = false; giveUp = performance.now() + 30_000; await Promise.all(loops);
   for (; performance.now() < giveUp && devices.some((d) => d.busy || d.queue.length); await sleep(50)) for (const d of devices) void flush(d).catch((e) => errors.push(e));
   await sleep(1500); clearInterval(rssTimer); sse.abort(); await listen;
+  // samples belong to the phase in which the request was SENT, so slow answers that arrive after the phase still count
+  const early = (v: typeof ack) => v.filter((x) => x.t < steadyEnd).map((x) => x.ms);
+  const steady = { ack: [50, 95, 99].map((p) => pct(early(ack), p)), ui: [50, 95, 99].map((p) => pct(early(seen), p)), cpu: steadyCpu };
   const count = async () => ((await ui("GET", "/overview")) as any).events_24h.reduce((n: number, h: any) => n + h.count, 0) as number;
   const before = await count(); await stop();
   // compare the exact (device, event) pairs on disk with the generated ones, not just totals

@@ -2,6 +2,8 @@
 // Independent flows run in parallel, each with its own account. The restart flow has its own server.
 // node tests/flows.ts [--only NAME]
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -108,15 +110,36 @@ const flows: Flow[] = [
     for (const [role, shown] of [["viewer", false], ["operator", false], ["admin4", true]] as const) {
       const v = await visitor(s); v.allowed.push(/^403 GET /); await v.login(role); await live(v.page);
       for (const p of ["users", "backups"]) assert.equal((await v.page.locator(`nav a[href$="/${p}"]`).count()) > 0, shown, `${role} ${p} menu`);
-      if (!shown) { await v.go("/users"); assert.equal(await button(v.page, /^New user$/).count(), 0); }
+      if (!shown) for (const p of ["users", "backups"]) {
+        await v.go("/" + p); await v.page.waitForTimeout(300); const text = await v.page.locator("main").innerText();
+        assert.ok(/Insufficient permissions/.test(text) || !v.page.url().endsWith("/" + p), `${role} opened ${p}`); assert.ok(!/flow\.|admin0|\.db\b/.test(text), `${role} sees data of ${p}`); assert.equal(await button(v.page.locator("main"), /^(New user|Create)/).count(), 0);
+      }
       assert.equal(await v.page.locator('nav a[href$="/devices"]').count(), 0, "device menu with the module off"); v.check(); await v.ctx.close();
     }
+  }],
+  ["every menu entry opens by clicking, on desktop and phone", "core", async (s) => {
+    const v = await visitor(s); await v.login("admin5"); await live(v.page); const hrefs = await v.page.locator("nav a[href]").evaluateAll((l) => [...new Set(l.map((e) => e.getAttribute("href")!))]); assert.ok(hrefs.length >= 8);
+    for (const phone of [false, true]) { if (phone) await v.page.setViewportSize({ width: 390, height: 844 }); const seen = new Set<string>();
+      for (const h of hrefs) { if (phone) await button(v.page, /^Open navigation menu$/).click(); await v.page.locator(`nav a[href="${h}"]:visible`).first().click(); await until(h, () => v.page.url().endsWith(h)); await v.page.waitForTimeout(150); seen.add(await v.page.locator("main h1").first().innerText()); if (phone) assert.equal(await v.page.locator(`nav a[href="${h}"]:visible`).count(), 0, "drawer stays open"); }
+      assert.equal(seen.size, hrefs.length, "pages share a title: " + [...seen].join(", ")); }
+    v.check(); await v.ctx.close();
+  }],
+  ["pages show the server's real numbers", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); const main = v.page.locator("main");
+    const near = async (path: string) => { await v.go(path); await until(`${path} shows disk, memory and CPU`, async () => {
+      const m = (await s.admin("GET", "/system/metrics?range=1h")).current, text = (await main.innerText()).replace(/,/g, "."), n = [...text.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => +x[1]!);
+      return [(100 * m.disk_used_gb) / m.disk_total_gb, (100 * m.mem_used_mb) / m.mem_total_mb].every((x) => n.some((y) => Math.abs(x - y) < 1.5)) && n.length >= 3; }); };
+    await near("/overview"); await near("/system");
+    await v.go("/activity"); const total = (await s.admin("GET", "/activity?page_size=1")).total; await until("activity total", async () => (await main.innerText()).replace(/[.,](?=\d{3})/g, "").includes(String(total)) || (await s.admin("GET", "/activity?page_size=1")).total !== total);
+    await v.go("/settings"); await until("retention", async () => (await v.page.locator("#cfg-retention").inputValue()) === "90"); v.check(); await v.ctx.close();
   }],
   ["device: approve, live update, edit, revoke", "devices", async (s) => {
     const v = await visitor(s), d = s.devices[0]!; await v.login("admin0"); await live(v.page); await v.go(`/devices/${d.id}`);
     const get = () => s.admin("GET", `/devices/${d.id}`), confirm = (n: RegExp) => dialog(v.page).getByRole("button", { name: n }).last().click();
     await button(v.page, /^Approve device$/).click(); await confirm(/^(Approve|Confirm)/); await until("approved", async () => (await get()).approval === "APPROVED");
-    await s.beat(d, 0.37); await v.page.locator("main").getByText(/\b37\s?%/).first().waitFor({ timeout: 5000 }); // no reload: this arrives through the stream
+    // the page may not ask for the device again: the new value can only come through the stream
+    await v.page.waitForTimeout(500); const own = (u: URL) => u.pathname === `/api/v1/devices/${d.id}` || /\/heartbeats$/.test(u.pathname); await v.page.route(own, (r) => r.request().method() === "GET" ? r.abort() : r.continue());
+    await s.beat(d, 0.37); await v.page.locator("main").getByText(/\b37\s?%/).first().waitFor({ timeout: 5000 }); await v.page.unroute(own);
     if (!(await v.page.locator("#dev-edit-name").isVisible())) await button(v.page, /^Edit/).click();
     await v.page.locator("#dev-edit-name").fill("Renamed <b>phone</b>"); await button(v.page, /^Save changes$/).click(); await until("renamed", async () => (await get()).name === "Renamed <b>phone</b>"); assert.equal(await v.page.locator("main b").filter({ hasText: /^phone$/ }).count(), 0, "name rendered as HTML");
     await button(v.page, /^Revoke access$/).click(); await confirm(/^(Revoke|Confirm)/); await until("revoked", async () => (await get()).approval === "REVOKED"); assert.equal((await s.beat(d)).status, 401); v.check(); await v.ctx.close();
@@ -125,15 +148,19 @@ const flows: Flow[] = [
     const v = await visitor(s); await v.login("admin1"); await live(v.page); await v.go("/devices");
     await v.page.getByRole("searchbox").or(v.page.getByRole("textbox", { name: /^Search/ })).first().fill("Máy thử 07"); await until("one result", async () => (await v.page.locator("main").getByText(/Máy thử \d\d/).count()) >= 1 && (await v.page.locator("main").getByText(/Máy thử (?!07)\d\d/).count()) === 0);
     const [file] = await Promise.all([v.page.waitForEvent("download"), button(v.page, /^Export CSV$/).click()]); assert.match(file.suggestedFilename(), /\.csv$/);
+    const lines = readFileSync(await file.path(), "utf8").replace(/^\ufeff/, "").trim().split(/\r?\n/); assert.equal(lines.length, 2, "header and the one filtered device"); assert.ok(lines[1]!.includes("Máy thử 07") && lines[1]!.includes("iPhone15,2"), lines[1]);
     await v.go("/enrollment-codes"); if (!(await v.page.locator("#enroll-label").isVisible())) await button(v.page, /code/i).click();
-    await v.page.locator("#enroll-label").fill("flow"); await button(v.page, /^Generate code$/).click(); const code = (await v.page.getByTestId("revealed-enrollment-code").innerText()).trim(); assert.ok(code.length >= 8);
+    await v.page.locator("#enroll-label").fill("flow"); await button(v.page, /^Generate code$/).click(); const code = (await v.page.getByTestId("revealed-enrollment-code").innerText()).trim(); 
+    const enroll = () => fetch(s.api + "/device/enroll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, install_id: randomUUID(), name: "Flow phone", model: "iPhone15,2", os_version: "18.1", app_version: "1.2.0", app_build: "12" }) }).then((r) => r.status);
+    assert.equal(await enroll(), 201, "shown code does not enroll"); assert.ok((await enroll()) >= 400, "code worked twice");
     await v.page.reload(); await v.page.locator("main h1").first().waitFor(); await v.page.waitForTimeout(500); assert.ok(!(await v.page.content()).includes(code), "code visible after reload"); v.check(); await v.ctx.close();
   }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/activity");
     await s.stop("SIGKILL"); await v.page.getByTestId("sse-status").filter({ hasNotText: /^\s*Live/ }).waitFor({ timeout: 10_000 });
-    await s.start(); await live(v.page); await s.admin("POST", "/users", { username: "after.restart", password: "first-password-1", role: "viewer" });
-    await v.page.locator("main").getByText(/after\.restart|user\.created/).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
+    await s.start(); await live(v.page); const made = await s.admin("POST", "/users", { username: "after.restart", password: "first-password-1", role: "viewer" });
+    const target = new RegExp(`after\\.restart|${made.id.slice(0, 8)}`); // only the new record carries this id
+    await v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: target }).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
   }],
 ];
 
