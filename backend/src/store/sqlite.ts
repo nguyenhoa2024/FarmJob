@@ -1,0 +1,187 @@
+import { migrations } from './migrations.ts'
+import { snapshot, createBackup } from './backup.ts'
+import { older } from '../version.ts'
+import { DatabaseSync, type SQLInputValue as Value } from 'node:sqlite'
+import { chmodSync, closeSync, openSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
+import { iso, type Row } from '../db.ts'
+export function open(path: string, slow: (name: string) => void = name => console.warn('Slow statement', name)) {
+  if (path !== ':memory:') {
+    closeSync(openSync(path, 'a', 0o600))
+    chmodSync(path, 0o600)
+  }
+  const db = new DatabaseSync(path)
+  db.exec('pragma busy_timeout=5000;pragma journal_mode=WAL;pragma foreign_keys=ON;pragma synchronous=FULL')
+  function timed<T>(name: string, fn: () => T) {
+    const start = performance.now()
+    try { return fn() } finally { if (performance.now() - start > 100) slow(name) }
+  }
+  const namedRun = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).run(...args))
+  const namedOne = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).get(...args) as Row | undefined)
+  const namedAll = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).all(...args) as Row[])
+  const run = namedRun.bind(null, 'run')
+  const one = namedOne.bind(null, 'one')
+  const all = namedAll.bind(null, 'all')
+  function transaction<T>(fn: () => T) {
+    timed('beginWrite', () => db.exec('BEGIN IMMEDIATE'))
+    try { const result = fn(); timed('commit', () => db.exec('COMMIT')); return result }
+    catch (e) { if (db.isTransaction) db.exec('ROLLBACK'); throw e }
+  }
+  function migrate(down = false) {
+    transaction(() => {
+      db.exec('CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,checksum TEXT)')
+      const files = migrations()
+      const applied = all('select * from migrations order by name')
+      for (const [i, { name, up, undo, checksum }] of files.entries()) {
+        if (applied[i]) {
+          if (applied[i].name !== name || applied[i].checksum !== checksum) throw Error('Migration mismatch')
+          if (down && i === applied.length - 1) { db.exec(undo); run('delete from migrations where name=?', name) }
+        } else if (!down) { db.exec(up); run('insert into migrations values(?,?)', name, checksum) }
+      }
+      if (applied.length > files.length) throw Error('Unknown migration')
+    })
+  }
+  const backup = (target: string) => snapshot(db, target)
+  const onlineBackup = (dir: string, now: number) => createBackup(db, dir, now)
+  async function purge(now: number, devicesEnabled = true) {
+    const days = repo.settings()!.activity_retention_days
+    for (const [table, col, age] of [
+      ['metrics', 'at', 8], ['heartbeats', 'received_at', 7], ['activity', 'at', days],
+      ['events', 'received_at', days], ['hourly', 'hour', days], ['alerts', 'resolved_at', days],
+      ['sessions', 'seen', 0.5], ['sessions', 'created', 7]
+    ] as const) {
+      if (!devicesEnabled && ['events', 'hourly', 'heartbeats'].includes(table)) continue
+      const cutoff = now - age * 86400000
+      const hostOnly = !devicesEnabled && table === 'alerts' ? "type!='DEVICE_OFFLINE' and " : ''
+      const sql = 'delete from ' + table + ' where rowid in (select rowid from ' + table + ' where ' + hostOnly + col + '<?' + (table === 'events' ? ' and occurred_at<?' : '') + ' limit 500)'
+      // Future-dated events can remain replayable after receipt expires.
+      const args = table === 'sessions' ? [cutoff] : table === 'events' ? [iso(cutoff), iso(cutoff)] : [iso(cutoff)]
+      while (db.isOpen) {
+        const { changes } = namedRun('purge' + table, sql, ...args)
+        if (changes) await setImmediate()
+        if (changes !== 500) break
+      }
+    }
+  }
+  function addUser(username: string, digest: string, role: string, at: string) {
+    const id = randomUUID()
+    namedRun('addUser', 'insert into users(id,username,password,role,created_at) values(?,?,?,?,?)', id, username, digest, role, at)
+    return id
+  }
+  const fields = 'select id,label,(select username from users where id=codes.created_by) as created_by,created_at,expires_at,used_at,device_id from codes'
+  function page(table: string, clauses: string[], args: Value[], order: string, q: Row, limit?: number) {
+    const from = ' from ' + table + (clauses.length ? ' where ' + clauses.join(' and ') : '')
+    const page = q.page ?? 1, page_size = q.page_size ?? 25
+    const items = namedAll(table + 'Page', 'select *' + from + ' order by ' + order + ' limit ? offset ?', ...args, limit ?? page_size, limit ? 0 : (page - 1) * page_size)
+    return { items, page, page_size, total: limit ? items.length : namedOne(table + 'Count', 'select count(*) n' + from, ...args)!.n }
+  }
+  db.function('versionKey', { deterministic: true }, version => {
+    const parts = String(version).split('.')
+    return Array.from({ length: 4 }, (_, i) => {
+      const n = (parts[i] ?? '0').replace(/^0+(?=\d)/, '')
+      return String(n.length).padStart(10, '0') + n
+    }).join('')
+  })
+  db.function('outdated', { deterministic: true }, (a, b) => Number(older(String(a), b ? String(b) : null)))
+  db.function('containsText', { deterministic: true }, (value, term) => Number(String(value ?? '').toLowerCase().includes(String(term).toLowerCase())))
+  const repo = {
+    addUser, tasks: (file: string) => timed('tasks', () => tasks(file)),
+    saveSettings(next: Row) {
+      namedRun('saveSettings', 'update settings set ' + Object.keys(next).map(k => k + '=?').join(','), ...Object.values(next))
+    },
+    codes: () => all(fields + ' order by rowid desc'),
+    code: (id: string) => one(fields + ' where id=?', id),
+    buckets(start: number, span: number) {
+      const fields = ['cpu_percent', 'load1', 'mem_used_mb', 'mem_total_mb', 'swap_used_mb', 'disk_used_gb', 'disk_total_gb']
+      const avg = fields.map(k => (k.endsWith('_mb') ? 'round(avg(' + k + '))' : 'avg(' + k + ')') + ' as ' + k)
+      return namedAll('buckets', 'select min(at) at,' + avg.join(',') + ' from metrics where at>=? group by min(719,cast((unixepoch(at,\'subsec\')*1000-?)/? as integer)) order by min(at)', iso(start), start, span / 720)
+    },
+    devices(q: Row, since: string, min: string | null, exporting: boolean) {
+      const clauses: string[] = [], args: Value[] = []
+      if (q.approval) { clauses.push('approval=?'); args.push(q.approval) }
+      if (q.status) { clauses.push("case when approval='APPROVED' and last_seen_at>=? then 'ONLINE' else 'OFFLINE' end=?"); args.push(since, q.status) }
+      if (q.outdated !== undefined) { clauses.push('outdated(app_version,?)=?'); args.push(min, +q.outdated) }
+      if (q.q) { clauses.push('(containsText(name,?) or containsText(model,?) or containsText(install_id,?))'); args.push(q.q, q.q, q.q) }
+      const sort = q.sort === 'app_version' ? 'versionKey(app_version)' : ['name', 'last_seen_at', 'battery_level'].includes(q.sort) ? q.sort : 'created_at'
+      return page('devices', clauses, args, sort + (q.order === 'asc' ? ' asc' : ' desc') + ',rowid desc', q, exporting ? -1 : undefined)
+    },
+    alerts(q: Row, enabled: boolean) {
+      const keys = ['state', 'type'].filter(k => q[k])
+      const clauses = keys.map(k => k + '=?')
+      if (!enabled) clauses.push("(type!='DEVICE_OFFLINE' or state='RESOLVED')")
+      return page('alerts', clauses, keys.map(k => q[k]), 'rowid desc', q)
+    },
+    activities(q: Row, exporting: boolean) {
+      const keys = ['actor_type', 'action', 'device_id'].filter(k => q[k] !== undefined)
+      const clauses = keys.map(k => k + '=?'), args = keys.map(k => q[k])
+      if (q.from) { clauses.push('at>=?'); args.push(iso(Date.parse(q.from))) }
+      if (q.to) { clauses.push('at<=?'); args.push(iso(Date.parse(q.to))) }
+      if (q.q) { clauses.push("instr(lower(actor_name||' '||action||' '||ifnull(target_id,'')),lower(?))"); args.push(q.q) }
+      const result = page('activity', clauses, args, 'id desc', q, exporting ? 50000 : undefined)
+      for (const row of result.items) row.details = JSON.parse(row.details)
+      return result
+    },
+    session: (sid: Value, idle: Value, absolute: Value) => namedOne('session', 'select u.*,s.created,s.hash,s.seen from sessions s join users u on u.id=s.user_id where hash=? and disabled=0 and seen>? and created>?', sid, idle, absolute),
+    deviceByToken: (token: Value) => namedOne('deviceByToken', 'select * from devices where token=?', token),
+    touch: (now: Value, sid: Value, before: Value) => namedRun('touch', 'update sessions set seen=? where hash=? and seen<=?', now, sid, before),
+    passwordFor: (username: Value) => namedOne('passwordFor', 'select password from users where username=?', username),
+    authorized: (id: Value, token: Value) => namedOne('authorized', "select id from devices where id=? and token=? and approval='APPROVED'", id, token),
+    deviceById: (id: Value) => namedOne('deviceById', 'select * from devices where id=?', id),
+    userByName: (username: Value) => namedOne('userByName', 'select * from users where username=?', username),
+    loggedIn: (at: Value, id: Value) => namedRun('loggedIn', 'update users set last_login_at=? where id=?', at, id),
+    startSession: (sid: Value, user: Value, created: Value, seen: Value) => namedRun('startSession', 'insert into sessions values(?,?,?,?)', sid, user, created, seen),
+    logout: (sid: Value) => namedRun('logout', 'delete from sessions where hash=?', sid),
+    changePassword: (digest: Value, id: Value) => namedRun('changePassword', 'update users set password=? where id=?', digest, id),
+    expireOthers: (id: Value, sid: Value) => namedRun('expireOthers', 'delete from sessions where user_id=? and hash<>?', id, sid),
+    users: () => namedAll('users', 'select * from users'),
+    usernameExists: (username: Value) => namedOne('usernameExists', 'select id from users where username=?', username),
+    user: (id: Value) => namedOne('user', 'select * from users where id=?', id),
+    editUser: (role: Value, disabled: Value, digest: Value, id: Value) => namedRun('editUser', 'update users set role=?,disabled=?,password=? where id=?', role, disabled, digest, id),
+    enabledAdmin: () => namedOne('enabledAdmin', "select id from users where disabled=0 and role='admin'"),
+    expireAll: (id: Value) => namedRun('expireAll', 'delete from sessions where user_id=?', id),
+    allDevices: () => namedAll('allDevices', 'select * from devices'),
+    issueCode: (id: Value, digest: Value, label: Value, user: Value, created: Value, expires: Value) => namedRun('issueCode', 'insert into codes values(?,?,?,?,?,?,null,null)', id, digest, label, user, created, expires),
+    usableCode: (digest: Value, now: Value) => namedOne('usableCode', 'select * from codes where hash=? and used_at is null and expires_at>?', digest, now),
+    installed: (installId: Value) => namedOne('installed', 'select * from devices where install_id=?', installId),
+    enroll: (id: Value, installId: Value, token: Value, name: Value, model: Value, os: Value, version: Value, build: Value, created: Value, updated: Value) => namedRun('enroll', `insert into devices(id,install_id,token,name,model,os_version,app_version,app_build,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)
+ on conflict(install_id) do update set token=excluded.token,name=excluded.name,model=excluded.model,os_version=excluded.os_version,app_version=excluded.app_version,app_build=excluded.app_build,updated_at=excluded.updated_at,approved_at=null,approval='PENDING',battery_level=null,network=null,free_disk_mb=null,last_seen_at=null,last_ip=null`, id, installId, token, name, model, os, version, build, created, updated),
+    consumeCode: (at: Value, device: Value, id: Value) => namedRun('consumeCode', 'update codes set used_at=?,device_id=? where id=?', at, device, id),
+    heartbeat: (os: Value, version: Value, build: Value, battery: Value, disk: Value, network: Value, seen: Value, ip: Value, updated: Value, id: Value) => namedRun('heartbeat', 'update devices set os_version=?,app_version=?,app_build=?,battery_level=?,free_disk_mb=?,network=?,last_seen_at=?,last_ip=?,updated_at=? where id=?', os, version, build, battery, disk, network, seen, ip, updated, id),
+    recordBeat: (id: Value) => namedRun('recordBeat', 'insert into heartbeats select id,last_seen_at,app_version,battery_level,free_disk_mb,network from devices where id=?', id),
+    event: (device: Value, event: Value) => namedOne('event', 'select hash from events where device_id=? and event_id=?', device, event),
+    addEvent: (device: Value, event: Value, digest: Value, payload: Value, received: Value, occurred: Value) => namedRun('addEvent', 'insert into events values(?,?,?,?,?,?)', device, event, digest, payload, received, occurred),
+    incrementHour: (hour: Value) => namedRun('incrementHour', 'insert into hourly values(?,1) on conflict(hour) do update set count=count+1', hour),
+    history: (device: Value, limit: Value) => namedAll('history', 'select received_at,app_version,battery_level,free_disk_mb,network from heartbeats where device_id=? order by received_at desc,rowid desc limit ?', device, limit),
+    editDevice: (name: Value, note: Value, updated: Value, id: Value) => namedRun('editDevice', 'update devices set name=?,note=?,updated_at=? where id=?', name, note, updated, id),
+    approval: (state: Value, approvedAt: Value, keepToken: Value, updated: Value, id: Value) => namedRun('approval', 'update devices set approval=?,approved_at=?,token=case when ? then token else null end,updated_at=? where id=?', state, approvedAt, keepToken, updated, id),
+    alert: (id: Value) => namedOne('alert', 'select * from alerts where id=?', id),
+    ack: (user: Value, at: Value, id: Value) => namedRun('ack', "update alerts set state='ACKED',acked_by=?,acked_at=? where id=?", user, at, id),
+    settings: () => namedOne('settings', 'select * from settings'),
+    audit: (at: Value, actorType: Value, actorId: Value, actorName: Value, action: Value, target: Value, targetId: Value, device: Value, request: Value, details: Value) => namedOne('audit', 'insert into activity(at,actor_type,actor_id,actor_name,action,target_type,target_id,device_id,request_id,details) values(?,?,?,?,?,?,?,?,?,?) returning *', at, actorType, actorId, actorName, action, target, targetId, device, request, details),
+    unresolved: (type: Value, device: Value) => namedOne('unresolved', "select * from alerts where type=? and device_id is ? and state!='RESOLVED'", type, device),
+    openAlert: (id: Value, type: Value, severity: Value, device: Value, name: Value, value: Value, at: Value) => namedRun('openAlert', "insert into alerts values(?,?,'OPEN',?,?,?,?,?,null,null,null)", id, type, severity, device, name, value, at),
+    resolveAlert: (at: Value, id: Value) => namedRun('resolveAlert', "update alerts set state='RESOLVED',resolved_at=? where id=?", at, id),
+    deviceAlert: (id: Value) => namedOne('deviceAlert', "select id from alerts where device_id=? and state!='RESOLVED'", id),
+    approved: () => namedAll('approved', "select * from devices where approval='APPROVED'"),
+    sample: (at: Value, cpu: Value, load: Value, used: Value, total: Value, swap: Value, disk: Value, capacity: Value) => namedRun('sample', 'insert into metrics values(?,?,?,?,?,?,?,?)', at, cpu, load, used, total, swap, disk, capacity),
+    recent: () => namedAll('recent', 'select * from metrics order by rowid desc limit 3'),
+    latest: () => namedOne('latest', 'select * from metrics order by at desc,rowid desc limit 1'),
+    currentDevices: () => namedAll('currentDevices', "select * from devices where approval!='REVOKED'"),
+    openCount: (enabled: boolean) => namedOne('openCount', "select count(*) n from alerts where state='OPEN' and (? or type!='DEVICE_OFFLINE')", Number(enabled)),
+    hourly: (hour: Value) => namedOne('hourly', 'select count from hourly where hour=?', hour),
+    hasUsers: () => namedOne('hasUsers', 'select id from users'),
+    demo: (id: Value, install: Value, name: Value, approval: Value, created: Value, updated: Value, seen: Value) => namedRun('demo', "insert into devices(id,install_id,name,model,os_version,app_version,app_build,approval,created_at,updated_at,last_seen_at) values(?,?,?,'iPhone','18','1.0','1',?,?,?,?)", id, install, name, approval, created, updated, seen),
+  }
+  return { db, run, one, all, transaction, migrate, backup, onlineBackup, purge, addUser, repo }
+
+}
+
+function tasks(file: string) {
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(file, { readOnly: true })
+    const rows = db.prepare('select id,title,priority,state,owner,reviewer,branch,generation,lease_expires_at,last_seen_at,commit_sha,blocked_reason,depends_on,updated_at from tasks').all()
+    return { available: true, items: rows.map(r => ({ ...r, depends_on: JSON.parse(String(r.depends_on)) })) }
+  } catch { return { available: false, items: [] } } finally { db?.close() }
+}

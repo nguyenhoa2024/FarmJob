@@ -1,0 +1,25 @@
+CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT UNIQUE,password TEXT,role TEXT,disabled INTEGER DEFAULT 0,created_at TEXT,last_login_at TEXT);
+CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id TEXT REFERENCES users,created INTEGER,seen INTEGER);
+CREATE TABLE devices(id TEXT PRIMARY KEY,install_id TEXT UNIQUE,token TEXT UNIQUE,name TEXT,note TEXT DEFAULT '',model TEXT,os_version TEXT,app_version TEXT,app_build TEXT,approved_at TEXT,approval TEXT DEFAULT 'PENDING',battery_level REAL,free_disk_mb INTEGER,network TEXT,last_ip TEXT,last_seen_at TEXT,created_at TEXT,updated_at TEXT);
+CREATE TABLE codes(id TEXT PRIMARY KEY,hash TEXT UNIQUE,label TEXT,created_by TEXT REFERENCES users,created_at TEXT,expires_at TEXT,used_at TEXT,device_id TEXT REFERENCES devices);
+CREATE TABLE events(device_id TEXT REFERENCES devices,event_id TEXT,hash TEXT,payload TEXT,received_at TEXT,occurred_at TEXT,PRIMARY KEY(device_id,event_id));
+CREATE TABLE hourly(hour TEXT PRIMARY KEY,count INTEGER);
+CREATE TABLE heartbeats(device_id TEXT REFERENCES devices,received_at TEXT,app_version TEXT,battery_level REAL,free_disk_mb INTEGER,network TEXT);
+CREATE INDEX history ON heartbeats(device_id,received_at);
+CREATE INDEX heartbeat_age ON heartbeats(received_at);
+CREATE TABLE alerts(id TEXT PRIMARY KEY,type TEXT,state TEXT,severity TEXT,device_id TEXT REFERENCES devices,device_name TEXT,value REAL,opened_at TEXT,acked_at TEXT,acked_by TEXT,resolved_at TEXT);
+CREATE UNIQUE INDEX unresolved ON alerts(type,ifnull(device_id,'')) WHERE state!='RESOLVED';
+CREATE TABLE activity(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor_type TEXT,actor_id TEXT,actor_name TEXT,action TEXT,target_type TEXT,target_id TEXT,device_id TEXT,request_id TEXT,details TEXT DEFAULT '{}');
+CREATE INDEX activity_age ON activity(at);
+CREATE TABLE metrics(at TEXT,cpu_percent REAL,load1 REAL,mem_used_mb INTEGER,mem_total_mb INTEGER,swap_used_mb INTEGER,disk_used_gb REAL,disk_total_gb REAL);
+CREATE INDEX sample_age ON metrics(at);
+CREATE TABLE settings(version INTEGER,offline_after_seconds INTEGER,heartbeat_interval_seconds INTEGER,min_app_version TEXT,cpu_alert_percent INTEGER,memory_alert_percent INTEGER,disk_alert_percent INTEGER,activity_retention_days INTEGER,updated_at TEXT);
+INSERT INTO settings VALUES(1,180,60,NULL,90,90,80,90,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
+CREATE INDEX event_age ON events(received_at);
+CREATE INDEX resolved_age ON alerts(resolved_at);
+CREATE INDEX alert_state ON alerts(state);
+CREATE INDEX alert_type ON alerts(type);
+CREATE INDEX device_created ON devices(created_at);
+CREATE INDEX device_approval ON devices(approval,created_at);
+CREATE INDEX session_user ON sessions(user_id);
