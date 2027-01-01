@@ -23,7 +23,7 @@ let server: ReturnType<typeof spawn> | undefined, serverLog = 0, slow = 0, dbErr
 const start = async () => {
   server = spawn(process.execPath, ["src/main.ts"], { cwd: join(root, "backend"), env, stdio: ["ignore", "pipe", "inherit"] });
   server.stdout!.on("data", (x) => { for (const l of String(x).split("\n")) if (l) { serverLog++; if (/slow query/i.test(l)) slow++; if (/busy|locked|Background task failed|INTERNAL/i.test(l)) dbErrors++; } });
-  for (let i = 0; i < 100; i++) { try { if ((await fetch(base + "/health/ready")).ok) return; } catch { /* not up yet */ } await sleep(100); }
+  for (let i = 0; i < 100; i++) { try { if ((await fetch(base + "/health/ready")).ok) { tmp.own("load.db"); return; } } catch { /* not up yet */ } await sleep(100); }
   throw new Error("backend did not start");
 };
 const stop = async () => { if (server && server.exitCode === null) { const p = new Promise((r) => server!.once("exit", r)); server.kill("SIGTERM"); await p; } };
@@ -58,35 +58,35 @@ try {
 
   // dashboard: time from heartbeat send to the matching device.updated on SSE
   // every heartbeat carries a unique free_disk_mb, so each update is matched to exactly the heartbeat that caused it
-  const seen: number[] = [], waiting = new Map<string, number>(), sse = new AbortController(); let marker = 0;
+  const seen: { t: number; ms: number }[] = [], waiting = new Map<string, number>(), sse = new AbortController(); let marker = 0;
   const listen = (async () => {
     const r = await fetch(base + "/stream", { headers: { cookie }, signal: sse.signal }); let buf = "";
     for await (const chunk of r.body!.pipeThrough(new TextDecoderStream() as any) as any) {
       buf += chunk; const parts = buf.split(/\r?\n\r?\n/); buf = parts.pop()!;
       for (const p of parts) if (/^event: ?device\.updated/m.test(p)) {
         const d = JSON.parse(p.match(/^data: ?(.*)$/m)![1]!), k = `${d.id}:${d.free_disk_mb}`, t = waiting.get(k);
-        if (t !== undefined) { seen.push(performance.now() - t); waiting.delete(k); }
+        if (t !== undefined) { seen.push({ t, ms: performance.now() - t }); waiting.delete(k); }
       }
     }
   })().catch((e) => { if (!sse.signal.aborted) throw e; });
 
-  const ack: number[] = [], codes: Record<number, number> = {}, accepted = new Set<string>(), generated = new Set<string>();
+  const ack: { t: number; ms: number }[] = [], codes: Record<number, number> = {}, accepted = new Set<string>(), generated = new Set<string>();
   let duplicates = 0, lostAcks = 0, down = false, sentHb = 0, giveUp = Infinity;
   const errors: unknown[] = [];
   const post = async (d: (typeof devices)[0], path: string, body: unknown) => {
     const t = performance.now();
     const r = await fetch(base + path, { method: "POST", headers: { authorization: `Bearer ${d.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
     const j = (await r.json()) as any; codes[r.status] = (codes[r.status] ?? 0) + 1;
-    return { r, j, ms: performance.now() - t };
+    return { r, j, t, ms: performance.now() - t };
   };
   const flush = async (d: (typeof devices)[0]) => {
     if (d.busy || down) return; d.busy = true;
     try {
       while (d.queue.length && !down && performance.now() < giveUp) {
-        const events = d.queue.slice(0, 100), { r, j, ms } = await post(d, "/device/events/batch", { schema_version: 1, events });
+        const events = d.queue.slice(0, 100), { r, j, t, ms } = await post(d, "/device/events/batch", { schema_version: 1, events });
         if (r.status === 429) { await sleep(1000 * Number(r.headers.get("retry-after") ?? 1)); continue; }
         if (!r.ok) { await sleep(500); continue; }
-        ack.push(ms); // only successful event batches count towards ACK latency
+        ack.push({ t, ms }); // only successful event batches count towards ACK latency
         if (Math.random() < 0.02) { lostAcks++; continue; } // ACK lost after commit: same ids are sent again
         if (j.results.length !== events.length) throw new Error("result count differs from batch");
         for (const x of j.results) { if (x.result === "rejected") throw new Error("rejected " + x.code); if (x.result === "duplicate") duplicates++; accepted.add(`${d.id}:${x.event_id}`); }
@@ -115,16 +115,20 @@ try {
   });
   await sleep(Math.max(0, origin + STEADY - performance.now() - 1));
   const steadyEvents = generated.size, steadyExpected = Math.round((N * STEADY) / EVERY);
-  const steady = { ack: [50, 95, 99].map((p) => pct(ack, p)), ui: [50, 95, 99].map((p) => pct(seen, p)), cpu: (100 * (stat().cpu - s0.cpu)) / ((performance.now() - t0) / 1000) };
+  const steadyEnd = performance.now(), steadyCpu = (100 * (stat().cpu - s0.cpu)) / ((performance.now() - t0) / 1000);
   // leak check: compare median memory of the second and the last quarter of the steady phase
   const q = Math.floor(rss.length / 4), leak = pct(rss.slice(3 * q), 50) / pct(rss.slice(q, 2 * q), 50) - 1;
-  down = true; await sleep(OUTAGE); ack.length = 0;
+  down = true; await sleep(OUTAGE);
+  // samples belong to the phase in which the request was SENT, so slow answers that arrive after the phase still count
+  const early = (v: typeof ack) => v.filter((x) => x.t < steadyEnd).map((x) => x.ms);
+  const steady = { ack: [50, 95, 99].map((p) => pct(early(ack), p)), ui: [50, 95, 99].map((p) => pct(early(seen), p)), cpu: steadyCpu };
   const missedUpdates = waiting.size; // everything sent in the steady phase had the whole outage to arrive
-  const backlog = devices.reduce((n, d) => n + d.queue.length, 0), r0 = performance.now(); down = false;
+  // recovery is over when every event that was queued at reconnect has been accepted; newer events do not matter
+  let pending = devices.flatMap((d) => d.queue.map((e) => `${d.id}:${e.event_id}`)); const backlog = pending.length, r0 = performance.now(); down = false;
   giveUp = r0 + 120_000;
   for (const d of devices) void flush(d).catch((e) => errors.push(e));
   let drained = Infinity;
-  for (; performance.now() < giveUp; await sleep(20)) if (devices.every((d) => d.queue.length <= 1)) { drained = (performance.now() - r0) / 1000; break; }
+  for (; performance.now() < giveUp; await sleep(20)) if (!(pending = pending.filter((k) => !accepted.has(k))).length) { drained = (performance.now() - r0) / 1000; break; }
   running = false; giveUp = performance.now() + 30_000; await Promise.all(loops);
   for (; performance.now() < giveUp && devices.some((d) => d.busy || d.queue.length); await sleep(50)) for (const d of devices) void flush(d).catch((e) => errors.push(e));
   await sleep(1500); clearInterval(rssTimer); sse.abort(); await listen;
@@ -138,7 +142,7 @@ try {
   const disk = ["", "-wal"].reduce((n, x) => { try { return n + statSync(join(dir, "load.db" + x)).size; } catch { return n; } }, 0) / 2 ** 20;
   const total = Object.values(codes).reduce((x, y) => x + y, 0), e5 = Object.entries(codes).filter(([c]) => +c >= 500).reduce((n, [, c]) => n + c, 0);
   const checks = { ack_p95: steady.ack[1]! <= 500, ack_p99: steady.ack[2]! <= 1500, dashboard_p95: steady.ui[1]! <= 2000, http_5xx: e5 / total < 0.01, drained_in_120s: drained <= 120, steady_total_exact: steadyEvents === steadyExpected, all_accepted: accepted.size === unique && [...generated].every((x) => accepted.has(x)), stored_ids_match: lost === 0 && foreign === 0 && stored.length === unique, every_heartbeat_reached_dashboard: missedUpdates === 0 && waiting.size === 0, counted_once: before === unique, survives_restart: after === unique, no_client_errors: errors.length === 0, no_db_errors: dbErrors === 0, ...(STEADY >= 600_000 ? { memory_growth_under_20_percent: leak < 0.2 } : {}) };
-  console.log(JSON.stringify({ devices: N, steady_s: STEADY / 1000, outage_s: OUTAGE / 1000, steady_events: steadyEvents, steady_expected: steadyExpected, unique_events: unique, lost_events: lost, foreign_events: foreign, missed_dashboard_updates: waiting.size, counted: before, counted_after_restart: after, duplicates, lost_acks: lostAcks, http: codes, heartbeats: sentHb, dashboard_samples: seen.length, ack_ms_p50_p95_p99: steady.ack, dashboard_ms_p50_p95_p99: steady.ui, recovery_ack_ms_p95: pct(ack, 95), backlog, drain_s: +drained.toFixed(2), server_cpu_percent: +steady.cpu.toFixed(1), rss_mb_start_end_max: [s0.rss, rss.at(-1)!, Math.max(...rss)].map(Math.round), rss_growth_percent: +(100 * leak).toFixed(1), db_mb: +disk.toFixed(1), slow_statements: slow, db_errors: dbErrors, checks }, null, 1));
+  console.log(JSON.stringify({ devices: N, steady_s: STEADY / 1000, outage_s: OUTAGE / 1000, steady_events: steadyEvents, steady_expected: steadyExpected, unique_events: unique, lost_events: lost, foreign_events: foreign, missed_dashboard_updates: waiting.size, counted: before, counted_after_restart: after, duplicates, lost_acks: lostAcks, http: codes, heartbeats: sentHb, dashboard_samples: seen.length, ack_ms_p50_p95_p99: steady.ack, dashboard_ms_p50_p95_p99: steady.ui, recovery_ack_ms_p95: pct(ack.filter((x) => x.t >= r0).map((x) => x.ms), 95), backlog, drain_s: +drained.toFixed(2), server_cpu_percent: +steady.cpu.toFixed(1), rss_mb_start_end_max: [s0.rss, rss.at(-1)!, Math.max(...rss)].map(Math.round), rss_growth_percent: +(100 * leak).toFixed(1), db_mb: +disk.toFixed(1), slow_statements: slow, db_errors: dbErrors, checks }, null, 1));
   if (errors.length) console.error(errors[0]);
   failed = Object.values(checks).some((x) => !x);
 } finally { await finish(); }

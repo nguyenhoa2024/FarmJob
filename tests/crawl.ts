@@ -14,6 +14,9 @@ type Page = import("@playwright/test").Page;
 type Context = import("@playwright/test").BrowserContext;
 const { values: a } = parseArgs({ options: { shots: { type: "string" }, only: { type: "string" } } });
 if (a.shots) mkdirSync(a.shots, { recursive: true });
+const words: string[] = []; // the app's own error messages, in both languages
+for (const l of ["en", "vi"]) for (const [k, v] of Object.entries(((await import(join(frontend, `src/i18n/${l}.ts`))) as any)[l] as Record<string, string>)) if (k.startsWith("error.")) words.push(v);
+if (words.length < 20) throw new Error("error messages not found");
 const VIEWPORTS = [[375, 667], [390, 844], [768, 1024], [1366, 768], [1440, 900], [1920, 1080]] as const;
 const problems = new Set<string>(), exempt = new Set<string>(), repeats = new Set<string>(); let pagesSeen = 0, pressed = 0;
 const bad = (x: string) => problems.add(x);
@@ -36,7 +39,7 @@ const open = async (page: Page, href: string) => {
 };
 /** Collect what changes: elements (as a path) touched by mutations, and requests. */
 async function observe(page: Page, ms: number, act?: () => Promise<void>) {
-  const reqs = new Set<string>(), onReq = (r: any) => { if (!/\/stream$/.test(r.url())) reqs.add(r.method() + new URL(r.url()).pathname); }, onDl = () => reqs.add("download");
+  const reqs = new Map<string, number>(), add = (k: string) => reqs.set(k, (reqs.get(k) ?? 0) + 1), onReq = (r: any) => { if (!/\/stream$/.test(r.url())) add(r.method() + new URL(r.url()).pathname); }, onDl = () => add("download");
   page.on("request", onReq); page.on("download", onDl);
   await page.evaluate(() => {
     const path = (n: Node | null): string => { const p: string[] = []; for (let e = n instanceof Element ? n : n?.parentElement ?? null; e; e = e.parentElement) p.push(e.tagName + [...(e.parentElement?.children ?? [])].indexOf(e)); return p.join("<"); };
@@ -56,6 +59,8 @@ async function checkLayout(page: Page, href: string, tag: string, titles: Map<st
   if (got.pathname + got.hash.split("?")[0] !== want.pathname + want.hash.split("?")[0]) bad(`${tag} ${short(href)} redirected to ${short(page.url())}`);
   const title = (await page.locator("main h1").first().innerText()).trim();
   const same = titles.get(title); if (!title) bad(`${tag} ${short(href)} has no title`); else if (same && same !== short(href)) bad(`${tag} ${short(href)} shows the same title as ${same}: ${title}`); titles.set(title, short(href));
+  const text = await page.locator("main").innerText(), shown = words.find((w) => text.includes(w)); if (shown) bad(`${tag} ${short(href)} shows an error: ${shown}`);
+  if (text.replace(title, "").trim().length < 40) bad(`${tag} ${short(href)} is almost empty`);
   const f = await page.evaluate(() => {
     const vis = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
     const d = document.documentElement, small: string[] = [], cut: string[] = [], tiny: string[] = [];
@@ -79,6 +84,7 @@ async function checkLayout(page: Page, href: string, tag: string, titles: Map<st
 
 async function pressAll(page: Page, href: string, tag: string, at: (x: string) => void) {
   await open(page, href);
+  const idle = (await observe(page, 2500)).changes; // clocks and live data change these on their own
   const names = await page.locator("main button:visible:enabled").evaluateAll((b) => b.map((x) => (x.getAttribute("aria-label") || x.textContent || "").trim().slice(0, 60)));
   const total = new Map<string, number>(), nth = new Map<string, number>(); for (const n of names) total.set(n, (total.get(n) ?? 0) + 1);
   for (let i = 0; i < names.length; i++) {
@@ -90,18 +96,41 @@ async function pressAll(page: Page, href: string, tag: string, at: (x: string) =
     if (!name) bad(`${tag} ${short(href)}: button ${i} has no accessible name`);
     if (!(await b.count())) { bad(`${tag} ${short(href)}: button "${name}" vanished after reload`); continue; }
     const current = await b.evaluate((x) => x.getAttribute("aria-pressed") === "true" || x.getAttribute("aria-selected") === "true" || x.getAttribute("aria-checked") === "true");
-    const before = await observe(page, 300); let clicked = true;
-    const after = await observe(page, 300, async () => { try { await b.click({ timeout: 2000 }); } catch { clicked = false; } });
-    if (!clicked) { bad(`${tag} ${short(href)}: button "${name}" cannot be clicked`); continue; }
+    const press = async (target: typeof b) => { // true: effect of its own, false: none, null: not clickable
+      const before = await observe(page, 300); let clicked = true;
+      const after = await observe(page, 300, async () => { try { await target.click({ timeout: 2000 }); } catch { clicked = false; } });
+      if (!clicked) return null;
+      return after.moved || [...after.reqs.keys()].some((x) => !before.reqs.has(x)) || [...after.changes].some((x) => !before.changes.has(x) && !idle.has(x)) ? true : { again: [...after.reqs.keys()] };
+    };
+    let r = await press(b);
+    if (r === null) { bad(`${tag} ${short(href)}: button "${name}" cannot be clicked`); continue; }
     pressed++;
-    const own = after.moved || [...after.reqs].some((x) => !before.reqs.has(x)) || [...after.changes].some((x) => !before.changes.has(x));
-    if (!own) { if (current) exempt.add(`${short(href)} "${name}"`); else bad(`${tag} ${short(href)}: button "${name}" has no effect`); }
+    if (r !== true && current) { // already selected: choose a neighbour, then it must react
+      const other = b.locator("xpath=../button[not(@aria-pressed='true') and not(@aria-selected='true') and not(@aria-checked='true')]").first();
+      if (await other.count()) { await b.evaluate((x) => x.setAttribute("data-crawl", "1")); await other.click(); await page.waitForTimeout(300); const t = page.locator('[data-crawl="1"]'); if (await t.count()) r = await press(t); } else exempt.add(`${short(href)} "${name}"`);
+      if (r !== true && await other.count()) bad(`${tag} ${short(href)}: selected button "${name}" does not react after choosing another`);
+    } else if (r !== true) { // same request as background polling: it must follow the click every time and not appear in every quiet window
+      let hits = r && r.again.length ? 1 : 0, quiet = 0;
+      for (let n = 0; hits && n < 2; n++) { await page.waitForTimeout(300); if ((await observe(page, 300)).reqs.size) quiet++; if ((await observe(page, 300, () => b.click({ timeout: 2000 }).catch(() => {}))).reqs.size) hits++; }
+      if (hits < 3 || quiet === 2) bad(`${tag} ${short(href)}: button "${name}" has no effect`);
+    }
     const dialog = page.locator('[role="dialog"]:visible').first();
     if (await dialog.count()) {
       const box = await dialog.boundingBox(), v = page.viewportSize()!;
       if (box && (box.x < -1 || box.y < -1 || box.x + box.width > v.width + 1 || box.y + box.height > v.height + 1)) bad(`${tag} ${short(href)}: dialog from "${name}" leaves the screen`);
+      const inner = await dialog.locator("button:visible:enabled").count();
       await page.keyboard.press("Escape"); await page.waitForTimeout(150);
       if (await page.locator('[role="dialog"]:visible').count()) bad(`${tag} ${short(href)}: Escape does not close the dialog from "${name}"`);
+      // Press what is inside too. Writes are cut off, so that parallel browsers keep their data; the flows confirm the real result.
+      if (k === 1) for (let j = 0; j < inner; j++) {
+        await open(page, href); await page.locator("main button:visible:enabled").nth(i).click(); await dialog.waitFor({ timeout: 3000 }).catch(() => {});
+        const x = dialog.locator("button:visible:enabled").nth(j); if (!(await x.count())) { bad(`${tag} ${short(href)}: dialog of "${name}" changed between openings`); break; }
+        const label = ((await x.getAttribute("aria-label")) || (await x.innerText())).trim(); at(`${tag} ${short(href)} "${name}" > "${label}"`);
+        const cut = (route: any) => route.request().method() === "GET" ? route.continue() : route.abort(); await page.route("**/api/**", cut);
+        const invalid = await dialog.locator(":invalid").count(), got = await press(x); pressed++; await page.unroute("**/api/**", cut);
+        // an empty required field: the browser itself shows the message and focuses the field
+        if (got !== true && !(invalid && (await x.getAttribute("type").catch(() => "")) === "submit")) bad(`${tag} ${short(href)}: dialog button "${name}" > "${label}" ${got === null ? "cannot be clicked" : "has no effect"}`);
+      }
     }
   }
 }
@@ -113,11 +142,11 @@ try {
     try {
       const jobs: Promise<void>[] = [];
       if (a.only !== "buttons") for (const [n, [width, height]] of VIEWPORTS.entries()) jobs.push((async () => {
+        const door = await browser.newContext(); await signIn(door, stack.url, `admin${n}`, stack.password); const storageState = await door.storageState(); await door.close(); // one login: they are rate limited
         for (const lang of ["vi", "en"]) for (const scheme of ["light", "dark"] as const) {
-          const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 800 });
+          const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 800, storageState });
           await ctx.addInitScript((l) => { try { localStorage.setItem("fj_lang", l); } catch { /* about:blank */ } }, lang);
           const tag = `[${mod} ${width} ${lang} ${scheme}]`, page = await ctx.newPage(); let now = "start"; watch(page, () => `${tag} ${now}`);
-          await signIn(ctx, stack.url, `admin${n}`, stack.password);
           await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
           const all = await menu(page), list = all.find((x) => /devices$/.test(x));
           if (devices !== !!list) bad(`${tag} device menu ${list ? "shown" : "missing"}`);

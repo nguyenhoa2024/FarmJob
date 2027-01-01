@@ -21,7 +21,7 @@ export async function startStack(o: { devices: boolean; synthetic?: number }) {
   const start = async () => {
     proc = spawn(process.execPath, ["src/main.ts"], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     for (const s of [proc.stdout!, proc.stderr!]) s.on("data", (x) => log.push(String(x)));
-    for (let i = 0; i < 100; i++) { try { if ((await fetch(api + "/health/ready")).ok) return; } catch { /* starting */ } await sleep(100); }
+    for (let i = 0; i < 100; i++) { try { if ((await fetch(api + "/health/ready")).ok) { tmp.own("e2e.db"); return; } } catch { /* starting */ } await sleep(100); }
     throw new Error("backend did not start: " + log.join(""));
   };
   const stop = async (signal: NodeJS.Signals = "SIGTERM") => { if (proc && proc.exitCode === null && proc.signalCode === null) { const p = new Promise((r) => proc!.once("exit", r)); proc.kill(signal); await p; } };
