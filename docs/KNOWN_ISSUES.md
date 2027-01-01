@@ -7,6 +7,7 @@ Chỉ ghi những điểm còn ảnh hưởng. Lỗi đã sửa nằm trong lị
 | P2 | `npm audit` báo 2 cảnh báo moderate của `glob`, đi theo `@fastify/static` 11.0.0 | Backend đăng ký plugin với `serve: false`, nên đoạn mã bị cảnh báo không nhận dữ liệu từ bên ngoài | Chưa có bản vá tương thích. Không dùng `--force`. Kiểm tra lại khi `@fastify/static` ra bản mới |
 | P2 | Mỗi tài khoản mở được tối đa 4 luồng realtime cùng lúc | Tab thứ năm của cùng tài khoản không cập nhật tức thời | Giới hạn có chủ đích để bảo vệ máy chủ. Trang vẫn dùng được và thử lại chậm |
 | P2 | Khi build hỏng, `farmjobctl release` xóa thư mục build tạm của chính nó mà không đối chiếu từng tệp | Chỉ đáng kể nếu chương trình khác ghi vào thư mục tên ngẫu nhiên, quyền 0700, vừa được tạo | Chấp nhận. Công cụ vẫn kiểm tra inode, chủ sở hữu, mount và không đi theo symlink |
+| P2 | Trang Người dùng và Mã ghép nối tải toàn bộ danh sách rồi mới chia trang ở trình duyệt | Chỉ đáng kể khi có hàng chục nghìn bản ghi | Chưa đo ở quy mô lớn. Thêm phân trang ở API nếu cần |
 
 ## Môi trường máy Ubuntu
 

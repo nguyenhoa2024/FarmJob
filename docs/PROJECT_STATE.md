@@ -1,7 +1,10 @@
 # Trạng thái dự án
 
-Mốc V2 chỉ ghi nhận đặc tả và hướng dẫn phối hợp trên GitHub. Chưa xác minh hiện trạng source local Ubuntu, thiết bị, bộ điều phối hay kết quả test. Không tự gán phần trăm hoàn thành từ số file.
+Cập nhật 02/01/2027. FarmJob là website và server quản trị độc lập, phạm vi trong [SCOPE](SCOPE.md).
 
-Khi khởi động, đối chiếu ticket, PR, SHA và CI. Nếu FJ-01 chưa có chủ thì điều phối viên giao khảo sát trước. Nếu đã có bằng chứng mới hơn, tiếp tục từ checkpoint được xác minh. Chỉ cập nhật trang này khi đổi mốc, liên kết bản ghi chính thay vì sao chép log.
+- Mã nằm trên nhánh tích hợp `feat/device-console`. `main` chưa thay đổi.
+- Đã có: giao diện VI/EN, API theo [contract 1.1](openapi.yaml), SQLite, backup và phục hồi, bộ điều phối AI, công cụ release và rollback.
+- Kết quả kiểm thử: [TEST_REPORT](TEST_REPORT.md). Vấn đề còn lại: [KNOWN_ISSUES](KNOWN_ISSUES.md). Cách triển khai: [DEPLOYMENT](DEPLOYMENT.md).
+- Trạng thái từng ticket nằm trong kho của bộ điều phối: `node tools/coordinator/cli.ts list`.
 
-Mẫu tóm tắt gồm mốc, số ticket DONE trên tổng phạm vi, SHA, bằng chứng, blocker và bước kế.
+Chưa làm và cần chủ máy quyết định: gộp vào `main`, cài dịch vụ systemd, mở truy cập từ ngoài.
