@@ -1,6 +1,6 @@
 # Báo cáo kiểm thử
 
-Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm. Mã giao diện `35d13c9`, backend `07c3ec7`, bộ điều phối `0226de7`, mã gộp `cff6730`.
+Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm. Mã giao diện `20293c0`, backend `07c3ec7`, bộ điều phối `0226de7`.
 
 | Loại | Kiểm tra | Kết quả |
 |---|---|---|
