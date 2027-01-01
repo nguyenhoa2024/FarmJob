@@ -1,9 +1,11 @@
+import { migrations } from './migrations.ts'
+import { snapshot, createBackup } from './backup.ts'
 import { older } from '../version.ts'
 import { DatabaseSync, type SQLInputValue as Value } from 'node:sqlite'
-import { chmodSync, closeSync, openSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, closeSync, openSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { setImmediate } from 'node:timers/promises'
-import { hash, iso, type Row } from '../db.ts'
+import { iso, type Row } from '../db.ts'
 export function open(path: string, slow: (name: string) => void = name => console.warn('Slow statement', name)) {
   if (path !== ':memory:') {
     closeSync(openSync(path, 'a', 0o600))
@@ -29,13 +31,9 @@ export function open(path: string, slow: (name: string) => void = name => consol
   function migrate(down = false) {
     transaction(() => {
       db.exec('CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,checksum TEXT)')
-      const root = new URL('../../migrations/', import.meta.url)
-      const files = readdirSync(root).filter(x => x.endsWith('.up.sql')).sort()
+      const files = migrations()
       const applied = all('select * from migrations order by name')
-      for (const [i, name] of files.entries()) {
-        const up = readFileSync(new URL(name, root), 'utf8')
-        const undo = readFileSync(new URL(name.replace('.up.', '.down.'), root), 'utf8')
-        const checksum = hash(up + '\0' + undo)
+      for (const [i, { name, up, undo, checksum }] of files.entries()) {
         if (applied[i]) {
           if (applied[i].name !== name || applied[i].checksum !== checksum) throw Error('Migration mismatch')
           if (down && i === applied.length - 1) { db.exec(undo); run('delete from migrations where name=?', name) }
@@ -44,19 +42,19 @@ export function open(path: string, slow: (name: string) => void = name => consol
       if (applied.length > files.length) throw Error('Unknown migration')
     })
   }
-  function backup(file: string) {
-    closeSync(openSync(file, 'wx', 0o600))
-    namedRun('backup', 'VACUUM INTO ?', file)
-  }
-  async function purge(now: number) {
+  const backup = (target: string) => snapshot(db, target)
+  const onlineBackup = (dir: string, now: number) => createBackup(db, dir, now)
+  async function purge(now: number, devicesEnabled = true) {
     const days = repo.settings()!.activity_retention_days
     for (const [table, col, age] of [
       ['metrics', 'at', 8], ['heartbeats', 'received_at', 7], ['activity', 'at', days],
       ['events', 'received_at', days], ['hourly', 'hour', days], ['alerts', 'resolved_at', days],
       ['sessions', 'seen', 0.5], ['sessions', 'created', 7]
     ] as const) {
+      if (!devicesEnabled && ['events', 'hourly', 'heartbeats'].includes(table)) continue
       const cutoff = now - age * 86400000
-      const sql = 'delete from ' + table + ' where rowid in (select rowid from ' + table + ' where ' + col + '<?' + (table === 'events' ? ' and occurred_at<?' : '') + ' limit 500)'
+      const hostOnly = !devicesEnabled && table === 'alerts' ? "type!='DEVICE_OFFLINE' and " : ''
+      const sql = 'delete from ' + table + ' where rowid in (select rowid from ' + table + ' where ' + hostOnly + col + '<?' + (table === 'events' ? ' and occurred_at<?' : '') + ' limit 500)'
       // Future-dated events can remain replayable after receipt expires.
       const args = table === 'sessions' ? [cutoff] : table === 'events' ? [iso(cutoff), iso(cutoff)] : [iso(cutoff)]
       while (db.isOpen) {
@@ -78,6 +76,13 @@ export function open(path: string, slow: (name: string) => void = name => consol
     const items = namedAll(table + 'Page', 'select *' + from + ' order by ' + order + ' limit ? offset ?', ...args, limit ?? page_size, limit ? 0 : (page - 1) * page_size)
     return { items, page, page_size, total: limit ? items.length : namedOne(table + 'Count', 'select count(*) n' + from, ...args)!.n }
   }
+  db.function('versionKey', { deterministic: true }, version => {
+    const parts = String(version).split('.')
+    return Array.from({ length: 4 }, (_, i) => {
+      const n = (parts[i] ?? '0').replace(/^0+(?=\d)/, '')
+      return String(n.length).padStart(10, '0') + n
+    }).join('')
+  })
   db.function('outdated', { deterministic: true }, (a, b) => Number(older(String(a), b ? String(b) : null)))
   db.function('containsText', { deterministic: true }, (value, term) => Number(String(value ?? '').toLowerCase().includes(String(term).toLowerCase())))
   const repo = {
@@ -98,12 +103,14 @@ export function open(path: string, slow: (name: string) => void = name => consol
       if (q.status) { clauses.push("case when approval='APPROVED' and last_seen_at>=? then 'ONLINE' else 'OFFLINE' end=?"); args.push(since, q.status) }
       if (q.outdated !== undefined) { clauses.push('outdated(app_version,?)=?'); args.push(min, +q.outdated) }
       if (q.q) { clauses.push('(containsText(name,?) or containsText(model,?) or containsText(install_id,?))'); args.push(q.q, q.q, q.q) }
-      const sort = ['name', 'last_seen_at', 'app_version', 'battery_level'].includes(q.sort) ? q.sort : 'created_at'
+      const sort = q.sort === 'app_version' ? 'versionKey(app_version)' : ['name', 'last_seen_at', 'battery_level'].includes(q.sort) ? q.sort : 'created_at'
       return page('devices', clauses, args, sort + (q.order === 'asc' ? ' asc' : ' desc') + ',rowid desc', q, exporting ? -1 : undefined)
     },
-    alerts(q: Row) {
+    alerts(q: Row, enabled: boolean) {
       const keys = ['state', 'type'].filter(k => q[k])
-      return page('alerts', keys.map(k => k + '=?'), keys.map(k => q[k]), 'rowid desc', q)
+      const clauses = keys.map(k => k + '=?')
+      if (!enabled) clauses.push("(type!='DEVICE_OFFLINE' or state='RESOLVED')")
+      return page('alerts', clauses, keys.map(k => q[k]), 'rowid desc', q)
     },
     activities(q: Row, exporting: boolean) {
       const keys = ['actor_type', 'action', 'device_id'].filter(k => q[k] !== undefined)
@@ -161,12 +168,12 @@ export function open(path: string, slow: (name: string) => void = name => consol
     recent: () => namedAll('recent', 'select * from metrics order by rowid desc limit 3'),
     latest: () => namedOne('latest', 'select * from metrics order by at desc,rowid desc limit 1'),
     currentDevices: () => namedAll('currentDevices', "select * from devices where approval!='REVOKED'"),
-    openCount: () => namedOne('openCount', "select count(*) n from alerts where state='OPEN'"),
+    openCount: (enabled: boolean) => namedOne('openCount', "select count(*) n from alerts where state='OPEN' and (? or type!='DEVICE_OFFLINE')", Number(enabled)),
     hourly: (hour: Value) => namedOne('hourly', 'select count from hourly where hour=?', hour),
     hasUsers: () => namedOne('hasUsers', 'select id from users'),
     demo: (id: Value, install: Value, name: Value, approval: Value, created: Value, updated: Value, seen: Value) => namedRun('demo', "insert into devices(id,install_id,name,model,os_version,app_version,app_build,approval,created_at,updated_at,last_seen_at) values(?,?,?,'iPhone','18','1.0','1',?,?,?,?)", id, install, name, approval, created, updated, seen),
   }
-  return { db, run, one, all, transaction, migrate, backup, purge, addUser, repo }
+  return { db, run, one, all, transaction, migrate, backup, onlineBackup, purge, addUser, repo }
 
 }
 

@@ -8,7 +8,7 @@ import { readFileSync, existsSync } from 'node:fs'
 const day = 86400000
 async function fixture(t: TestContext) {
   let now = Date.now()
-  const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent' }, clock: () => now, loops: false })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: ':memory:', logLevel: 'silent' }, clock: () => now, loops: false })
   t.after(() => app.close())
   const db = app.store
   const user = db.addUser('alice', 'fake.digest', 'admin', iso(now))

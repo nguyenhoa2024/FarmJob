@@ -7,7 +7,7 @@ type EngineStore = Pick<ReturnType<typeof open>['repo'],
   'alert' | 'approved' | 'audit' | 'buckets' | 'currentDevices' | 'deviceAlert' | 'hourly' | 'latest'
   | 'openAlert' | 'openCount' | 'recent' | 'resolveAlert' | 'sample' | 'settings' | 'unresolved'>
 
-export function engine(repo: EngineStore, clock: () => number, emit: (name: string, row: Row) => void) {
+export function engine(repo: EngineStore, clock: () => number, emit: (name: string, row: Row) => void, enabled: boolean) {
   const settings = () => repo.settings()!
   // Keep the alert deadline internal to this projection. Never expose approval time.
   const deadlines = new WeakMap<Row, number>()
@@ -55,7 +55,7 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
   const latest = () => repo.latest() ?? null
   function overview() {
     const s = settings(), devices = { total: 0, online: 0, offline: 0, pending: 0, outdated: 0 }, versions = new Map<string, number>()
-    for (const row of repo.currentDevices()) {
+    for (const row of enabled ? repo.currentDevices() : []) {
       const d = device(row, s)
       devices.total++
       if (d.approval === 'PENDING') devices.pending++
@@ -66,12 +66,12 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
     }
     const now = clock()
     return {
-      devices,
+      devices: enabled ? devices : null,
       versions: Array.from(versions, ([app_version, count]) => ({ app_version, count })),
-      alerts_open: repo.openCount()!.n, metrics: latest(),
+      alerts_open: repo.openCount(enabled)!.n, metrics: latest(),
       events_24h: Array.from({ length: 24 }, (_, i) => {
         const h = hour(now - (23 - i) * 3600000)
-        return { hour: h, count: repo.hourly(h)?.count ?? 0 }
+        return { hour: h, count: enabled ? repo.hourly(h)?.count ?? 0 : 0 }
       })
     }
   }

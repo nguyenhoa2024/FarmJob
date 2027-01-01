@@ -1,4 +1,4 @@
-# Device console backend
+# FarmJob console backend
 
 Run from backend/ with Node 26. The server reads process environment variables.
 See .env.example for defaults. Keep ../docs/openapi.yaml and migrations/ available at runtime.
@@ -8,10 +8,26 @@ Enable COOKIE_SECURE behind HTTPS.
 Run `node src/cli.ts migrate` then pipe one password line from a secure source to
 `node src/cli.ts create-admin [username]` (default admin). For an empty demo database,
 `node src/cli.ts seed-demo` also reads the admin password from stdin.
+The devices module defaults to off. Set `DEVICES_ENABLED=true` to enable pairing,
+device telemetry, offline detection and demo devices. The harness equivalent is
+`config.devicesEnabled`. Session responses expose the effective flag under
+`modules.devices`. Disabled device data stays in storage. Hourly dashboard buckets
+return zero counts while disabled. Signed-in users can read `/api/v1/openapi.json`.
+
 Start with `node src/main.ts`. Startup checks migration checksums and applies pending migrations.
 
 Use `node src/cli.ts backup <new-file>` for a standalone SQLite backup.
-Test a restore by pointing DB_PATH at a private copy of that file.
+Admins can POST to `/api/v1/system/backups` without a body and GET the same URL
+to list completed snapshots. Use a private BACKUP_DIR separate from static files.
+Only one API backup runs at a time per server. SQLite copies pages asynchronously.
+A worker verifies integrity and migration checksums before the file is synced
+and published. The API uses generated names. CLI output paths must be new.
+
+Use `node src/cli.ts restore <backup> <new-db-path>` to verify and restore into
+a separate file. Keep DB_PATH pointing to the live database. Neither argument
+may be DB_PATH. Restore requires this release's migration checksums. It does
+not switch the running server to the restored file.
+
 Stop the server before `node src/cli.ts rollback`. This removes the most recent migration
 and its data. The first migration owns all application tables.
 `node src/cli.ts purge` runs retention immediately.
@@ -55,7 +71,7 @@ days and heartbeat history keeps seven.
 A PostgreSQL move would require an asynchronous repository and transaction API,
 awaited calls throughout handlers, engine, CLI and tests, pooled connections,
 PostgreSQL migrations, replacements for SQLite functions, rowid ordering and
-VACUUM INTO, and explicit locking for revocation, event deduplication and the
+the SQLite backup API, and explicit locking for revocation, event deduplication and the
 last-admin check. Preserve post-commit notifications and rerun crash and
 concurrency tests. Multiple servers would also need shared rate counters and
 stream invalidation. The coordinator currently has a separate SQLite reader.

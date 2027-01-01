@@ -19,7 +19,7 @@ test('parallel SQLite writers, live backup, SIGKILL and recovery', { timeout: 15
   function record(path: string) {
     for (const suffix of ['', '-shm', '-wal']) if (existsSync(path + suffix)) files.set(path + suffix, lstatSync(path + suffix).ino)
   }
-  const app = buildApp({ config: { dbPath: file, logLevel: 'silent' }, loops: false })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: file, logLevel: 'silent' }, loops: false })
   record(file)
   const child = fork('test/writer.ts', [file], { execArgv: [] })
   const exit = once(child, 'exit')
@@ -52,7 +52,7 @@ test('parallel SQLite writers, live backup, SIGKILL and recovery', { timeout: 15
     for (let i = 0; i < 35; i++) {
       await send(origin)
       if (origin === local && i === 4) {
-        app.store.backup(copy); record(copy)
+        await app.store.backup(copy); record(copy)
         const restored = open(copy)
         try {
           assert.equal(restored.one('pragma integrity_check')?.integrity_check, 'ok')

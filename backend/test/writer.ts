@@ -1,5 +1,5 @@
 import { buildApp } from '../src/app.ts'
-const app = buildApp({ config: { dbPath: process.argv[2], logLevel: 'silent' }, loops: false })
+const app = buildApp({ config: { devicesEnabled: true, dbPath: process.argv[2], logLevel: 'silent' }, loops: false })
 const url = await app.listen({ host: '127.0.0.1', port: 0 })
 process.send!(url)
 process.on('message', () => {

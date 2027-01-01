@@ -6,7 +6,7 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 
 test('reading stream survives 300 long notes while stalled socket is bounded', { timeout: 15000 }, async t => {
-  const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent' }, loops: false })
+  const app = buildApp({ config: { devicesEnabled: true, dbPath: ':memory:', logLevel: 'silent' }, loops: false })
   t.after(() => app.close())
   const addr = await app.listen({ host: '127.0.0.1', port: 0 })
   const db = app.store, now = Date.now()

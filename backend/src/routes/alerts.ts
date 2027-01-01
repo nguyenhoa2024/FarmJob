@@ -12,9 +12,10 @@ export function alerts(ctx: Context) {
       audit('activity.exported')
       res.type('text/csv'); return csv(items, Object.keys(spec.components.schemas.Activity.properties))
     }
-    case '/alerts': return repo.alerts(q)
+    case '/alerts': return repo.alerts(q, ctx.devicesEnabled)
     case '/alerts/{id}/ack': {
       const a = required(repo.alert(id))
+      if (!ctx.devicesEnabled && a.type === 'DEVICE_OFFLINE') fail(404, 'NOT_FOUND')
       if (a.state !== 'OPEN') fail(409, 'INVALID_STATE')
       repo.ack(actor.username, at(), id)
       const result = required(repo.alert(id))
