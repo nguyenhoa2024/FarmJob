@@ -130,6 +130,15 @@ const flows: Flow[] = [
       const all = await s.admin("GET", "/system/metrics?range=1h"), m = all.current, cpus: number[] = [m, ...all.items.slice(-5)].map((x: any) => x.cpu_percent), text = (await main.innerText()).replace(/,/g, "."), n = [...text.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => +x[1]!);
       return [(100 * m.disk_used_gb) / m.disk_total_gb, (100 * m.mem_used_mb) / m.mem_total_mb].every((x) => n.some((y) => Math.abs(x - y) < 1.5)) && cpus.some((x) => n.some((y) => Math.abs(x - y) <= 0.6)); }); };
     await near("/overview"); await near("/system");
+    // each value under its own label: known, clearly different values, with the stream blocked so that they stay
+    await v.page.route("**/api/v1/stream", (r) => r.abort());
+    const fake = (m: any) => m && { ...m, cpu_percent: 12, mem_used_mb: 6400, mem_total_mb: 10000, disk_used_gb: 38, disk_total_gb: 100 };
+    await v.page.route(/\/api\/v1\/(overview|system\/metrics)/, async (r) => { const res = await r.fetch(), j = await res.json(); if (j.metrics) j.metrics = fake(j.metrics); if (j.current) { j.current = fake(j.current); j.items = j.items.map(fake); } await r.fulfill({ response: res, json: j }); });
+    for (const path of ["/overview", "/system"]) { await v.page.goto("about:blank"); await v.go(path); await until(`${path} labels`, async () => {
+      const got = await main.evaluate((root) => Object.fromEntries(([["cpu", /^(host )?CPU/i], ["memory", /^(host )?(memory|RAM)/i], ["disk", /^(host )?disk/i]] as const).map(([k, re]) => {
+        const label = [...root.querySelectorAll("*")].find((e) => !e.closest("svg") && [...e.childNodes].some((n) => n.nodeType === 3 && re.test(n.textContent!.trim()))); let box: Element | null | undefined = label;
+        while (box && !/\d\s?%/.test((box as HTMLElement).innerText)) box = box.parentElement; return [k, box ? parseFloat((box as HTMLElement).innerText.match(/(\d+(?:[.,]\d+)?)\s?%/)![1]!.replace(",", ".")) : null]; })));
+      if (got.cpu === 12 && got.memory === 64 && got.disk === 38) return true; throw new Error(JSON.stringify(got)); }); }
     const count = async () => (await s.admin("GET", "/activity?page_size=1")).total as number; await v.go("/activity");
     await until("activity total", async () => { const low = await count(), shown = (await main.innerText()).match(/\d+\s*[–-]\s*\d+ of ([\d.,]+)/), high = await count(); return shown && +shown[1]!.replace(/\D/g, "") >= low && +shown[1]!.replace(/\D/g, "") <= high; });
     await v.go("/settings"); await until("retention", async () => (await v.page.locator("#cfg-retention").inputValue()) === "90"); v.check(); await v.ctx.close();
