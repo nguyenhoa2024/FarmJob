@@ -127,10 +127,20 @@ const flows: Flow[] = [
   ["pages show the server's real numbers", "core", async (s) => {
     const v = await visitor(s); await v.login("operator"); await live(v.page); const main = v.page.locator("main");
     const near = async (path: string) => { await v.go(path); await until(`${path} shows disk, memory and CPU`, async () => {
-      const m = (await s.admin("GET", "/system/metrics?range=1h")).current, text = (await main.innerText()).replace(/,/g, "."), n = [...text.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => +x[1]!);
-      return [(100 * m.disk_used_gb) / m.disk_total_gb, (100 * m.mem_used_mb) / m.mem_total_mb].every((x) => n.some((y) => Math.abs(x - y) < 1.5)) && n.length >= 3; }); };
+      const all = await s.admin("GET", "/system/metrics?range=1h"), m = all.current, cpus: number[] = [m, ...all.items.slice(-5)].map((x: any) => x.cpu_percent), text = (await main.innerText()).replace(/,/g, "."), n = [...text.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((x) => +x[1]!);
+      return [(100 * m.disk_used_gb) / m.disk_total_gb, (100 * m.mem_used_mb) / m.mem_total_mb].every((x) => n.some((y) => Math.abs(x - y) < 1.5)) && cpus.some((x) => n.some((y) => Math.abs(x - y) <= 0.6)); }); };
     await near("/overview"); await near("/system");
-    await v.go("/activity"); const total = (await s.admin("GET", "/activity?page_size=1")).total; await until("activity total", async () => (await main.innerText()).replace(/[.,](?=\d{3})/g, "").includes(String(total)) || (await s.admin("GET", "/activity?page_size=1")).total !== total);
+    // each value under its own label: known, clearly different values, with the stream blocked so that they stay
+    await v.page.route("**/api/v1/stream", (r) => r.abort());
+    const fake = (m: any) => m && { ...m, cpu_percent: 12, mem_used_mb: 6400, mem_total_mb: 10000, disk_used_gb: 38, disk_total_gb: 100 };
+    await v.page.route(/\/api\/v1\/(overview|system\/metrics)/, async (r) => { const res = await r.fetch(), j = await res.json(); if (j.metrics) j.metrics = fake(j.metrics); if (j.current) { j.current = fake(j.current); j.items = j.items.map(fake); } await r.fulfill({ response: res, json: j }); });
+    for (const path of ["/overview", "/system"]) { await v.page.goto("about:blank"); await v.go(path); await until(`${path} labels`, async () => {
+      const got = await main.evaluate((root) => Object.fromEntries(([["cpu", /^(host )?CPU/i], ["memory", /^(host )?(memory|RAM)/i], ["disk", /^(host )?disk/i]] as const).map(([k, re]) => {
+        const label = [...root.querySelectorAll("*")].find((e) => !e.closest("svg") && [...e.childNodes].some((n) => n.nodeType === 3 && re.test(n.textContent!.trim()))); let box: Element | null | undefined = label;
+        while (box && !/\d\s?%/.test((box as HTMLElement).innerText)) box = box.parentElement; return [k, box ? parseFloat((box as HTMLElement).innerText.match(/(\d+(?:[.,]\d+)?)\s?%/)![1]!.replace(",", ".")) : null]; })));
+      if (got.cpu === 12 && got.memory === 64 && got.disk === 38) return true; throw new Error(JSON.stringify(got)); }); }
+    const count = async () => (await s.admin("GET", "/activity?page_size=1")).total as number; await v.go("/activity");
+    await until("activity total", async () => { const low = await count(), shown = (await main.innerText()).match(/\d+\s*[–-]\s*\d+ of ([\d.,]+)/), high = await count(); return shown && +shown[1]!.replace(/\D/g, "") >= low && +shown[1]!.replace(/\D/g, "") <= high; });
     await v.go("/settings"); await until("retention", async () => (await v.page.locator("#cfg-retention").inputValue()) === "90"); v.check(); await v.ctx.close();
   }],
   ["device: approve, live update, edit, revoke", "devices", async (s) => {
@@ -146,6 +156,11 @@ const flows: Flow[] = [
   }],
   ["devices: search, CSV export, one-time code", "devices", async (s) => {
     const v = await visitor(s); await v.login("admin1"); await live(v.page); await v.go("/devices");
+    const shown = () => v.page.locator('main a[href*="/devices/"]').evaluateAll((l) => [...new Set(l.map((e) => e.getAttribute("href")!.split("/").pop()!))].sort().join());
+    const size = (await shown()).split(",").length, api = async (n: number) => (await s.admin("GET", `/devices?page=${n}&page_size=${size}`)).items.map((x: any) => x.id).sort().join();
+    assert.ok(size >= 10 && size < 30, `page shows ${size} devices`);
+    await until("page 1 records", async () => (await shown()) === (await api(1))); await button(v.page.locator("main"), /^Next/).click(); await until("page 2 records", async () => (await shown()) === (await api(2)));
+    await button(v.page.locator("main"), /^Previous/).click(); await until("page 1 again", async () => (await shown()) === (await api(1)));
     await v.page.getByRole("searchbox").or(v.page.getByRole("textbox", { name: /^Search/ })).first().fill("Máy thử 07"); await until("one result", async () => (await v.page.locator("main").getByText(/Máy thử \d\d/).count()) >= 1 && (await v.page.locator("main").getByText(/Máy thử (?!07)\d\d/).count()) === 0);
     const [file] = await Promise.all([v.page.waitForEvent("download"), button(v.page, /^Export CSV$/).click()]); assert.match(file.suggestedFilename(), /\.csv$/);
     const lines = readFileSync(await file.path(), "utf8").replace(/^\ufeff/, "").trim().split(/\r?\n/); assert.equal(lines.length, 2, "header and the one filtered device"); assert.ok(lines[1]!.includes("Máy thử 07") && lines[1]!.includes("iPhone15,2"), lines[1]);
@@ -157,10 +172,11 @@ const flows: Flow[] = [
   }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/activity");
+    const add = async (n: string) => { const u = await s.admin("POST", "/users", { username: n, password: "first-password-1", role: "viewer" }); return v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: new RegExp(`${n.replace(".", "\\.")}|${u.id.slice(0, 8)}`) }).first(); };
+    await v.page.route("**/api/v1/stream", (r) => r.abort()); // keeps the browser away until the missed record exists
     await s.stop("SIGKILL"); await v.page.getByTestId("sse-status").filter({ hasNotText: /^\s*Live/ }).waitFor({ timeout: 10_000 });
-    await s.start(); await live(v.page); const made = await s.admin("POST", "/users", { username: "after.restart", password: "first-password-1", role: "viewer" });
-    const target = new RegExp(`after\\.restart|${made.id.slice(0, 8)}`); // only the new record carries this id
-    await v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: target }).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
+    await s.start(); const missed = await add("missed.record"); await v.page.waitForTimeout(300); await v.page.unroute("**/api/v1/stream"); await live(v.page); await missed.waitFor({ timeout: 10_000 });
+    await (await add("after.restart")).waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
   }],
 ];
 
