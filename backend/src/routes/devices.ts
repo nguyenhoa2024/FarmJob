@@ -1,0 +1,83 @@
+import { randomUUID } from 'node:crypto'
+import { equal, secret, hash, iso, type Row } from '../db.ts'
+import { hour, visible } from '../engine.ts'
+import { validEvent, spec } from '../contract.ts'
+import { csv, required, fail, type Context } from './context.ts'
+
+export function devices(ctx: Context) {
+  const { path, method, repo, actor, b, q, req, res, s, id, clock, at, audit, changed } = ctx
+  const { activity, device, sync } = ctx.service
+  const loadDevice = (key: string) => device(required(repo.deviceById(key)), s)
+  switch (path) {
+    case '/enrollment-codes': {
+      if (method === 'get') return { items: repo.codes() }
+      const code = secret(), key = randomUUID()
+      repo.issueCode(key, hash(code), b.label, actor.id, at(), iso(clock() + (b.ttl_minutes ?? 60) * 60000))
+      audit('enrollment.created', 'enrollment', key); res.code(201)
+      return { ...repo.code(key), code }
+    }
+    case '/device/enroll': {
+      const code = repo.usableCode(hash(b.code), at())
+      if (!code || !equal(hash(b.code), code.hash)) fail(400, 'INVALID_CODE')
+      const install = b.install_id.toLowerCase()
+      const old = repo.installed(install)
+      if (old && old.approval !== 'REVOKED') fail(409, 'ALREADY_ENROLLED')
+      const key = old?.id ?? randomUUID(), token = secret()
+      repo.enroll(key, install, hash(token), b.name, b.model, b.os_version, b.app_version, b.app_build, at(), at())
+      repo.consumeCode(at(), key, code.id)
+      const d = loadDevice(key)
+      sync(d); activity('device.enrolled', d, 'device', key, req.id); res.code(201)
+      return { device_id: key, device_token: token, approval: d.approval, heartbeat_interval_seconds: s.heartbeat_interval_seconds }
+    }
+    case '/device/heartbeat': {
+      const now = at()
+      repo.heartbeat(b.os_version, b.app_version, b.app_build, b.battery_level ?? null, b.free_disk_mb ?? null, b.network ?? null, now, req.ip, now, actor.id)
+      repo.recordBeat(actor.id)
+      const d = loadDevice(actor.id); sync(d)
+      return { server_time: now, heartbeat_interval_seconds: s.heartbeat_interval_seconds, min_app_version: s.min_app_version, outdated: d.outdated }
+    }
+    case '/device/events/batch': {
+      const results = b.events.map((e: Row) => {
+        const event_id = typeof e?.event_id === 'string' ? e.event_id.toLowerCase() : ''
+        const occurred = typeof e?.occurred_at === 'string' ? Date.parse(e.occurred_at) : NaN
+        if (!validEvent(e) || !Number.isFinite(occurred) || occurred > clock() + 86400000 || occurred < clock() - s.activity_retention_days * 86400000) return { event_id, result: 'rejected', code: 'INVALID_EVENT' }
+        const payload = JSON.stringify({ ...e, event_id }, Object.keys(e).sort()), content = hash(payload)
+        const previous = repo.event(actor.id, event_id)
+        if (previous) return previous.hash === content ? { event_id, result: 'duplicate' } : { event_id, result: 'rejected', code: 'ID_CONFLICT' }
+        repo.addEvent(actor.id, event_id, content, payload, at(), iso(occurred))
+        repo.incrementHour(hour(occurred))
+        changed()
+        return { event_id, result: 'accepted' }
+      })
+      return { results }
+    }
+    case '/devices/{id}/heartbeats':
+      loadDevice(id)
+      return { items: repo.history(id, q.limit ?? 100) }
+    case '/devices/{id}':
+    case '/devices/{id}/approve':
+    case '/devices/{id}/revoke': {
+      const d = loadDevice(id)
+      if (method === 'get') return visible(d, actor.role)
+      if (method === 'patch') {
+        repo.editDevice(b.name ?? d.name, b.note ?? d.note, at(), id)
+        audit('device.updated', 'device', id)
+      } else {
+        const approve = path.endsWith('/approve')
+        if (d.approval === 'REVOKED' || approve && d.approval !== 'PENDING') fail(409, 'INVALID_STATE')
+        repo.approval(approve ? 'APPROVED' : 'REVOKED', approve ? at() : null, +approve, at(), id)
+        audit(approve ? 'device.approved' : 'device.revoked', 'device', id)
+      }
+      const updated = loadDevice(id); sync(updated); return updated
+    }
+    case '/devices':
+    case '/devices/export.csv': {
+      const result = repo.devices(q, iso(clock() - s.offline_after_seconds * 1000), s.min_app_version, path !== '/devices')
+      const rows = result.items.map(r => visible(device(r, s), actor.role))
+      if (path === '/devices') return { ...result, items: rows }
+      audit('devices.exported')
+      res.type('text/csv'); return csv(rows, Object.keys(spec.components.schemas.Device.properties))
+    }
+    default: fail(404, 'NOT_FOUND')
+  }
+}

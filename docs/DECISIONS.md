@@ -10,5 +10,6 @@
 | D06 | 2027-01-02: SQLite (node:sqlite, WAL) thay PostgreSQL | Một máy chủ, tối đa khoảng 100 thiết bị, máy không có PostgreSQL/Docker, không cần sudo | Cần nhiều tiến trình ghi hoặc đo tải không đạt |
 | D07 | 2027-01-02: Fastify + TypeScript chạy trực tiếp bằng Node 26, React + Vite + Tailwind | Ít dependency, không cần bước build backend | Node bỏ type stripping |
 | D08 | 2027-01-02: SSE cho dashboard, phiên cookie HttpOnly + CSRF | Luồng một chiều, tự kết nối lại | Cần kênh hai chiều |
+| D09 | 2027-01-02: FarmJob là website/server độc lập, quản lý thiết bị là module tùy chọn và tắt mặc định | Chủ dự án tách phone sang XtouchPR (V3.2) | Chủ dự án yêu cầu tích hợp |
 
 Khi bổ sung quyết định, ghi ngày UTC, lựa chọn, căn cứ, hệ quả, phương án quay lại và link PR.

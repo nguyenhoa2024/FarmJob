@@ -1,6 +1,18 @@
-# Ranh giới kiến trúc
+# Kiến trúc
 
-- TIPA gửi metadata và sự kiện đã lọc qua HTTPS. Backend xác thực thiết bị và phạm vi, ghi sự kiện duy nhất rồi mới ACK. Dashboard nhận thay đổi qua SSE hoặc WebSocket có kiểm tra quyền. Không mở dịch vụ loopback ra ngoài.
-- Tách quyền quản trị FarmJob khỏi dữ liệu trạng thái bên thứ ba. Hai adapter bên ngoài chỉ đọc trạng thái được phép. Điều phối nội bộ chỉ phục vụ tác vụ FarmJob.
-- Điều phối AI là thành phần phát triển độc lập, không dùng danh tính production, không nhận lệnh tùy ý từ nội dung Issue. Mỗi ticket gắn với phạm vi file, revision, người làm và reviewer.
-- OpenAPI version hóa là hợp đồng sau khi FJ-01 chốt. Ghi rõ trường bắt buộc, mã lỗi, ví dụ giả, quyền và quy tắc tương thích. Tách trạng thái tài khoản, lần kiểm tra, kết nối và quyền.
+```
+Trình duyệt ── HTTPS, cookie phiên + CSRF ──┐
+                                            ├─ Fastify /api/v1 ── lớp lưu trữ ── SQLite (WAL)
+Client ngoài (tùy chọn) ── Bearer token ────┘        │
+                                                     └─ SSE ── trình duyệt
+Bộ điều phối AI ── coordinator.db ── chỉ đọc ── /ai/tasks
+```
+
+- **Lõi** (`backend/`, `frontend/`): không phụ thuộc thiết bị nào. Backend phục vụ luôn bản build của website trên cùng cổng.
+- **Module `devices`**: nhóm route `/devices*`, `/enrollment-codes*`, `/device/*`. Khi tắt, các route này trả 404 `MODULE_DISABLED`, không chạy bộ dò mất kết nối và website ẩn các màn hình liên quan. Dữ liệu cũ được giữ nguyên.
+- **Lớp lưu trữ**: toàn bộ SQL nằm sau một giao diện hẹp. Hiện dùng SQLite, chỉ cân nhắc PostgreSQL khi số đo cho thấy cần.
+- **Realtime**: sự kiện chỉ phát sau khi giao dịch commit. Client tải lại dữ liệu đang xem sau mỗi lần nối lại.
+- **Bộ điều phối AI** (`tools/coordinator/`): công cụ phát triển tách khỏi server, không dùng danh tính production.
+- **XtouchPR** là dự án riêng, không nằm trong sơ đồ này. Xem [phạm vi](SCOPE.md).
+
+[OpenAPI](openapi.yaml) là hợp đồng chung. Thay đổi phải cập nhật test hợp đồng cùng đợt.
