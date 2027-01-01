@@ -3,7 +3,7 @@
 // Acceptance run: --steady 900 --outage 300
 import { spawn, execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -15,12 +15,13 @@ const root = resolve(import.meta.dirname, "..");
 mkdirSync(join(root, ".farmjob-tmp"), { recursive: true, mode: 0o700 });
 const dir = mkdtempSync(join(root, ".farmjob-tmp/load-"));
 const port = await new Promise<number>((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
-const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "load.db"), LOG_LEVEL: "error", METRICS_INTERVAL_SECONDS: "5", DISK_PATH: root };
+const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "load.db"), LOG_LEVEL: "warn", DEVICES_ENABLED: "true", BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), METRICS_INTERVAL_SECONDS: "5", DISK_PATH: root };
 const password = randomBytes(12).toString("hex"), base = `http://127.0.0.1:${port}/api/v1`;
 const cli = (...x: string[]) => execFileSync(process.execPath, ["src/cli.ts", ...x], { cwd: join(root, "backend"), env, input: password + "\n", stdio: ["pipe", "ignore", "inherit"] });
-let server: ReturnType<typeof spawn> | undefined;
+let server: ReturnType<typeof spawn> | undefined, serverLog = 0, slow = 0, dbErrors = 0;
 const start = async () => {
-  server = spawn(process.execPath, ["src/main.ts"], { cwd: join(root, "backend"), env, stdio: ["ignore", "ignore", "inherit"] });
+  server = spawn(process.execPath, ["src/main.ts"], { cwd: join(root, "backend"), env, stdio: ["ignore", "pipe", "inherit"] });
+  server.stdout!.on("data", (x) => { for (const l of String(x).split("\n")) if (l) { serverLog++; if (/slow query/i.test(l)) slow++; if (/busy|locked|Background task failed|INTERNAL/i.test(l)) dbErrors++; } });
   for (let i = 0; i < 100; i++) { try { if ((await fetch(base + "/health/ready")).ok) return; } catch { /* not up yet */ } await sleep(100); }
   throw new Error("backend did not start");
 };
@@ -100,6 +101,8 @@ try {
   devices.forEach((d, i) => timers.push(setTimeout(() => { const go = () => void tick(d).catch((e) => errors.push(e)); go(); timers.push(setInterval(go, EVERY)); }, (i * EVERY) / N)));
   await sleep(STEADY);
   const steady = { requests: ack.length, ack: [50, 95, 99].map((p) => pct(ack, p)), ui: [50, 95, 99].map((p) => pct(seen, p)), cpu: (100 * (stat().cpu - s0.cpu)) / ((performance.now() - t0) / 1000) };
+  // leak check: compare median memory of the second and the last quarter of the steady phase
+  const q = Math.floor(rss.length / 4), leak = pct(rss.slice(3 * q), 50) / pct(rss.slice(q, 2 * q), 50) - 1;
   down = true; await sleep(OUTAGE); ack.length = 0;
   const backlog = devices.reduce((n, d) => n + d.queue.length, 0), r0 = performance.now(); down = false;
   await Promise.all(devices.map(flush));
@@ -110,9 +113,10 @@ try {
   await sleep(1500); clearInterval(rssTimer); sse.abort(); await listen;
   const count = async () => ((await ui("GET", "/overview")) as any).events_24h.reduce((n: number, h: any) => n + h.count, 0) as number;
   const before = await count(); await stop(); await start(); const after = await count();
+  const disk = ["", "-wal"].reduce((n, x) => { try { return n + statSync(join(dir, "load.db" + x)).size; } catch { return n; } }, 0) / 2 ** 20;
   const total = Object.values(codes).reduce((x, y) => x + y, 0), e5 = Object.entries(codes).filter(([c]) => +c >= 500).reduce((n, [, c]) => n + c, 0);
-  const checks = { ack_p95: steady.ack[1]! <= 500, ack_p99: steady.ack[2]! <= 1500, dashboard_p95: steady.ui[1]! <= 2000, http_5xx: e5 / total < 0.01, drained_in_120s: drained <= 120, all_accepted: accepted.size === unique, counted_once: before === unique, survives_restart: after === unique, no_client_errors: errors.length === 0 };
-  console.log(JSON.stringify({ devices: N, steady_s: STEADY / 1000, outage_s: OUTAGE / 1000, unique_events: unique, counted: before, counted_after_restart: after, duplicates, lost_acks: lostAcks, http: codes, heartbeats: sentHb, dashboard_samples: seen.length, ack_ms_p50_p95_p99: steady.ack, dashboard_ms_p50_p95_p99: steady.ui, recovery_ack_ms_p95: pct(ack, 95), backlog, drain_s: +drained.toFixed(2), server_cpu_percent: +steady.cpu.toFixed(1), rss_mb_start_end_max: [s0.rss, rss.at(-1)!, Math.max(...rss)].map(Math.round), checks }, null, 1));
+  const checks = { ack_p95: steady.ack[1]! <= 500, ack_p99: steady.ack[2]! <= 1500, dashboard_p95: steady.ui[1]! <= 2000, http_5xx: e5 / total < 0.01, drained_in_120s: drained <= 120, all_accepted: accepted.size === unique, counted_once: before === unique, survives_restart: after === unique, no_client_errors: errors.length === 0, no_db_errors: dbErrors === 0, ...(STEADY >= 600_000 ? { memory_growth_under_20_percent: leak < 0.2 } : {}) };
+  console.log(JSON.stringify({ devices: N, steady_s: STEADY / 1000, outage_s: OUTAGE / 1000, unique_events: unique, counted: before, counted_after_restart: after, duplicates, lost_acks: lostAcks, http: codes, heartbeats: sentHb, dashboard_samples: seen.length, ack_ms_p50_p95_p99: steady.ack, dashboard_ms_p50_p95_p99: steady.ui, recovery_ack_ms_p95: pct(ack, 95), backlog, drain_s: +drained.toFixed(2), server_cpu_percent: +steady.cpu.toFixed(1), rss_mb_start_end_max: [s0.rss, rss.at(-1)!, Math.max(...rss)].map(Math.round), rss_growth_percent: +(100 * leak).toFixed(1), db_mb: +disk.toFixed(1), slow_statements: slow, db_errors: dbErrors, checks }, null, 1));
   if (errors.length) console.error(errors[0]);
   failed = Object.values(checks).some((x) => !x);
 } finally { await stop(); rmSync(dir, { recursive: true }); }
