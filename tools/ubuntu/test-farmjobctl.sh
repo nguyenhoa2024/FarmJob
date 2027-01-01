@@ -81,5 +81,8 @@ name=$(MODE=ok "$rel" release); [[ $(left) == 3 && -s $home/build/releases/$name
 printf 'PORT=1\nSTATIC_DIR=web\nCOORDINATOR_DB_PATH=/x\n' >"$home/config/backend.env"; chmod 644 "$home/config/backend.env"; sum() { find "$home" -xdev -printf '%p %s %T@\n' | sort | sha256sum; }; was=$(sum)
 if out=$("$ctl" check); then bad "check passed a bad setup"; fi; [[ $out == *"FAIL  backend.env must have mode 600"* && $out == *"FAIL  STATIC_DIR"* && $out == *"ok    port 1 is free"* && $out == *"ok    active release"* && $(sum) == "$was" ]] || bad "check: $out"
 sed -i 's|^STATIC_DIR=.*|STATIC_DIR=/web|' "$home/config/backend.env"; chmod 600 "$home/config/backend.env"; echo 'LOG_LEVEL=$(touch "$FARMJOB_HOME/ran")`touch "$FARMJOB_HOME/ran"`' >>"$home/config/backend.env"; "$ctl" check >/dev/null || bad "check refuses a good setup: $("$ctl" check)"; [[ ! -e $home/ran ]] || bad "check ran code from backend.env"; ok "check reports what is missing and changes nothing"
-[[ $n == 17 ]] || bad "only $n checks ran"
+printf 'DB_PATH=%s  \r\n' "$new" >"$home/config/backend.env"; was=$(ls "$home/backups" | wc -l); cur=$(active); to=$B; [[ $cur != "$B" ]] || to=$A
+(unset DB_PATH; "$ctl" activate $to >/dev/null) || bad "trailing blanks"; [[ $(active) == "$to" && $(ls "$home/backups" | wc -l) == $((was+1)) ]] || bad "backup skipped because of trailing blanks"
+echo "DB_PATH=$home/data/typo.db" >"$home/config/backend.env"; if (unset DB_PATH; "$ctl" activate "$cur" >/dev/null 2>&1); then bad "upgrade without a database"; fi; [[ $(active) == "$to" ]] || bad "switched without backup"; ok "an unclear or wrong DB_PATH never skips the backup"
+[[ $n == 18 ]] || bad "only $n checks ran"
 echo "$n checks passed"

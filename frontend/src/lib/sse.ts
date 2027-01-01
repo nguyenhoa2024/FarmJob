@@ -428,6 +428,7 @@ export class SseClient {
 
   private handleNormalFailure(gen: number): void {
     if (!this.active || gen !== this.connectionGeneration) return;
+    const next = ++this.connectionGeneration; // the aborted stream reports its end too: once is enough
     this.abortCurrent();
     this.onStreamError?.();
     if (!this.active) return;
@@ -439,7 +440,7 @@ export class SseClient {
     );
     this.attempt += 1;
     this.setState('reconnecting');
-    this.scheduleReconnect(gen, delay);
+    this.scheduleReconnect(next, delay);
   }
 
   private scheduleReconnect(gen: number, delayMs: number): void {

@@ -328,7 +328,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await expect(page.getByRole('cell', { name: 'ops.lead' })).toBeVisible();
 
       // Attempting to disable sole admin triggers translated LAST_ADMIN error
-      const adminRow = page.locator('tr', { hasText: 'admin' }).first();
+      const adminRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: /^admin/ }) });
       await adminRow.getByRole('button', { name: 'Disable' }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Disable' }).click();
       await expect(

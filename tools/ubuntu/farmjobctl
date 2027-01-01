@@ -30,7 +30,8 @@ if [[ -e $conf || -L $conf ]]; then
   [[ -f $conf && ! -L $conf && -O $conf ]] || fail "backend.env must be a regular file you own"
   # Read like systemd reads it: plain NAME=value lines, never run as shell code.
   while IFS= read -r l || [[ -n $l ]]; do
-    [[ -n ${l//[[:space:]]/} && $l != \#* ]] || continue
+    l=${l%"${l##*[![:space:]]}"} # trailing blanks and carriage returns do not count, as in systemd
+    [[ -n $l && $l != \#* ]] || continue
     [[ $l =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || fail "backend.env: not a NAME=value line: ${l%%=*}"
     k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}; [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]] && v=${BASH_REMATCH[1]}
     [[ $k != PATH && $k != LD_* && $k != BASH_* ]] || fail "backend.env must not set $k"; export "$k=$v"
@@ -83,6 +84,7 @@ release)
 activate)
   to=$(release_dir "${2:?release name}"); old=$(linked "$current")
   [[ $old != "$2" ]] || { echo "$2 is already active"; exit 0; }
+  if [[ -n $old && ! -s $DB_PATH && ${3:-} != --no-database ]]; then fail "no database at '$DB_PATH', so no backup is possible. Still on $old. Correct DB_PATH, or add --no-database when it was never started"; fi
   if [[ -n $old && -s $DB_PATH ]]; then
     saved=$(backup) && [[ -s $saved ]] || fail "backup failed; still on $old"
     echo "backup: $saved"
@@ -113,7 +115,7 @@ check) # read-only
   if [[ ! -e $conf ]]; then say FAIL "no config/backend.env"; else
     [[ $(stat -c %a "$conf") == 600 ]] && say ok "backend.env is private" || say FAIL "backend.env must have mode 600"
     for v in DB_PATH BACKUP_DIR STATIC_DIR COORDINATOR_DB_PATH; do [[ ${!v:-} == /* ]] && say ok "$v=${!v}" || say FAIL "$v must be an absolute path"; done
-    [[ ${COOKIE_SECURE:-true} == true ]] && say ok "sign-in needs HTTPS" || say warn "COOKIE_SECURE=false: only for plain HTTP"
+    [[ ${COOKIE_SECURE:-false} == true ]] && say ok "sign-in needs HTTPS" || say warn "COOKIE_SECURE is not true: set it when the website is used through HTTPS"
   fi
   [[ ${HOST:-127.0.0.1} == 127.0.0.1 ]] && say ok "listens on this machine only" || say warn "HOST=$HOST is reachable from other machines"
   p=${PORT:-8870}; if [[ -z $(ss -Hltn "sport = :$p") ]]; then say ok "port $p is free"

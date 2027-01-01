@@ -1452,7 +1452,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
             created_at: new Date().toISOString(),
             last_login_at: null,
           };
-          users.push(created);
+          users.unshift(created);
           recordActivity({
             actor_type: 'user',
             actor_id: currentUser.id,

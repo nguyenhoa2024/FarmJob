@@ -198,6 +198,7 @@ describe('SharedSse', () => {
     expect(srv.count()).toBe(1);
     expect(list.map((t) => t.state)).toEqual(['connected', 'connected']);
     expect(list.every((t) => t.reloads > 0)).toBe(true);
+    expect(list.map((t) => t.drops)).toEqual([1, 1]); // one failure, handled once
   });
 
   it('keeps sessions apart', async () => {
