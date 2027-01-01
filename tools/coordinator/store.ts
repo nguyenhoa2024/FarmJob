@@ -62,7 +62,7 @@ export function pidStart(pid: number): string | null {
   } catch { return null; }
 }
 /** Workers run in their own systemd user scope, which no child can leave by setsid or by clearing its environment.
- *  The environment marker is the fallback where a user systemd is not available. */
+ *  Nothing is started without that scope. The environment marker additionally covers sessions opened by hand. */
 export const unitOf = (session: string) => `farmjob-${session.replace(/[^A-Za-z0-9-]/g, "_")}.scope`;
 export const MARK = "FARMJOB_SESSION";
 export function sessionPids(id: string): number[] {
@@ -92,6 +92,9 @@ export class Store {
       this.db.exec(SCHEMA);
       const has = (this.db.prepare("PRAGMA table_info(tasks)").all() as Row[]).some((c) => c.name === "previous_session");
       if (!has) this.db.exec("ALTER TABLE tasks ADD COLUMN previous_session TEXT"); // databases created before ab31053
+      // a hand-off recorded before that column was filled still names its session in the last checkpoint
+      this.db.exec(`UPDATE tasks SET previous_session=(SELECT session_id FROM checkpoints WHERE task_id=tasks.id ORDER BY n DESC LIMIT 1)
+        WHERE state='HANDOFF' AND previous_session IS NULL`);
     });
   }
   close() { this.db.close(); }

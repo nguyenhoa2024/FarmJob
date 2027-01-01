@@ -18,11 +18,11 @@ const LIMIT = /^(\W*error:?\s*)?(you('|’)ve (hit|reached) your .{0,30}limit|yo
 export const looksLimited = (tail: string) => tail.replace(/\x1b\[[\d;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-4).some((l) => LIMIT.test(l));
 const RETRY_MS = 15 * 60_000;
 
-let scopes: boolean | undefined;
-/** Wrap a command in a private systemd user scope when the machine supports it. */
-function contained(session: string, argv: string[]): string[] {
-  scopes ??= spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--", "true"], { stdio: "ignore", timeout: 5000 }).status === 0;
-  return scopes ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${unitOf(session)}`, "--", ...argv] : argv;
+export const canIsolate = () => spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--", "true"], { stdio: "ignore", timeout: 5000 }).status === 0;
+/** Wrap a command in a private systemd user scope. Refuses to run without one: its children could not be proven stopped. */
+function contained(session: string, argv: string[], isolated = canIsolate()): string[] {
+  if (!isolated) throw new Error("no user systemd scope available, so child processes could not be tracked; nothing was started");
+  return ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${unitOf(session)}`, "--", ...argv];
 }
 
 /** Stop everything in the session's scope or carrying its marker; nothing else can be signalled. */
@@ -42,7 +42,7 @@ function tailOf(path: string, max = 4000) {
 }
 const git = (cwd: string, ...a: string[]) => { try { return execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 
-export type RunOpts = { store: Store; lease: Lease; provider: Provider; worktree: string; prompt: string; logPath: string; argv?: string[]; heartbeatMs?: number; checkpointMs?: number; leaseMinutes?: number };
+export type RunOpts = { store: Store; lease: Lease; provider: Provider; worktree: string; prompt: string; logPath: string; argv?: string[]; heartbeatMs?: number; checkpointMs?: number; leaseMinutes?: number; isolated?: boolean };
 export type RunResult = { outcome: "exited" | "handoff" | "lost"; code: number | null };
 
 /** Every outcome except "lost" leaves the task in HANDOFF with a checkpoint and no process of this session alive. */
@@ -53,7 +53,7 @@ export async function runWorker(o: RunOpts): Promise<RunResult> {
   try {
     store.verify(lease);
     const run = o.argv ? { argv: o.argv, stdin: o.prompt } : command(o.provider, worktree, o.prompt);
-    const [cmd, ...args] = contained(lease.session, run.argv);
+    const [cmd, ...args] = contained(lease.session, run.argv, o.isolated);
     const log = openSync(o.logPath, "a", 0o600);
     const child = spawn(cmd!, args, { cwd: worktree, stdio: ["pipe", log, log], detached: true, env: { ...process.env, [MARK]: lease.session } });
     closeSync(log);
@@ -94,13 +94,13 @@ export async function runWorker(o: RunOpts): Promise<RunResult> {
 }
 
 /** Run one heavy command (build, browser suite) while holding the machine-wide lock. */
-export async function runHeavy(store: Store, session: string, argv: string[], usage: Usage): Promise<number> {
+export async function runHeavy(store: Store, session: string, argv: string[], usage: Usage, isolated?: boolean): Promise<number> {
+  const [cmd, ...args] = contained(session, argv, isolated);
   if (!store.gate(usage).allowed) throw new CoordError("RESOURCES", "RAM or disk reached 90%; needs two samples under 80% taken 60 s apart");
   const token = store.lock("heavy-build", session, 60);
   const onSignal = () => void stopSession(session);
   process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
   try {
-    const [cmd, ...args] = contained(session, argv);
     const child = spawn(cmd!, args, { stdio: "inherit", env: { ...process.env, [MARK]: session } });
     return await new Promise<number>((res) => { child.once("exit", (c) => res(c ?? 1)); child.once("error", () => res(127)); });
   } finally {
