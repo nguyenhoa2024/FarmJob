@@ -1,0 +1,173 @@
+openapi: 3.1.0
+info:
+  title: FarmJob Device Console API
+  version: 1.0.0
+  description: |
+    Times are UTC ISO-8601 strings with milliseconds. Every object schema rejects unknown fields (400 VALIDATION).
+    Errors always use the Error schema and carry x-request-id. Lists return {items, total, page, page_size}.
+    Dashboard auth: cookie `fj_session` (HttpOnly, SameSite=Strict) + header `x-csrf-token` on every non-GET request.
+    Device auth: `Authorization: Bearer <device_token>`. Tokens are stored only as SHA-256 hashes.
+    Roles: viewer = read; operator = viewer + device/alert actions and enrollment codes; admin = everything.
+    Status is computed by the server. ONLINE = heartbeat within settings.offline_after_seconds, otherwise OFFLINE
+    (never seen = OFFLINE). PENDING and REVOKED devices are never ONLINE.
+servers: [{url: /api/v1}]
+security: [{session: []}]
+paths:
+  /health/live: {get: {security: [], summary: Process is up, responses: {'200': {description: '{"status":"ok"}'}}}}
+  /health/ready: {get: {security: [], summary: DB reachable and migrated, responses: {'200': {description: '{"status":"ok"}'}, '503': {$ref: '#/components/responses/Error'}}}}
+  /auth/login:
+    post:
+      security: []
+      summary: Rate limited per IP and username. Same error for unknown user and bad password (401 INVALID_CREDENTIALS).
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password], properties: {username: {type: string, maxLength: 64}, password: {type: string, maxLength: 200}}}}}}
+      responses: {'200': {description: Sets fj_session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}}
+  /auth/logout: {post: {responses: {'204': {description: Session deleted}}}}
+  /auth/me: {get: {responses: {'200': {description: Current session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}}}}
+  /auth/password:
+    post:
+      summary: Change own password. Deletes the user's other sessions. 400 WRONG_PASSWORD when current is wrong.
+      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [current_password, new_password], properties: {current_password: {type: string, maxLength: 200}, new_password: {type: string, minLength: 10, maxLength: 200}}}}}}
+      responses: {'204': {description: Changed}}
+  /overview: {get: {responses: {'200': {description: Dashboard numbers, content: {application/json: {schema: {$ref: '#/components/schemas/Overview'}}}}}}}
+  /devices:
+    get:
+      parameters:
+        - {name: q, in: query, description: 'matches name, model, install_id', schema: {type: string, maxLength: 100}}
+        - {name: approval, in: query, schema: {$ref: '#/components/schemas/Approval'}}
+        - {name: status, in: query, schema: {enum: [ONLINE, OFFLINE]}}
+        - {name: outdated, in: query, schema: {type: boolean}}
+        - {name: sort, in: query, schema: {enum: [name, last_seen_at, created_at, app_version, battery_level], default: created_at}}
+        - {$ref: '#/components/parameters/order'}
+        - {$ref: '#/components/parameters/page'}
+        - {$ref: '#/components/parameters/page_size'}
+      responses: {'200': {description: List of Device}}
+  /devices/export.csv: {get: {summary: 'operator+. Same filters as GET /devices. Cells starting with = + - @ are prefixed with a single quote. Audited.', responses: {'200': {description: text/csv}}}}
+  /devices/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {responses: {'200': {description: Device}, '404': {$ref: '#/components/responses/Error'}}}
+    patch:
+      summary: operator+
+      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, minProperties: 1, properties: {name: {type: string, minLength: 1, maxLength: 80}, note: {type: string, maxLength: 500}}}}}}
+      responses: {'200': {description: Device}}
+  /devices/{id}/approve: {post: {summary: 'operator+. PENDING -> APPROVED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device}}}}
+  /devices/{id}/revoke: {post: {summary: 'operator+. PENDING or APPROVED -> REVOKED. Token stops working at once; resolves its open alerts.', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device}}}}
+  /devices/{id}/heartbeats: {get: {summary: 'Newest first, max 500', parameters: [{$ref: '#/components/parameters/id'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}], responses: {'200': {description: '{items: Heartbeat[]}'}}}}
+  /enrollment-codes:
+    get: {summary: operator+. Never returns the code itself., responses: {'200': {description: '{items: EnrollmentCode[]}'}}}
+    post:
+      summary: operator+. Returns the plain code exactly once.
+      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [label], properties: {label: {type: string, minLength: 1, maxLength: 80}, ttl_minutes: {type: integer, minimum: 5, maximum: 1440, default: 60}}}}}}
+      responses: {'201': {description: 'EnrollmentCode plus {code}'}}
+  /device/enroll:
+    post:
+      security: []
+      summary: Called by the device. Code is single use. Creates a PENDING device. 400 INVALID_CODE for unknown, used or expired; 409 ALREADY_ENROLLED when install_id exists and is not REVOKED. Re-enrolling a REVOKED install_id reuses the row with a new token, back to PENDING.
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/EnrollRequest'}}}}
+      responses: {'201': {description: '{device_id, device_token, approval, heartbeat_interval_seconds}'}}
+  /device/heartbeat:
+    post:
+      security: [{device: []}]
+      summary: '401 DEVICE_UNAUTHORIZED for unknown/revoked token, 403 DEVICE_PENDING before approval.'
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/HeartbeatRequest'}}}}
+      responses: {'200': {description: '{server_time, heartbeat_interval_seconds, min_app_version, outdated}'}}
+  /device/events/batch:
+    post:
+      security: [{device: []}]
+      summary: |
+        1-100 events, same auth errors as heartbeat. ACK is sent after commit. Unique on (device_id, event_id).
+        Per-event result: accepted | duplicate (same id and content) | rejected with code ID_CONFLICT (same id, different
+        content) or INVALID_EVENT. One bad event never fails the batch.
+      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [schema_version, events], properties: {schema_version: {const: 1}, events: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DeviceEvent'}}}}}}}
+      responses: {'200': {description: '{results: [{event_id, result, code?}]}'}}
+  /activity:
+    get:
+      summary: System and audit log, newest first. Rows are append-only.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+        - {name: actor_type, in: query, schema: {enum: [user, device, system]}}
+        - {name: action, in: query, schema: {type: string, maxLength: 64}}
+        - {name: device_id, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {$ref: '#/components/parameters/page'}
+        - {$ref: '#/components/parameters/page_size'}
+      responses: {'200': {description: List of Activity}}
+  /activity/export.csv: {get: {summary: 'admin. Same filters, max 50000 rows, formula-safe, audited.', responses: {'200': {description: text/csv}}}}
+  /alerts:
+    get:
+      parameters: [{name: state, in: query, schema: {$ref: '#/components/schemas/AlertState'}}, {name: type, in: query, schema: {$ref: '#/components/schemas/AlertType'}}, {$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}]
+      responses: {'200': {description: List of Alert}}
+  /alerts/{id}/ack: {post: {summary: 'operator+. OPEN -> ACKED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Alert}}}}
+  /system/metrics: {get: {summary: 'Host samples, oldest first, at most 720 points (bucket averages)', parameters: [{name: range, in: query, schema: {enum: [1h, 6h, 24h, 7d], default: 1h}}], responses: {'200': {description: '{current: MetricSample|null, items: MetricSample[]}'}}}}
+  /settings:
+    get: {responses: {'200': {description: Settings}}}
+    patch:
+      summary: 'admin. 409 VERSION_CONFLICT when version is stale.'
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/SettingsPatch'}}}}
+      responses: {'200': {description: Settings}}
+  /users:
+    get: {summary: admin, responses: {'200': {description: '{items: User[]}'}}}
+    post: {summary: 'admin. 409 USERNAME_TAKEN', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password, role], properties: {username: {type: string, pattern: '^[a-z0-9._-]{3,32}$'}, password: {type: string, minLength: 10, maxLength: 200}, role: {$ref: '#/components/schemas/Role'}}}}}}, responses: {'201': {description: User}}}
+  /users/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    patch: {summary: 'admin. 409 LAST_ADMIN when it would leave no enabled admin. Role change, disable or password reset deletes that user''s sessions.', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, minProperties: 1, properties: {role: {$ref: '#/components/schemas/Role'}, disabled: {type: boolean}, password: {type: string, minLength: 10, maxLength: 200}}}}}}, responses: {'200': {description: User}}}
+  /ai/tasks: {get: {summary: 'Read-only view of the AI coordinator database. available=false when it does not exist.', responses: {'200': {description: '{available: boolean, items: AiTask[]}'}}}}
+  /stream:
+    get:
+      summary: |
+        text/event-stream. Comment ping every 15 s. Closed when the session ends, expires or the user is disabled or changes role.
+        Events (data is JSON): device.updated = Device; alert.updated = Alert; activity.created = Activity;
+        metrics.sample = MetricSample; overview.changed = Overview (at most 1 per second).
+        No replay: clients refetch visible data after every reconnect.
+      responses: {'200': {description: stream}}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: fj_session}
+    device: {type: http, scheme: bearer}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: string}}
+    page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+    page_size: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    order: {name: order, in: query, schema: {enum: [asc, desc], default: desc}}
+  responses:
+    Error: {description: Error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  schemas:
+    Role: {enum: [admin, operator, viewer]}
+    Approval: {enum: [PENDING, APPROVED, REVOKED]}
+    AlertState: {enum: [OPEN, ACKED, RESOLVED]}
+    AlertType: {enum: [DEVICE_OFFLINE, HOST_CPU, HOST_MEMORY, HOST_DISK]}
+    Error: {type: object, required: [error], properties: {error: {type: object, required: [code, message, request_id], properties: {code: {type: string}, message: {type: string}, request_id: {type: string}, details: {type: array, items: {type: object}}}}}}
+    Session: {type: object, properties: {user: {$ref: '#/components/schemas/User'}, csrf_token: {type: string}, expires_at: {type: string}}}
+    User: {type: object, properties: {id: {type: string}, username: {type: string}, role: {$ref: '#/components/schemas/Role'}, disabled: {type: boolean}, created_at: {type: string}, last_login_at: {type: [string, 'null']}}}
+    Device:
+      type: object
+      properties: {id: {type: string}, install_id: {type: string}, name: {type: string}, note: {type: string}, model: {type: string}, os_version: {type: string}, app_version: {type: string}, app_build: {type: string}, approval: {$ref: '#/components/schemas/Approval'}, status: {enum: [ONLINE, OFFLINE]}, outdated: {type: boolean, description: app_version < settings.min_app_version compared numerically per dot part}, battery_level: {type: [number, 'null']}, free_disk_mb: {type: [integer, 'null']}, network: {type: [string, 'null']}, last_ip: {type: [string, 'null'], description: null for viewer}, last_seen_at: {type: [string, 'null']}, created_at: {type: string}, updated_at: {type: string}}
+    EnrollRequest:
+      type: object
+      additionalProperties: false
+      required: [code, install_id, name, model, os_version, app_version, app_build]
+      properties: {code: {type: string, maxLength: 64}, install_id: {type: string, format: uuid}, name: {type: string, minLength: 1, maxLength: 80}, model: {type: string, maxLength: 60}, os_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_build: {type: string, maxLength: 32}}
+    HeartbeatRequest:
+      type: object
+      additionalProperties: false
+      required: [os_version, app_version, app_build]
+      properties: {os_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_build: {type: string, maxLength: 32}, battery_level: {type: number, minimum: 0, maximum: 1}, free_disk_mb: {type: integer, minimum: 0}, network: {enum: [wifi, cellular, none]}}
+    Heartbeat: {type: object, properties: {received_at: {type: string}, app_version: {type: string}, battery_level: {type: [number, 'null']}, free_disk_mb: {type: [integer, 'null']}, network: {type: [string, 'null']}}}
+    DeviceEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, type, occurred_at]
+      properties: {event_id: {type: string, format: uuid}, type: {enum: [app.launched, app.foreground, app.background, app.updated, config.applied, error.reported]}, occurred_at: {type: string, format: date-time}, code: {type: string, pattern: '^[A-Z0-9_]{1,40}$', description: short error code; free text is not accepted}}
+    EnrollmentCode: {type: object, properties: {id: {type: string}, label: {type: string}, created_by: {type: string}, created_at: {type: string}, expires_at: {type: string}, used_at: {type: [string, 'null']}, device_id: {type: [string, 'null']}}}
+    Activity: {type: object, properties: {id: {type: integer}, at: {type: string}, actor_type: {enum: [user, device, system]}, actor_id: {type: [string, 'null']}, actor_name: {type: string}, action: {type: string, example: device.approved}, target_type: {type: [string, 'null']}, target_id: {type: [string, 'null']}, device_id: {type: [string, 'null']}, details: {type: object, description: redacted small key/value map}, request_id: {type: [string, 'null']}}}
+    Alert: {type: object, properties: {id: {type: string}, type: {$ref: '#/components/schemas/AlertType'}, state: {$ref: '#/components/schemas/AlertState'}, severity: {enum: [warning, critical]}, device_id: {type: [string, 'null']}, device_name: {type: [string, 'null']}, value: {type: [number, 'null']}, opened_at: {type: string}, acked_at: {type: [string, 'null']}, acked_by: {type: [string, 'null']}, resolved_at: {type: [string, 'null']}}, description: At most one unresolved alert per (type, device_id). Resolves automatically on recovery.}
+    MetricSample: {type: object, properties: {at: {type: string}, cpu_percent: {type: number}, load1: {type: number}, mem_used_mb: {type: integer}, mem_total_mb: {type: integer}, swap_used_mb: {type: integer}, disk_used_gb: {type: number}, disk_total_gb: {type: number}}}
+    Settings: {type: object, properties: {version: {type: integer}, offline_after_seconds: {type: integer, default: 180}, heartbeat_interval_seconds: {type: integer, default: 60}, min_app_version: {type: [string, 'null'], default: null}, cpu_alert_percent: {type: integer, default: 90}, memory_alert_percent: {type: integer, default: 90}, disk_alert_percent: {type: integer, default: 80}, activity_retention_days: {type: integer, default: 90}, updated_at: {type: string}}}
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      required: [version]
+      description: offline_after_seconds must be at least 2x heartbeat_interval_seconds, else 400 VALIDATION
+      properties: {version: {type: integer}, offline_after_seconds: {type: integer, minimum: 30, maximum: 86400}, heartbeat_interval_seconds: {type: integer, minimum: 5, maximum: 3600}, min_app_version: {type: [string, 'null'], pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, cpu_alert_percent: {type: integer, minimum: 10, maximum: 100}, memory_alert_percent: {type: integer, minimum: 10, maximum: 100}, disk_alert_percent: {type: integer, minimum: 10, maximum: 100}, activity_retention_days: {type: integer, minimum: 7, maximum: 730}}
+    Overview: {type: object, properties: {devices: {type: object, properties: {total: {type: integer, description: excludes REVOKED}, online: {type: integer}, offline: {type: integer, description: APPROVED only}, pending: {type: integer}, outdated: {type: integer}}}, alerts_open: {type: integer}, versions: {type: array, items: {type: object, properties: {app_version: {type: string}, count: {type: integer}}}}, events_24h: {type: array, description: 24 hourly buckets oldest first, items: {type: object, properties: {hour: {type: string}, count: {type: integer}}}}, metrics: {oneOf: [{$ref: '#/components/schemas/MetricSample'}, {type: 'null'}]}}}
+    AiTask: {type: object, properties: {id: {type: string}, title: {type: string}, priority: {enum: [P0, P1, P2]}, state: {enum: [TODO, READY, RUNNING, TESTING, REVIEW, FIX_REQUIRED, HANDOFF, WAITING_REVIEW, BLOCKED, DONE]}, owner: {type: [string, 'null']}, reviewer: {type: [string, 'null']}, branch: {type: [string, 'null']}, generation: {type: integer}, lease_expires_at: {type: [string, 'null']}, last_seen_at: {type: [string, 'null']}, commit_sha: {type: [string, 'null']}, blocked_reason: {type: [string, 'null']}, depends_on: {type: array, items: {type: string}}, updated_at: {type: string}}}

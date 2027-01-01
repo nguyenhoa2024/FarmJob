@@ -7,3 +7,8 @@
 
 # Ubuntu runtime, including private state and linked worktrees
 /.farmjob/
+
+node_modules/
+dist/
+test-results/
+playwright-report/

@@ -1,5 +1,7 @@
 # Quy tắc làm việc chung của FarmJob
 
+**Phạm vi** — Đọc [phạm vi hiện hành](docs/SCOPE.md) trước. Tài liệu đó thay thế các phần mâu thuẫn trong prompt dự án.
+
 **Ubuntu** — Dùng duy nhất `/home/hoanguyen/QuanLyPort/FarmJob` làm gốc dự án và dữ liệu local. Đọc [quy ước lưu trữ](docs/UBUNTU.md) trước khi ghi. Dữ liệu bền vững ở .farmjob/ của gốc chính. Dữ liệu thử theo phiên ở .farmjob-tmp/. Không tự dọn dữ liệu bền vững.
 
 Claude, Codex và Gemini phải đọc [prompt dự án](PROMPT_FARMJOB_PLATFORM.md) trước khi nhận việc. Áp dụng các quy tắc sau cho mọi ticket, kể cả khi tiếp quản giữa chừng.
