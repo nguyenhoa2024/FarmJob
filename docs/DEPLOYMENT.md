@@ -1,0 +1,109 @@
+# Cài đặt và vận hành
+
+Mọi lệnh chạy với user `hoanguyen`, không sudo, từ `/home/hoanguyen/QuanLyPort/FarmJob`. Không lệnh nào dưới đây sửa dịch vụ của dự án khác.
+
+## 1. Cấu hình
+
+```bash
+bash tools/ubuntu/init-layout.sh
+bash tools/ubuntu/install-node.sh
+[ -e .farmjob/config/backend.env ] || install -m 600 backend/.env.example .farmjob/config/backend.env
+```
+
+Lệnh cuối không ghi đè cấu hình đã có.
+
+Sửa `.farmjob/config/backend.env`. Dùng đường dẫn tuyệt đối:
+
+| Biến | Giá trị gợi ý |
+|---|---|
+| `HOST`, `PORT` | `127.0.0.1`, `8870`. Kiểm tra cổng trống bằng `ss -ltn` |
+| `DB_PATH` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db` |
+| `BACKUP_DIR` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/backups` |
+| `COORDINATOR_DB_PATH` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/coordinator.db` |
+| `STATIC_DIR` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/build/state/current/web` |
+| `COOKIE_SECURE` | `true` khi truy cập qua HTTPS. Để `true` mà dùng HTTP thì không đăng nhập được |
+| `TRUST_PROXY` | IP của reverse proxy, ví dụ `127.0.0.1`. Để trống nếu không có proxy |
+| `DEVICES_ENABLED` | `false`. Chỉ bật khi cần module thiết bị |
+
+## 2. Đóng gói và chạy
+
+```bash
+tools/ubuntu/farmjobctl release            # đóng gói commit hiện tại, in ra tên bản
+tools/ubuntu/farmjobctl activate <tên-bản>
+```
+
+Tạo tài khoản quản trị đầu tiên. Mật khẩu đi qua stdin nên không nằm trong lịch sử lệnh:
+
+```bash
+cd .farmjob/build/state/current/backend
+export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
+read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin; unset P
+```
+
+Chạy nền bằng systemd của user. Bước này do chủ máy thực hiện:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp tools/ubuntu/systemd/farmjob*.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now farmjob.service farmjob-backup.timer
+loginctl show-user "$USER" -p Linger        # cần Linger=yes để chạy sau khi đăng xuất hoặc reboot
+```
+
+Muốn truy cập từ ngoài, đặt reverse proxy HTTPS trỏ tới `127.0.0.1:8870`. Với `/api/v1/stream` cần tắt buffer và đặt thời gian chờ đọc trên 60 giây. Không mở thẳng cổng 8870 ra Internet.
+
+## 3. Cập nhật và rollback
+
+```bash
+tools/ubuntu/farmjobctl release && tools/ubuntu/farmjobctl activate <tên-bản-mới>
+systemctl --user restart farmjob.service
+tools/ubuntu/farmjobctl status
+```
+
+`activate` tự backup trước khi chuyển bản. Nếu bản mới lỗi:
+
+```bash
+tools/ubuntu/farmjobctl rollback
+systemctl --user restart farmjob.service
+```
+
+Nếu hai bản dùng migration khác nhau, `rollback` từ chối và không đổi gì, vì bản cũ không đọc được database mới. Khi đó:
+
+1. Dừng dịch vụ: `systemctl --user stop farmjob.service`.
+2. Phục hồi file backup mà `activate` đã in ra: `tools/ubuntu/farmjobctl restore <file>`, rồi đặt `DB_PATH` thành đường dẫn vừa in.
+3. Chạy `tools/ubuntu/farmjobctl rollback --database-restored` và khởi động lại dịch vụ.
+
+Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
+
+## 4. Backup và restore
+
+- Backup: nút trong trang Sao lưu cơ sở dữ liệu (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày trong khoảng 03:20 đến 03:30. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
+- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Hãy chép định kỳ sang máy khác. Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
+- File backup chứa hash mật khẩu và nhật ký. Giữ quyền 0600.
+
+```bash
+tools/ubuntu/farmjobctl restore .farmjob/backups/<file>    # kiểm tra và tạo database mới, không đụng bản đang chạy
+systemctl --user stop farmjob.service
+# đặt DB_PATH trong backend.env thành đường dẫn vừa in ra
+systemctl --user start farmjob.service
+```
+
+Giữ database cũ cho tới khi đã kiểm tra xong dữ liệu.
+
+## 5. Theo dõi và sự cố
+
+| Dấu hiệu | Kiểm tra |
+|---|---|
+| Dịch vụ không lên | `journalctl --user -u farmjob -n 50`. `Migration mismatch` nghĩa là database không thuộc bản này |
+| Không đăng nhập được, không báo lỗi | `COOKIE_SECURE=true` nhưng đang dùng HTTP |
+| Dashboard báo mất kết nối | Reverse proxy đang buffer hoặc cắt `/api/v1/stream` |
+| Quên mật khẩu Admin duy nhất | Dừng dịch vụ rồi dùng `create-admin` tạo thêm một Admin khác |
+| Log có `Slow query` | Ghi lại tên truy vấn trong log, kiểm tra tải đĩa |
+
+Sẵn sàng: `GET /api/v1/health/ready`. Còn sống: `GET /api/v1/health/live`.
+
+## 6. Bộ điều phối AI
+
+Xem danh sách lệnh bằng `node tools/coordinator/cli.ts`. Chạy một AI theo ticket: `node tools/coordinator/cli.ts run <ID> --order codex,gemini,claude --prompt <file>`. Khi AI hết quota, ticket chuyển sang `HANDOFF` và AI kế tiếp nhận từ checkpoint. Khi cả ba hết quota, lệnh thoát với mã 75, chạy lại sau khi quota reset.
+
+Sau reboot: `list` để xem ticket, `show <ID>` để đọc checkpoint, rồi `run` lại. Ticket cũ chỉ được nhận lại khi hết hạn giữ và phiên cũ đã được xác nhận dừng.
