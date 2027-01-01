@@ -179,5 +179,7 @@ try {
   for (const r of runs) if (r.status === "rejected") bad(`stack failed: ${String(r.reason).slice(0, 300)}`);
 } finally { await browser.close(); }
 console.log(JSON.stringify({ pages_checked: pagesSeen, buttons_pressed: pressed, problems: problems.size, already_selected_without_effect: [...exempt], repeated_rows_sampled: [...repeats] }));
-for (const p of [...problems].sort().slice(0, 80)) console.log("- " + p);
+const groups = new Map<string, string[]>(); // the same problem in many combinations is one line
+for (const p of problems) { const [, tag = "", text] = p.match(/^(\[[^\]]*\])?:?\s*(.*)$/s)!; groups.set(text!, [...(groups.get(text!) ?? []), tag]); }
+for (const [text, tags] of [...groups].sort((x, y) => y[1].length - x[1].length)) console.log(`- ${text}  {${tags.length}x, first ${tags[0]}}`);
 process.exit(problems.size ? 1 : process.exitCode ?? 0);
