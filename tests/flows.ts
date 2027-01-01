@@ -185,6 +185,11 @@ const flows: Flow[] = [
     // unsaved edits survive someone else's change; Refresh replaces them
     await v.go("/settings"); const cpu = v.page.locator("#cfg-cpu-alert"); await cpu.fill("66"); await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, cpu_alert_percent: 95 });
     await v.page.waitForTimeout(1500); assert.equal(await cpu.inputValue(), "66"); await button(v.page.locator("main"), /^Refresh$/).click(); await until("server value", async () => (await cpu.inputValue()) === "95");
+    await cpu.fill("66"); await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, cpu_alert_percent: 93 }); await v.page.waitForTimeout(1000); await cpu.fill("95"); await until("newest value once nothing is unsaved", async () => (await cpu.inputValue()) === "93");
+    // a failed refresh is reported and does not cost later edits
+    v.allowed.push(/^503 GET .*\/settings$/); await v.page.route("**/api/v1/settings", (r) => r.request().method() === "GET" ? r.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE", message: "x", request_id: "r" } } }) : r.continue());
+    await button(v.page.locator("main"), /^Refresh$/).click(); await v.page.getByRole("alert").first().waitFor(); await cpu.fill("71"); await v.page.unroute("**/api/v1/settings");
+    await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, disk_alert_percent: 77 }); await v.page.waitForTimeout(1200); assert.equal(await cpu.inputValue(), "71"); assert.equal(await v.page.locator("main").getByRole("alert").count(), 0);
     v.check(); w.check(); await v.ctx.close(); await w.ctx.close();
   }],
   ["live: first connection refused, page still catches up", "restart2" as "core", async (s) => {
@@ -199,6 +204,10 @@ const flows: Flow[] = [
     await v.go("/devices?status=ONLINE"); await until("list", async () => (await ids()).length > 5); const before = await shownTotal(); assert.ok(!(await ids()).includes(d.id));
     await s.admin("POST", `/devices/${d.id}/approve`); await s.beat(d, 0.5); await until("new ONLINE device appears", async () => (await ids()).includes(d.id) || (await shownTotal()) === before + 1);
     await s.admin("POST", `/devices/${d.id}/revoke`); await until("and leaves when revoked", async () => (await shownTotal()) === (await s.admin("GET", "/devices?status=ONLINE")).total && !(await ids()).includes(d.id));
+    // another filter fails: the previous rows are gone, not shown as if they matched. A page that no longer exists leads to the last one.
+    v.allowed.push(/^503 GET .*\/devices$/); const offline = (u: URL) => u.pathname === "/api/v1/devices" && u.searchParams.get("status") === "OFFLINE"; await v.page.route(offline, (r) => r.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE", message: "x", request_id: "r" } } }));
+    await main.getByRole("combobox", { name: /^Status/ }).selectOption("OFFLINE"); await v.page.getByRole("alert").first().waitFor(); assert.equal(await main.locator('a[href*="/devices/"]').filter({ visible: true }).count(), 0); await v.page.unroute(offline); await button(main, /^Retry$/).click(); await until("OFFLINE rows", async () => (await main.locator('a[href*="/devices/"]').filter({ visible: true }).count()) > 0);
+    await v.go("/devices?page=9"); await until("last page", async () => /page=2/.test(v.page.url()) && (await ids()).length > 0);
     const old = new Date(Date.now() - 86_400_000).toISOString(); await v.go(`/activity?to=${encodeURIComponent(old)}`); await v.page.waitForTimeout(300); const n = (await s.admin("GET", `/activity?to=${encodeURIComponent(old)}`)).total;
     await s.admin("POST", `/devices/${s.devices[5]!.id}/approve`); await v.page.waitForTimeout(1800); assert.equal(n, 0); assert.equal(await main.getByText("device.approved").filter({ visible: true }).count(), 0, "today's event in yesterday's list");
     // A answers after B: B stays
