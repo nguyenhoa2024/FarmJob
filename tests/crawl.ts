@@ -1,6 +1,8 @@
 // Visits every menu entry and presses every button of the real website against the real backend.
-// Fails on JS errors, unexpected HTTP errors, page-level horizontal overflow, clipped dialogs and buttons without any effect.
-// node tests/crawl.ts [--shots DIR]
+// Layout: 6 viewports x VI/EN x light/dark. Buttons: desktop and phone, three roles. Both with the devices module off and on.
+// Fails on JS errors, unexpected HTTP errors, wrong or error pages, horizontal overflow, cut-off text in controls,
+// dialogs leaving the screen and buttons without an effect of their own.
+// node tests/crawl.ts [--shots DIR] [--only layout|buttons]
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -9,90 +11,146 @@ import { frontend, startStack } from "./harness.ts";
 
 const { chromium } = createRequire(join(frontend, "package.json"))("@playwright/test") as typeof import("@playwright/test");
 type Page = import("@playwright/test").Page;
-const { values: a } = parseArgs({ options: { shots: { type: "string" } } });
+type Context = import("@playwright/test").BrowserContext;
+const { values: a } = parseArgs({ options: { shots: { type: "string" }, only: { type: "string" } } });
 if (a.shots) mkdirSync(a.shots, { recursive: true });
 const VIEWPORTS = [[375, 667], [390, 844], [768, 1024], [1366, 768], [1440, 900], [1920, 1080]] as const;
-const problems: string[] = []; let pagesSeen = 0, buttonsPressed = 0;
+const problems = new Set<string>(), exempt = new Set<string>(), repeats = new Set<string>(); let pagesSeen = 0, pressed = 0;
+const bad = (x: string) => problems.add(x);
+const short = (href: string) => { const u = new URL(href); return (u.pathname + u.search + u.hash).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, ":id"); };
 
-async function login(page: Page, url: string, user: string, password: string) {
-  await page.goto(url);
-  await page.locator('input:not([type="password"])').first().fill(user);
-  await page.locator('input[type="password"]').fill(password);
-  await page.locator('button[type="submit"]').click();
-  await page.locator("nav a, nav button").first().waitFor({ state: "attached" });
+async function signIn(ctx: Context, url: string, username: string, password: string) {
+  const r = await ctx.request.post(url + "/api/v1/auth/login", { data: { username, password } });
+  if (!r.ok()) throw new Error("login " + r.status());
 }
 function watch(page: Page, where: () => string) {
-  page.on("pageerror", (e) => problems.push(`${where()}: JS error ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push(`${where()}: console ${m.text().slice(0, 200)}`); });
-  page.on("response", (r) => { if (r.status() >= 400 && !(r.status() === 401 && /auth\/me/.test(r.url()))) problems.push(`${where()}: HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`); });
+  page.on("pageerror", (e) => bad(`${where()}: JS error ${e.message.slice(0, 200)}`));
+  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) bad(`${where()}: console ${m.text().slice(0, 200)}`); });
+  page.on("response", (r) => { if (r.status() >= 400) bad(`${where()}: HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, ":id")}`); });
 }
-const links = (page: Page) => page.locator("nav a[href]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLAnchorElement).href))]);
-const settle = async (page: Page) => { await page.locator("main").waitFor(); await page.waitForTimeout(350); };
-const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const menu = (page: Page) => page.locator("nav a[href]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLAnchorElement).href))]);
+const open = async (page: Page, href: string) => {
+  await page.goto("about:blank"); await page.goto(href); await page.locator("main h1").first().waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => !document.querySelector('main [aria-busy="true"], main .animate-pulse'), null, { timeout: 8000 }).catch(() => bad(`${short(href)}: still loading after 8 s`));
+  await page.waitForTimeout(150);
+};
+/** Collect what changes: elements (as a path) touched by mutations, and requests. */
+async function observe(page: Page, ms: number, act?: () => Promise<void>) {
+  const reqs = new Set<string>(), onReq = (r: any) => { if (!/\/stream$/.test(r.url())) reqs.add(r.method() + new URL(r.url()).pathname); }, onDl = () => reqs.add("download");
+  page.on("request", onReq); page.on("download", onDl);
+  await page.evaluate(() => {
+    const path = (n: Node | null): string => { const p: string[] = []; for (let e = n instanceof Element ? n : n?.parentElement ?? null; e; e = e.parentElement) p.push(e.tagName + [...(e.parentElement?.children ?? [])].indexOf(e)); return p.join("<"); };
+    const w = window as any; w.__seen = new Set<string>(); w.__mo?.disconnect();
+    w.__mo = new MutationObserver((l) => { for (const m of l) w.__seen.add(m.type + (m.attributeName ?? "") + path(m.target)); });
+    w.__mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const url = page.url(); await act?.(); await page.waitForTimeout(ms);
+  const changes = new Set<string>(await page.evaluate(() => [...((window as any).__seen ?? ["navigated"])] as string[]));
+  page.off("request", onReq); page.off("download", onDl);
+  return { reqs, changes, moved: page.url() !== url };
+}
 
-async function pressAll(page: Page, href: string, at: (x: string) => void) {
-  await page.goto("about:blank"); await page.goto(href); await settle(page);
-  const names = await page.locator("main button:visible:enabled").evaluateAll((b) => b.map((x) => (x.getAttribute("aria-label") || x.textContent || "").trim().slice(0, 50)));
-  const seen = new Map<string, number>();
+async function checkLayout(page: Page, href: string, tag: string, titles: Map<string, string>) {
+  await open(page, href); pagesSeen++;
+  const got = new URL(page.url()), want = new URL(href);
+  if (got.pathname + got.hash.split("?")[0] !== want.pathname + want.hash.split("?")[0]) bad(`${tag} ${short(href)} redirected to ${short(page.url())}`);
+  const title = (await page.locator("main h1").first().innerText()).trim();
+  const same = titles.get(title); if (!title) bad(`${tag} ${short(href)} has no title`); else if (same && same !== short(href)) bad(`${tag} ${short(href)} shows the same title as ${same}: ${title}`); titles.set(title, short(href));
+  const f = await page.evaluate(() => {
+    const vis = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
+    const d = document.documentElement, small: string[] = [], cut: string[] = [], tiny: string[] = [];
+    for (const e of document.querySelectorAll("button, a[href], select, input")) if (vis(e)) {
+      const r = e.getBoundingClientRect(), n = (e.getAttribute("aria-label") || e.textContent || e.getAttribute("name") || e.tagName).trim().slice(0, 30);
+      if (innerWidth < 500 && (e.tagName === "BUTTON" || e.tagName === "SELECT") && r.height < 39.5) small.push(`${n} ${Math.round(r.height)}px`);
+      if (e.tagName === "BUTTON" && e.scrollWidth > e.clientWidth + 1) cut.push(n);
+      if (e instanceof HTMLSelectElement) { const c = document.createElement("canvas").getContext("2d")!, s = getComputedStyle(e); c.font = s.font; const w = c.measureText(e.selectedOptions[0]?.text ?? "").width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight); if (w > r.width + 1) cut.push("select " + (e.selectedOptions[0]?.text ?? "")); }
+    }
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) { const p = t.parentElement!; if (t.textContent!.trim() && vis(p) && !p.closest("script,style,svg") && parseFloat(getComputedStyle(p).fontSize) < 11.5) tiny.push(t.textContent!.trim().slice(0, 25)); }
+    return { over: d.scrollWidth - d.clientWidth, small: [...new Set(small)].slice(0, 4), cut: [...new Set(cut)].slice(0, 4), tiny: [...new Set(tiny)].slice(0, 3), alert: [...document.querySelectorAll('main [role="alert"]')].filter(vis).map((e) => e.textContent!.trim().slice(0, 80)), lang: d.lang, dark: d.classList.contains("dark") || d.dataset.theme === "dark" };
+  });
+  if (f.over > 0) bad(`${tag} ${short(href)} overflows by ${f.over}px`);
+  if (f.small.length) bad(`${tag} ${short(href)} touch targets under 40px: ${f.small.join(", ")}`);
+  if (f.cut.length) bad(`${tag} ${short(href)} cut-off labels: ${f.cut.join(", ")}`);
+  if (f.tiny.length) bad(`${tag} ${short(href)} text under 12px: ${f.tiny.join(", ")}`);
+  if (f.alert.length) bad(`${tag} ${short(href)} shows an error: ${f.alert[0]}`);
+  return f;
+}
+
+async function pressAll(page: Page, href: string, tag: string, at: (x: string) => void) {
+  await open(page, href);
+  const names = await page.locator("main button:visible:enabled").evaluateAll((b) => b.map((x) => (x.getAttribute("aria-label") || x.textContent || "").trim().slice(0, 60)));
+  const total = new Map<string, number>(), nth = new Map<string, number>(); for (const n of names) total.set(n, (total.get(n) ?? 0) + 1);
   for (let i = 0; i < names.length; i++) {
-    const n = (seen.get(names[i]!) ?? 0) + 1; seen.set(names[i]!, n); if (n > 2) continue; // same action repeated per table row
-    at(`${new URL(href).pathname}${new URL(href).hash} button "${names[i]}"`);
-    await page.goto("about:blank"); await page.goto(href); await settle(page);
+    const name = names[i]!, k = (nth.get(name) ?? 0) + 1, all = total.get(name)!; nth.set(name, k);
+    if (all > 3 && k !== 1 && k !== Math.ceil(all / 2) && k !== all) { repeats.add(`${short(href)} "${name}" x${all}`); continue; } // one action per table row: first, middle, last
+    at(`${tag} ${short(href)} "${name}"`);
+    await open(page, href);
     const b = page.locator("main button:visible:enabled").nth(i);
-    if (!(await b.count())) continue;
-    if (!names[i]) problems.push(`${href}: button ${i} has no accessible name`);
-    let requests = 0; const onReq = () => { requests++; }, onDl = () => { requests++; };
-    page.on("request", onReq); page.on("download", onDl);
-    await page.evaluate(() => { (window as any).__m = 0; new MutationObserver((l) => { (window as any).__m += l.length; }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true }); });
-    const pressedAlready = await b.evaluate((x) => x.getAttribute("aria-pressed") === "true" || x.getAttribute("aria-selected") === "true" || x.getAttribute("aria-current") !== null);
-    try { await b.click({ timeout: 2000 }); } catch { problems.push(`${href}: button "${names[i]}" cannot be clicked (covered or moving)`); continue; }
-    buttonsPressed++; await page.waitForTimeout(250);
-    if (!pressedAlready && !requests && !(await page.evaluate(() => (window as any).__m))) problems.push(`${href}: button "${names[i]}" has no effect`);
-    const box = await page.locator('[role="dialog"]:visible').first().boundingBox().catch(() => null), v = page.viewportSize()!;
-    if (box && (box.x < 0 || box.y < 0 || box.x + box.width > v.width + 1 || box.y + box.height > v.height + 1)) problems.push(`${href}: dialog from "${names[i]}" leaves the screen`);
-    page.off("request", onReq); page.off("download", onDl);
+    if (!name) bad(`${tag} ${short(href)}: button ${i} has no accessible name`);
+    if (!(await b.count())) { bad(`${tag} ${short(href)}: button "${name}" vanished after reload`); continue; }
+    const current = await b.evaluate((x) => x.getAttribute("aria-pressed") === "true" || x.getAttribute("aria-selected") === "true" || x.getAttribute("aria-checked") === "true");
+    const before = await observe(page, 300); let clicked = true;
+    const after = await observe(page, 300, async () => { try { await b.click({ timeout: 2000 }); } catch { clicked = false; } });
+    if (!clicked) { bad(`${tag} ${short(href)}: button "${name}" cannot be clicked`); continue; }
+    pressed++;
+    const own = after.moved || [...after.reqs].some((x) => !before.reqs.has(x)) || [...after.changes].some((x) => !before.changes.has(x));
+    if (!own) { if (current) exempt.add(`${short(href)} "${name}"`); else bad(`${tag} ${short(href)}: button "${name}" has no effect`); }
+    const dialog = page.locator('[role="dialog"]:visible').first();
+    if (await dialog.count()) {
+      const box = await dialog.boundingBox(), v = page.viewportSize()!;
+      if (box && (box.x < -1 || box.y < -1 || box.x + box.width > v.width + 1 || box.y + box.height > v.height + 1)) bad(`${tag} ${short(href)}: dialog from "${name}" leaves the screen`);
+      await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+      if (await page.locator('[role="dialog"]:visible').count()) bad(`${tag} ${short(href)}: Escape does not close the dialog from "${name}"`);
+    }
   }
 }
 
 const browser = await chromium.launch();
 try {
   const runs = await Promise.allSettled([false, true].map(async (devices) => {
-    const stack = await startStack({ devices });
+    const mod = devices ? "devices" : "core", stack = await startStack({ devices });
     try {
-      // layout of every page per viewport, alternating language and theme through storage-independent media settings
-      await Promise.all(VIEWPORTS.map(async ([width, height], n) => {
-        const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: n % 2 ? "dark" : "light", hasTouch: width < 800 });
-        const page = await ctx.newPage(); let now = "login"; watch(page, () => `[${devices ? "devices" : "core"} ${width}x${height}] ${now}`);
-        await page.goto(stack.url); if ((await overflow(page)) > 0) problems.push(`login overflows at ${width}x${height}`);
-        await login(page, stack.url, `admin${n}`, stack.password);
-        const all = await links(page); if (devices && stack.devices[2]) { const d = all.find((x) => /devices$/.test(x)); if (d) all.push(`${d}/${stack.devices[2].id}`); }
-        if (all.length < 6) problems.push(`only ${all.length} menu links found`);
-        for (const href of all) {
-          now = href; await page.goto("about:blank"); await page.goto(href); await settle(page); pagesSeen++;
-          const o = await overflow(page); if (o > 0) problems.push(`[${width}x${height}] ${href} overflows by ${o}px`);
-          if (((await page.locator("main").innerText()).trim().length) < 10) problems.push(`[${width}x${height}] ${href} is empty`);
-          if (a.shots) await page.screenshot({ path: join(a.shots, `${devices ? "devices" : "core"}-${width}-${(new URL(href).pathname + new URL(href).hash).replace(/[^a-z0-9]+/gi, "_").slice(0, 40)}.png`) });
+      const jobs: Promise<void>[] = [];
+      if (a.only !== "buttons") for (const [n, [width, height]] of VIEWPORTS.entries()) jobs.push((async () => {
+        for (const lang of ["vi", "en"]) for (const scheme of ["light", "dark"] as const) {
+          const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: width < 800 });
+          await ctx.addInitScript((l) => { try { localStorage.setItem("fj_lang", l); } catch { /* about:blank */ } }, lang);
+          const tag = `[${mod} ${width} ${lang} ${scheme}]`, page = await ctx.newPage(); let now = "start"; watch(page, () => `${tag} ${now}`);
+          await signIn(ctx, stack.url, `admin${n}`, stack.password);
+          await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
+          const all = await menu(page), list = all.find((x) => /devices$/.test(x));
+          if (devices !== !!list) bad(`${tag} device menu ${list ? "shown" : "missing"}`);
+          if (devices && list) all.push(`${list}/${stack.devices[2]!.id}`);
+          if (all.length < 8) bad(`${tag} only ${all.length} menu links`);
+          const titles = new Map<string, string>();
+          for (const href of all) {
+            now = short(href); const f = await checkLayout(page, href, tag, titles);
+            if (!f.lang.startsWith(lang)) bad(`${tag} html lang is ${f.lang}`);
+            if (f.dark !== (scheme === "dark")) bad(`${tag} theme does not follow the system`);
+            if (a.shots) await page.screenshot({ path: join(a.shots, `${mod}-${width}-${lang}-${scheme}-${short(href).replace(/[^a-z]+/gi, "_")}.png`) });
+          }
+          await ctx.close();
         }
-        await ctx.close();
-      }));
-      // every button, per role
-      await Promise.all((["admin", "operator", "viewer"] as const).map(async (role) => {
-        const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
-        const page = await ctx.newPage(); let now = "login"; watch(page, () => `[${role}] ${now}`);
-        await login(page, stack.url, role, stack.password);
-        const all = await links(page);
-        await Promise.all([0, 1, 2].map(async (k) => {
-          const p = k ? await ctx.newPage() : page; let here = ""; if (k) watch(p, () => `[${role}] ${here}`);
-          for (const href of all.filter((_, i) => i % 3 === k)) await pressAll(p, href, (x) => { here = x; now = x; });
+      })());
+      if (a.only !== "layout") for (const role of ["admin", "operator", "viewer"] as const) for (const [width, height] of [[1440, 900], [390, 844]] as const) jobs.push((async () => {
+        const tag = `[${mod} ${role} ${width}]`, ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 800, permissions: ["clipboard-read", "clipboard-write"] });
+        await signIn(ctx, stack.url, role, stack.password);
+        const first = await ctx.newPage(); await first.goto(stack.url); await first.locator("nav a[href]").first().waitFor({ state: "attached" });
+        const all = await menu(first), list = all.find((x) => /devices$/.test(x)); await first.close();
+        if (list) all.push(`${list}/${stack.devices[2]!.id}`, `${list}/${stack.devices[0]!.id}`);
+        await Promise.all([0, 1].map(async (k) => { // two tabs per browser: four streams per user in total
+          const page = await ctx.newPage(); let here = ""; watch(page, () => here);
+          for (const href of all.filter((_, i) => i % 2 === k)) await pressAll(page, href, tag, (x) => { here = x; });
         }));
         await ctx.close();
-      }));
-      if (stack.log.join("").includes("INTERNAL_ERROR")) problems.push("backend logged INTERNAL_ERROR");
+      })());
+      for (const r of await Promise.allSettled(jobs)) if (r.status === "rejected") bad(`${mod} aborted: ${String(r.reason).slice(0, 300)}`);
+      if (/INTERNAL_ERROR|Background task failed/.test(stack.log.join(""))) bad("backend logged an internal error");
     } finally { await stack.close(); }
   }));
-  for (const r of runs) if (r.status === "rejected") problems.push(`crawl aborted: ${String(r.reason).slice(0, 300)}`);
+  for (const r of runs) if (r.status === "rejected") bad(`stack failed: ${String(r.reason).slice(0, 300)}`);
 } finally { await browser.close(); }
-const unique = [...new Set(problems)];
-console.log(JSON.stringify({ pages_checked: pagesSeen, buttons_pressed: buttonsPressed, problems: unique.length }));
-for (const p of unique.slice(0, 60)) console.log("- " + p);
-process.exit(unique.length ? 1 : 0);
+console.log(JSON.stringify({ pages_checked: pagesSeen, buttons_pressed: pressed, problems: problems.size, already_selected_without_effect: [...exempt], repeated_rows_sampled: [...repeats] }));
+for (const p of [...problems].sort().slice(0, 80)) console.log("- " + p);
+process.exit(problems.size ? 1 : process.exitCode ?? 0);
