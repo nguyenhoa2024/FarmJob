@@ -7,6 +7,7 @@ import type {
   AlertType,
   ApiErrorBody,
   Approval,
+  Backup,
   Device,
   DeviceSortField,
   DeviceStatus,
@@ -277,6 +278,20 @@ export class ApiClient {
     await this.request<void>('POST', '/auth/password', {
       body: { current_password: currentPassword, new_password: newPassword },
     });
+  }
+
+  // OpenAPI document
+  async getOpenApiSpec(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>('GET', '/openapi.json', { signal });
+  }
+
+  // Backups (Admin)
+  async getBackups(signal?: AbortSignal): Promise<ItemsResponse<Backup>> {
+    return this.request<ItemsResponse<Backup>>('GET', '/system/backups', { signal });
+  }
+
+  async createBackup(): Promise<Backup> {
+    return this.request<Backup>('POST', '/system/backups');
   }
 
   // Overview

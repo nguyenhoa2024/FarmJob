@@ -3,16 +3,20 @@ import { useApp } from '../context/AppContext.tsx';
 import {
   canManageEnrollmentCodes,
   canManageUsers,
+  isAdmin,
 } from '../lib/permissions.ts';
 import type { ThemeMode } from '../lib/theme.ts';
 import type { TranslationKey } from '../i18n/index.ts';
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Badge, Button } from './ui.tsx';
 import {
   IconActivity,
   IconAlert,
   IconBoard,
+  IconBook,
   IconClose,
+  IconDatabase,
   IconDevices,
   IconKey,
   IconLock,
@@ -28,15 +32,17 @@ import {
   IconUsers,
 } from './icons.tsx';
 
+type NavSectionId = 'server' | 'devices' | 'admin';
+
 interface NavItem {
   path: string;
   labelKey: TranslationKey;
   icon: (props: { width?: number; height?: number }) => ReactNode;
-  section: 'fleet' | 'system';
+  section: NavSectionId;
   visible: boolean;
 }
 
-export function ThemeLangControls() {
+export function ThemeLangControls({ fullWidth = false }: { fullWidth?: boolean }) {
   const { lang, setLang, themeMode, setThemeMode, t } = useApp();
 
   const themeOptions: Array<{
@@ -54,7 +60,7 @@ export function ThemeLangControls() {
   ];
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className={`flex items-center gap-2 ${fullWidth ? 'w-full justify-between' : ''}`}>
       <div
         role="group"
         aria-label={t('shell.language')}
@@ -68,7 +74,7 @@ export function ThemeLangControls() {
               type="button"
               onClick={() => setLang(code)}
               aria-pressed={active}
-              className={`min-h-10 min-w-10 lg:min-h-6 lg:min-w-7 rounded px-2 text-[11px] font-semibold uppercase transition-colors cursor-pointer ${
+              className={`min-h-10 min-w-10 lg:min-h-7 lg:min-w-8 rounded px-2.5 text-xs font-semibold uppercase transition-colors cursor-pointer ${
                 active
                   ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
@@ -95,7 +101,7 @@ export function ThemeLangControls() {
               aria-pressed={active}
               aria-label={opt.label}
               title={opt.label}
-              className={`inline-flex min-h-10 min-w-10 lg:min-h-6 lg:min-w-7 items-center justify-center rounded px-1.5 transition-colors cursor-pointer ${
+              className={`inline-flex min-h-10 min-w-10 lg:min-h-7 lg:min-w-8 items-center justify-center rounded px-2 transition-colors cursor-pointer ${
                 active
                   ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
@@ -115,6 +121,7 @@ export function Layout({ children }: { children: ReactNode }) {
     route,
     navigate,
     session,
+    devicesEnabled,
     logout,
     t,
     sseState,
@@ -196,67 +203,84 @@ export function Layout({ children }: { children: ReactNode }) {
   const role = session?.user.role;
 
   const allNavItems: NavItem[] = [
+    // Server & Operations (always on)
     {
       path: '/overview',
       labelKey: 'nav.overview',
       icon: (p) => <IconOverview {...p} />,
-      section: 'fleet',
-      visible: true,
-    },
-    {
-      path: '/devices',
-      labelKey: 'nav.devices',
-      icon: (p) => <IconDevices {...p} />,
-      section: 'fleet',
-      visible: true,
-    },
-    {
-      path: '/enrollment-codes',
-      labelKey: 'nav.enrollmentCodes',
-      icon: (p) => <IconKey {...p} />,
-      section: 'fleet',
-      visible: canManageEnrollmentCodes(role),
-    },
-    {
-      path: '/alerts',
-      labelKey: 'nav.alerts',
-      icon: (p) => <IconAlert {...p} />,
-      section: 'fleet',
-      visible: true,
-    },
-    {
-      path: '/activity',
-      labelKey: 'nav.activity',
-      icon: (p) => <IconActivity {...p} />,
-      section: 'fleet',
+      section: 'server',
       visible: true,
     },
     {
       path: '/system',
       labelKey: 'nav.system',
       icon: (p) => <IconServer {...p} />,
-      section: 'system',
+      section: 'server',
       visible: true,
     },
     {
-      path: '/ai',
-      labelKey: 'nav.aiBoard',
-      icon: (p) => <IconBoard {...p} />,
-      section: 'system',
+      path: '/alerts',
+      labelKey: 'nav.alerts',
+      icon: (p) => <IconAlert {...p} />,
+      section: 'server',
       visible: true,
+    },
+    {
+      path: '/activity',
+      labelKey: 'nav.activity',
+      icon: (p) => <IconActivity {...p} />,
+      section: 'server',
+      visible: true,
+    },
+    // Optional Devices Module (only when Session.modules.devices === true)
+    {
+      path: '/devices',
+      labelKey: 'nav.devices',
+      icon: (p) => <IconDevices {...p} />,
+      section: 'devices',
+      visible: devicesEnabled,
+    },
+    {
+      path: '/enrollment-codes',
+      labelKey: 'nav.enrollmentCodes',
+      icon: (p) => <IconKey {...p} />,
+      section: 'devices',
+      visible: devicesEnabled && canManageEnrollmentCodes(role),
+    },
+    // Administration & Platform
+    {
+      path: '/backups',
+      labelKey: 'nav.backups',
+      icon: (p) => <IconDatabase {...p} />,
+      section: 'admin',
+      visible: isAdmin(role),
     },
     {
       path: '/users',
       labelKey: 'nav.users',
       icon: (p) => <IconUsers {...p} />,
-      section: 'system',
+      section: 'admin',
       visible: canManageUsers(role),
     },
     {
       path: '/settings',
       labelKey: 'nav.settings',
       icon: (p) => <IconSettings {...p} />,
-      section: 'system',
+      section: 'admin',
+      visible: true,
+    },
+    {
+      path: '/api-docs',
+      labelKey: 'nav.apiDocs',
+      icon: (p) => <IconBook {...p} />,
+      section: 'admin',
+      visible: true,
+    },
+    {
+      path: '/ai',
+      labelKey: 'nav.aiBoard',
+      icon: (p) => <IconBoard {...p} />,
+      section: 'admin',
       visible: true,
     },
   ];
@@ -266,13 +290,17 @@ export function Layout({ children }: { children: ReactNode }) {
     if (itemPath === '/devices') {
       return route.path === '/devices' || route.path.startsWith('/devices/');
     }
+    if (itemPath === '/api-docs') {
+      return route.path.includes('api');
+    }
     return route.path === itemPath;
   };
 
   const renderNavLinks = (isCollapsedRail: boolean) => {
-    const sections: Array<{ id: 'fleet' | 'system'; title: string }> = [
-      { id: 'fleet', title: t('nav.section.fleet') },
-      { id: 'system', title: t('nav.section.system') },
+    const sections: Array<{ id: NavSectionId; title: string }> = [
+      { id: 'server', title: t('nav.section.server') },
+      { id: 'devices', title: t('nav.section.devices') },
+      { id: 'admin', title: t('nav.section.admin') },
     ];
 
     return (
@@ -283,7 +311,7 @@ export function Layout({ children }: { children: ReactNode }) {
           return (
             <div key={sec.id} className="space-y-0.5">
               {!isCollapsedRail ? (
-                <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+                <p className="px-2.5 pb-1 text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
                   {sec.title}
                 </p>
               ) : null}
@@ -326,7 +354,11 @@ export function Layout({ children }: { children: ReactNode }) {
   if (sseState === 'connected') {
     sseTone = 'success';
     sseDotCls = 'bg-[var(--status-ok)]';
-  } else if (sseState === 'connecting' || sseState === 'reconnecting') {
+  } else if (
+    sseState === 'connecting' ||
+    sseState === 'reconnecting' ||
+    sseState === 'rate_limited'
+  ) {
     sseTone = 'warning';
     sseDotCls = 'bg-[var(--status-warn)]';
   } else {
@@ -347,7 +379,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside
         aria-label="Sidebar"
         className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
-          collapsed ? 'lg:w-14' : 'lg:w-56'
+          collapsed ? 'lg:w-14' : 'lg:w-60'
         }`}
       >
         <div
@@ -382,7 +414,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="border-t border-[var(--border-subtle)] p-2 space-y-1">
             {!collapsed ? (
               <div className="flex items-center justify-between gap-2 px-2 py-1">
-                <span className="truncate text-xs font-semibold text-[var(--fg-primary)]">
+                <span className="truncate text-[13px] font-semibold text-[var(--fg-primary)]">
                   {session.user.username}
                 </span>
                 <Badge tone="neutral">{t(`role.${session.user.role}`)}</Badge>
@@ -393,7 +425,7 @@ export function Layout({ children }: { children: ReactNode }) {
               onClick={() => setPasswordOpen(true)}
               title={collapsed ? t('shell.changePassword') : undefined}
               aria-label={collapsed ? t('shell.changePassword') : undefined}
-              className={`flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+              className={`flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
                 collapsed ? 'justify-center px-0' : ''
               }`}
             >
@@ -405,7 +437,7 @@ export function Layout({ children }: { children: ReactNode }) {
               onClick={() => void logout()}
               title={collapsed ? t('shell.logout') : undefined}
               aria-label={collapsed ? t('shell.logout') : undefined}
-              className={`flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--status-err)] cursor-pointer ${
+              className={`flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--status-err)] cursor-pointer ${
                 collapsed ? 'justify-center px-0' : ''
               }`}
             >
@@ -416,7 +448,7 @@ export function Layout({ children }: { children: ReactNode }) {
         ) : null}
       </aside>
 
-      {/* Mobile / Tablet Slide-over Drawer */}
+      {/* Mobile / Tablet Slide-over Drawer (includes Language & Theme switches!) */}
       {drawerOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden" role="presentation">
           <div
@@ -432,7 +464,7 @@ export function Layout({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label={t('app.name')}
-            className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            className="relative z-10 flex h-full w-76 max-w-[86vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
           >
             <div className="flex h-13 items-center justify-between border-b border-[var(--border-subtle)] px-3">
               <div className="flex items-center gap-2 min-w-0">
@@ -458,10 +490,14 @@ export function Layout({ children }: { children: ReactNode }) {
 
             {renderNavLinks(false)}
 
+            <div className="border-t border-[var(--border-subtle)] px-3 py-2.5">
+              <ThemeLangControls fullWidth />
+            </div>
+
             {session ? (
               <div className="border-t border-[var(--border-subtle)] p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 px-1 pb-1">
-                  <span className="truncate text-xs font-semibold">
+                  <span className="truncate text-[13px] font-semibold">
                     {session.user.username}
                   </span>
                   <Badge tone="neutral">{t(`role.${session.user.role}`)}</Badge>
@@ -494,49 +530,77 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5 py-1.5">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Single-row top header on mobile (< 768px): Menu + Title + SSE status */}
+        <header className="sticky top-0 z-30 flex h-12 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               ref={menuBtnRef}
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label={t('shell.openMenu')}
-              className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] lg:hidden cursor-pointer"
+              className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] lg:hidden cursor-pointer"
             >
               <IconMenu width={18} height={18} />
             </button>
-            <span className="hidden sm:inline truncate text-sm font-semibold lg:hidden">
+            <span className="truncate text-sm font-semibold lg:hidden">
               {t('app.name')}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2.5 shrink-0 ml-auto">
             {/* Realtime SSE Connection Status */}
             <div className="flex items-center gap-1.5" data-testid="sse-status">
               <Badge tone={sseTone}>
                 <span
                   aria-hidden="true"
-                  className={`inline-block h-1.5 w-1.5 rounded-full ${sseDotCls}`}
+                  className={`inline-block h-2 w-2 rounded-full ${sseDotCls}`}
                 />
                 <span>{t(`sse.${sseState}`)}</span>
               </Badge>
-              {sseState === 'reconnecting' || sseState === 'disconnected' ? (
-                <Button compact onClick={reconnectSse}>
+              {sseState === 'reconnecting' ||
+              sseState === 'disconnected' ||
+              sseState === 'rate_limited' ? (
+                <Button compact onClick={reconnectSse} className="hidden sm:inline-flex">
                   {t('sse.reconnectNow')}
                 </Button>
               ) : null}
             </div>
 
-            <ThemeLangControls />
+            {/* Language & Theme controls shown in top bar on md+ (in Drawer on mobile!) */}
+            <div className="hidden md:block">
+              <ThemeLangControls />
+            </div>
           </div>
         </header>
+
+        {sseState === 'rate_limited' ? (
+          <div
+            role="status"
+            data-testid="sse-rate-limited-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-xs text-[var(--status-warn)] sm:px-6"
+          >
+            <span>{t('sse.rateLimitedBanner')}</span>
+            <Button compact onClick={reconnectSse}>
+              {t('sse.reconnectNow')}
+            </Button>
+          </div>
+        ) : null}
 
         <main
           id="main-content"
           tabIndex={-1}
           className="min-w-0 flex-1 px-3 py-4 sm:px-6 sm:py-5 max-w-[1600px] w-full mx-auto"
         >
-          {children}
+          <ErrorBoundary
+            resetKey={route.fullRoute}
+            title={t('errorBoundary.title')}
+            description={t('errorBoundary.desc')}
+            resetLabel={t('errorBoundary.reset')}
+            backLabel={t('common.backToOverview')}
+            onGoOverview={() => navigate('/overview')}
+          >
+            {children}
+          </ErrorBoundary>
         </main>
       </div>
 

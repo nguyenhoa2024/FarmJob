@@ -21,7 +21,7 @@ export function ToastViewport({
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-88 z-50 flex flex-col gap-2 pointer-events-none"
+      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-92 z-50 flex flex-col gap-2 pointer-events-none"
     >
       {toasts.map((toast) => {
         let toneCls =
@@ -38,12 +38,12 @@ export function ToastViewport({
           <div
             key={toast.id}
             role={toast.kind === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto flex items-start justify-between gap-2 rounded-md border px-3 py-2.5 text-xs shadow-md ${toneCls}`}
+            className={`pointer-events-auto flex items-start justify-between gap-2 rounded-md border px-3.5 py-2.5 text-[13px] shadow-md ${toneCls}`}
           >
             <div className="min-w-0">
               <p className="font-medium leading-snug">{toast.message}</p>
               {toast.requestId ? (
-                <p className="mt-0.5 font-mono text-[11px] opacity-80">
+                <p className="mt-0.5 font-mono text-xs opacity-85">
                   ID: {toast.requestId}
                 </p>
               ) : null}
@@ -52,7 +52,7 @@ export function ToastViewport({
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label={closeLabel}
-              className="inline-flex min-h-10 min-w-10 lg:min-h-6 lg:min-w-6 shrink-0 items-center justify-center rounded hover:opacity-75 cursor-pointer"
+              className="inline-flex min-h-10 min-w-10 lg:min-h-7 lg:min-w-7 shrink-0 items-center justify-center rounded hover:opacity-75 cursor-pointer"
             >
               <IconClose width={14} height={14} />
             </button>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canModifyDevice, canSeeDeviceIp } from '../lib/permissions.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import {
   batteryToPercent,
   formatBattery,
@@ -26,6 +27,7 @@ import { IconChevronLeft, IconRefresh } from '../components/icons.tsx';
 export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   const {
     session,
+    devicesEnabled,
     navigate,
     t,
     tError,
@@ -37,6 +39,8 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
     subscribeSseReconnect,
   } = useApp();
 
+  const isMobile = useIsMobileLayout();
+
   const [device, setDevice] = useState<Device | null>(null);
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
@@ -45,22 +49,23 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   const activityPageSize = 15;
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
 
   // Dialog states
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editSaving, setEditSaving] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
+  const [editErr, setEditErr] = useState<unknown>(null);
 
   const [confirmAction, setConfirmAction] = useState<'approve' | 'revoke' | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
   const loadCore = useCallback(
     async (silent = false) => {
+      if (!devicesEnabled) return;
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadErr(null);
       try {
         const [dev, hb, act] = await Promise.all([
           apiClient.getDevice(deviceId),
@@ -77,28 +82,28 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
         setActivityTotal(act.total);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
+        setLoadErr(err);
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [deviceId, activityPage, tError],
+    [devicesEnabled, deviceId, activityPage],
   );
 
   useEffect(() => {
+    if (!devicesEnabled) return;
     void loadCore(false);
-  }, [loadCore]);
+  }, [devicesEnabled, loadCore]);
 
   useEffect(() => {
+    if (!devicesEnabled) return;
     return subscribeSseReconnect(() => {
       void loadCore(true);
     });
-  }, [subscribeSseReconnect, loadCore]);
+  }, [devicesEnabled, subscribeSseReconnect, loadCore]);
 
   useEffect(() => {
+    if (!devicesEnabled) return;
     return subscribeSseBatch((patch) => {
       const updatedDev = patch.devices.get(deviceId);
       if (updatedDev) {
@@ -117,20 +122,24 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
         }
       }
     });
-  }, [subscribeSseBatch, deviceId, activityPage]);
+  }, [devicesEnabled, subscribeSseBatch, deviceId, activityPage]);
+
+  if (!devicesEnabled) {
+    return null;
+  }
 
   const openEditDialog = () => {
     if (!device) return;
     setEditName(device.name);
     setEditNote(device.note);
-    setEditError(null);
+    setEditErr(null);
     setEditOpen(true);
   };
 
   const handleSaveEdit = async (ev: FormEvent) => {
     ev.preventDefault();
     if (!device) return;
-    setEditError(null);
+    setEditErr(null);
     setEditSaving(true);
     try {
       const updated = await apiClient.patchDevice(device.id, {
@@ -141,7 +150,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       setEditOpen(false);
       pushToast({ kind: 'success', message: t('deviceDetail.savedToast') });
     } catch (err) {
-      setEditError(tError(err));
+      setEditErr(err);
     } finally {
       setEditSaving(false);
     }
@@ -195,16 +204,17 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
     );
   }
 
-  if (error && !device) {
+  if (loadErr && !device) {
     return (
       <div className="space-y-4">
+        <h1 className="text-lg font-semibold tracking-tight">{deviceId}</h1>
         <Button onClick={() => navigate('/devices')}>
           <IconChevronLeft width={14} height={14} />
           <span>{t('deviceDetail.back')}</span>
         </Button>
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
           onRetry={() => void loadCore(false)}
@@ -219,7 +229,6 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   if (device.approval === 'PENDING') approvalTone = 'warning';
   else if (device.approval === 'REVOKED') approvalTone = 'danger';
 
-  // Heartbeats come newest-first from GET /devices/{id}/heartbeats -> reverse for chronological chart
   const chronologicalHb = [...heartbeats].reverse();
   const batterySeries = chronologicalHb.map((h) => ({
     xLabel: fmtShortTime(h.received_at),
@@ -248,7 +257,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               ev.preventDefault();
               navigate('/devices');
             }}
-            className="inline-flex min-h-10 lg:min-h-8 items-center gap-1 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+            className="inline-flex min-h-10 lg:min-h-8 items-center gap-1 text-[13px] font-medium text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
           >
             <IconChevronLeft width={14} height={14} />
             <span>{t('deviceDetail.back')}</span>
@@ -296,11 +305,13 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       {/* Specifications Grid */}
       <section className={`p-4 ${PANEL_CLS}`}>
         <h2 className="mb-3 text-sm font-semibold">{t('deviceDetail.infoTitle')}</h2>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.installId')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.installId')}
+            </dt>
             <dd className="mt-1 flex items-center gap-2">
-              <span className="truncate font-mono text-[11px] text-[var(--fg-primary)]">
+              <span className="truncate font-mono text-xs text-[var(--fg-primary)]">
                 {device.install_id}
               </span>
               <CopyButton
@@ -312,47 +323,61 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.model')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.model')}
+            </dt>
             <dd className="mt-1 font-medium text-[var(--fg-primary)]">{device.model}</dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.osVersion')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.osVersion')}
+            </dt>
             <dd className="mt-1 font-mono text-[var(--fg-primary)]">
               iOS {device.os_version}
             </dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.appVersion')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.appVersion')}
+            </dt>
             <dd className="mt-1 font-mono text-[var(--fg-primary)]">
               {device.app_version} ({device.app_build})
             </dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.battery')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.battery')}
+            </dt>
             <dd className="mt-1 font-mono tabular-nums text-[var(--fg-primary)]">
               {formatBattery(device.battery_level)}
             </dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.freeDisk')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.freeDisk')}
+            </dt>
             <dd className="mt-1 font-mono tabular-nums text-[var(--fg-primary)]">
               {formatDiskMb(device.free_disk_mb)}
             </dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.network')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.network')}
+            </dt>
             <dd className="mt-1 text-[var(--fg-primary)]">
               {device.network ?? t('common.none')}
             </dd>
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.lastIp')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.lastIp')}
+            </dt>
             <dd className="mt-1 font-mono text-[var(--fg-primary)]">
               {showIp
                 ? device.last_ip ?? t('common.none')
@@ -361,7 +386,9 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.lastSeen')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.lastSeen')}
+            </dt>
             <dd className="mt-1 tabular-nums text-[var(--fg-primary)]">
               {device.last_seen_at
                 ? `${fmtDateTime(device.last_seen_at)} (${fmtRelative(device.last_seen_at)})`
@@ -370,14 +397,18 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           </div>
 
           <div>
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.field.createdAt')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.createdAt')}
+            </dt>
             <dd className="mt-1 tabular-nums text-[var(--fg-primary)]">
               {fmtDateTime(device.created_at)}
             </dd>
           </div>
 
           <div className="sm:col-span-2">
-            <dt className="text-[var(--fg-muted)]">{t('deviceDetail.noteLabel')}</dt>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.noteLabel')}
+            </dt>
             <dd className="mt-1 text-[var(--fg-primary)] whitespace-pre-wrap break-words">
               {device.note || t('common.none')}
             </dd>
@@ -389,7 +420,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       <section className={`p-4 ${PANEL_CLS}`}>
         <div className="mb-3">
           <h2 className="text-sm font-semibold">{t('deviceDetail.heartbeatsTitle')}</h2>
-          <p className="text-xs text-[var(--fg-muted)]">
+          <p className="text-[13px] text-[var(--fg-muted)]">
             {t('deviceDetail.heartbeatsSubtitle')}
           </p>
         </div>
@@ -398,8 +429,8 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           <EmptyState title={t('deviceDetail.heartbeatsEmpty')} />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded border border-[var(--border-subtle)] p-3">
-              <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+            <div className="rounded border border-[var(--border-subtle)] p-3.5">
+              <p className="mb-1.5 text-[13px] font-medium text-[var(--fg-secondary)]">
                 {t('deviceDetail.chartBattery')}
               </p>
               <TimeSeriesChart
@@ -412,8 +443,8 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               />
             </div>
 
-            <div className="rounded border border-[var(--border-subtle)] p-3">
-              <p className="mb-1.5 text-xs font-medium text-[var(--fg-secondary)]">
+            <div className="rounded border border-[var(--border-subtle)] p-3.5">
+              <p className="mb-1.5 text-[13px] font-medium text-[var(--fg-secondary)]">
                 {t('deviceDetail.chartDisk')}
               </p>
               <TimeSeriesChart
@@ -437,21 +468,48 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
 
         {activities.length === 0 ? (
           <EmptyState title={t('deviceDetail.activityEmpty')} />
+        ) : isMobile ? (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {activities.map((act) => (
+              <div key={act.id} className="p-3.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone="neutral">{t(`activity.actor.${act.actor_type}`)}</Badge>
+                    <span className="text-[13px] font-medium">{act.actor_name}</span>
+                  </div>
+                  <span className="text-xs text-[var(--fg-muted)] tabular-nums">
+                    {fmtDateTime(act.at)}
+                  </span>
+                </div>
+                <p className="font-mono text-[13px] text-[var(--fg-primary)]">{act.action}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(act.details ?? {}).map(([k, v]) => (
+                    <span
+                      key={k}
+                      className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
+                    >
+                      {k}={String(v)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] uppercase tracking-wider text-[var(--fg-muted)]">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
-                  <th className="px-4 py-2 font-semibold whitespace-nowrap">
+                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
                     {t('activity.col.at')}
                   </th>
-                  <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('activity.col.actor')}
                   </th>
-                  <th className="px-3 py-2 font-semibold whitespace-nowrap">
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('activity.col.action')}
                   </th>
-                  <th className="px-3 py-2 font-semibold">{t('activity.col.details')}</th>
+                  <th className="px-3 py-2.5 font-semibold">{t('activity.col.details')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -474,7 +532,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
                         {Object.entries(act.details ?? {}).map(([k, v]) => (
                           <span
                             key={k}
-                            className="inline-block rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]"
+                            className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs"
                           >
                             {k}={String(v)}
                           </span>
@@ -520,19 +578,19 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
         onClose={() => setEditOpen(false)}
       >
         <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-3">
-          {editError ? (
+          {editErr ? (
             <div
               role="alert"
-              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
             >
-              {editError}
+              {tError(editErr)}
             </div>
           ) : null}
 
           <div>
             <label
               htmlFor="dev-edit-name"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('deviceDetail.nameLabel')}
             </label>
@@ -551,7 +609,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
           <div>
             <label
               htmlFor="dev-edit-note"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('deviceDetail.noteLabel')}
             </label>

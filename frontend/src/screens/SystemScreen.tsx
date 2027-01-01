@@ -36,12 +36,12 @@ export function SystemScreen() {
   const [current, setCurrent] = useState<MetricSample | null>(null);
   const [samples, setSamples] = useState<MetricSample[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
 
   const loadMetrics = useCallback(
     async (silent = false, signal?: AbortSignal) => {
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadErr(null);
       try {
         const res = await apiClient.getSystemMetrics(rangeParam, signal);
         setCurrent(res.current);
@@ -49,15 +49,12 @@ export function SystemScreen() {
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
+        setLoadErr(err);
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [rangeParam, tError],
+    [rangeParam],
   );
 
   useEffect(() => {
@@ -124,7 +121,7 @@ export function SystemScreen() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('system.title')}</h1>
-          <p className="text-xs text-[var(--fg-muted)]">{t('system.subtitle')}</p>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('system.subtitle')}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -143,7 +140,7 @@ export function SystemScreen() {
                   onClick={() =>
                     navigate(buildRoute('/system', { range: r === '1h' ? undefined : r }))
                   }
-                  className={`min-h-10 min-w-11 lg:min-h-7 lg:min-w-10 rounded px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`min-h-10 min-w-12 lg:min-h-7 lg:min-w-11 rounded px-3 text-xs font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-xs'
                       : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
@@ -161,10 +158,10 @@ export function SystemScreen() {
         </div>
       </div>
 
-      {error ? (
+      {loadErr ? (
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
           onRetry={() => void loadMetrics(false)}
@@ -176,7 +173,7 @@ export function SystemScreen() {
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className={`p-4 ${PANEL_CLS}`}>
               <Skeleton className="h-4 w-32" />
-              <Skeleton className="mt-3 h-36 w-full" />
+              <Skeleton className="mt-3 h-40 w-full" />
             </div>
           ))}
         </div>
@@ -188,41 +185,49 @@ export function SystemScreen() {
         <>
           {/* Current Host Summary Strip */}
           {current ? (
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className={`p-3.5 ${PANEL_CLS}`}>
-                <p className="text-xs text-[var(--fg-muted)]">{t('system.cpu')}</p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className={`p-4 ${PANEL_CLS}`}>
+                <p className="text-xs font-medium text-[var(--fg-muted)]">
+                  {t('system.cpu')}
+                </p>
                 <p className="mt-1 text-xl font-semibold tabular-nums">
                   {current.cpu_percent.toFixed(1)}%
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
+                <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
                   {t('system.lastSample', { time: fmtDateTime(current.at) })}
                 </p>
               </div>
 
-              <div className={`p-3.5 ${PANEL_CLS}`}>
-                <p className="text-xs text-[var(--fg-muted)]">{t('system.memory')}</p>
+              <div className={`p-4 ${PANEL_CLS}`}>
+                <p className="text-xs font-medium text-[var(--fg-muted)]">
+                  {t('system.memory')}
+                </p>
                 <p className="mt-1 text-xl font-semibold tabular-nums">
                   {curMemPct}%
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
+                <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
                   {(current.mem_used_mb / 1024).toFixed(1)} /{' '}
                   {(current.mem_total_mb / 1024).toFixed(1)} GB ·{' '}
                   {t('system.swap', { mb: current.swap_used_mb })}
                 </p>
               </div>
 
-              <div className={`p-3.5 ${PANEL_CLS}`}>
-                <p className="text-xs text-[var(--fg-muted)]">{t('system.disk')}</p>
+              <div className={`p-4 ${PANEL_CLS}`}>
+                <p className="text-xs font-medium text-[var(--fg-muted)]">
+                  {t('system.disk')}
+                </p>
                 <p className="mt-1 text-xl font-semibold tabular-nums">
                   {curDiskPct}%
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
+                <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
                   {current.disk_used_gb.toFixed(1)} / {current.disk_total_gb.toFixed(1)} GB
                 </p>
               </div>
 
-              <div className={`p-3.5 ${PANEL_CLS}`}>
-                <p className="text-xs text-[var(--fg-muted)]">{t('system.load')}</p>
+              <div className={`p-4 ${PANEL_CLS}`}>
+                <p className="text-xs font-medium text-[var(--fg-muted)]">
+                  {t('system.load')}
+                </p>
                 <p className="mt-1 text-xl font-semibold tabular-nums">
                   {current.load1.toFixed(2)}
                 </p>
@@ -230,7 +235,7 @@ export function SystemScreen() {
             </div>
           ) : null}
 
-          {/* 4 Time-Series SVG Charts */}
+          {/* 4 Full-Width ResizeObserver Time-Series SVG Charts */}
           <div className="grid gap-4 lg:grid-cols-2">
             <section className={`p-4 ${PANEL_CLS}`}>
               <h2 className="mb-2 text-sm font-semibold">{t('system.cpu')} (%)</h2>

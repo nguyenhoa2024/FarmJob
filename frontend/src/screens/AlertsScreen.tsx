@@ -3,10 +3,12 @@ import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canAckAlerts } from '../lib/permissions.ts';
 import { buildRoute } from '../lib/router.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { Alert, AlertState, AlertType } from '../types/api.ts';
 import {
   Badge,
   Button,
+  CollapsibleFilterBar,
   EmptyState,
   ErrorState,
   PANEL_CLS,
@@ -21,6 +23,7 @@ export function AlertsScreen() {
     route,
     navigate,
     session,
+    devicesEnabled,
     t,
     tError,
     fmtDateTime,
@@ -29,6 +32,8 @@ export function AlertsScreen() {
     subscribeSseReconnect,
   } = useApp();
 
+  const isMobile = useIsMobileLayout();
+
   const stateRaw = route.query.get('state') ?? '';
   const stateParam: AlertState | '' =
     stateRaw === 'OPEN' || stateRaw === 'ACKED' || stateRaw === 'RESOLVED'
@@ -36,11 +41,11 @@ export function AlertsScreen() {
       : '';
   const typeRaw = route.query.get('type') ?? '';
   const typeParam: AlertType | '' =
-    typeRaw === 'DEVICE_OFFLINE' ||
+    (typeRaw === 'DEVICE_OFFLINE' && devicesEnabled) ||
     typeRaw === 'HOST_CPU' ||
     typeRaw === 'HOST_MEMORY' ||
     typeRaw === 'HOST_DISK'
-      ? typeRaw
+      ? (typeRaw as AlertType)
       : '';
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
   const sizeRaw = Number.parseInt(route.query.get('page_size') ?? '25', 10) || 25;
@@ -49,15 +54,23 @@ export function AlertsScreen() {
   const [items, setItems] = useState<Alert[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
   const [ackingId, setAckingId] = useState<string | null>(null);
 
   const updateUrl = useCallback(
-    (overrides: Partial<{ state: AlertState | ''; type: AlertType | ''; page: number; page_size: number }>) => {
+    (
+      overrides: Partial<{
+        state: AlertState | '';
+        type: AlertType | '';
+        page: number;
+        page_size: number;
+      }>,
+    ) => {
       const nextState = overrides.state !== undefined ? overrides.state : stateParam;
       const nextType = overrides.type !== undefined ? overrides.type : typeParam;
       const nextPage = overrides.page !== undefined ? overrides.page : pageParam;
-      const nextSize = overrides.page_size !== undefined ? overrides.page_size : pageSizeParam;
+      const nextSize =
+        overrides.page_size !== undefined ? overrides.page_size : pageSizeParam;
 
       navigate(
         buildRoute('/alerts', {
@@ -74,7 +87,7 @@ export function AlertsScreen() {
   const fetchAlerts = useCallback(
     async (silent = false, signal?: AbortSignal) => {
       if (!silent) setLoading(true);
-      setError(null);
+      setLoadErr(null);
       try {
         const res = await apiClient.getAlerts(
           {
@@ -90,15 +103,12 @@ export function AlertsScreen() {
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
+        setLoadErr(err);
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [stateParam, typeParam, pageParam, pageSizeParam, tError],
+    [stateParam, typeParam, pageParam, pageSizeParam],
   );
 
   useEffect(() => {
@@ -116,10 +126,7 @@ export function AlertsScreen() {
   useEffect(() => {
     return subscribeSseBatch((patch) => {
       if (patch.alerts.size === 0) return;
-      setItems((prev) => {
-        const next = prev.map((row) => patch.alerts.get(row.id) ?? row);
-        return next;
-      });
+      setItems((prev) => prev.map((row) => patch.alerts.get(row.id) ?? row));
     });
   }, [subscribeSseBatch]);
 
@@ -141,17 +148,17 @@ export function AlertsScreen() {
   };
 
   const allowAck = canAckAlerts(session?.user.role);
-  const hasFilters = Boolean(stateParam) || Boolean(typeParam);
+  const activeFilterCount = [stateParam, typeParam].filter(Boolean).length;
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
   const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('alerts.title')}</h1>
-          <p className="text-xs text-[var(--fg-muted)]">{t('alerts.subtitle')}</p>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('alerts.subtitle')}</p>
         </div>
         <Button onClick={() => void fetchAlerts(false)} className="self-start sm:self-auto">
           <IconRefresh width={14} height={14} />
@@ -159,52 +166,55 @@ export function AlertsScreen() {
         </Button>
       </div>
 
-      {/* Filters */}
-      <div className={`p-3 flex flex-wrap items-center gap-2.5 ${PANEL_CLS}`}>
-        <select
-          aria-label={t('alerts.filterState')}
-          value={stateParam}
-          onChange={(e) =>
-            updateUrl({ state: e.target.value as AlertState | '', page: 1 })
-          }
-          className={SELECT_CLS}
-        >
-          <option value="">
-            {t('alerts.filterState')}: {t('common.all')}
-          </option>
-          <option value="OPEN">{t('alerts.state.OPEN')}</option>
-          <option value="ACKED">{t('alerts.state.ACKED')}</option>
-          <option value="RESOLVED">{t('alerts.state.RESOLVED')}</option>
-        </select>
+      {/* Collapsible Filters */}
+      <CollapsibleFilterBar
+        activeCount={activeFilterCount}
+        toggleLabel={t('common.filters')}
+        resetLabel={t('common.resetFilters')}
+        onReset={() => navigate('/alerts')}
+      >
+        <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center">
+          <select
+            aria-label={t('alerts.filterState')}
+            value={stateParam}
+            onChange={(e) =>
+              updateUrl({ state: e.target.value as AlertState | '', page: 1 })
+            }
+            className={`${SELECT_CLS} w-full md:w-auto`}
+          >
+            <option value="">
+              {t('alerts.filterState')}: {t('common.all')}
+            </option>
+            <option value="OPEN">{t('alerts.state.OPEN')}</option>
+            <option value="ACKED">{t('alerts.state.ACKED')}</option>
+            <option value="RESOLVED">{t('alerts.state.RESOLVED')}</option>
+          </select>
 
-        <select
-          aria-label={t('alerts.filterType')}
-          value={typeParam}
-          onChange={(e) =>
-            updateUrl({ type: e.target.value as AlertType | '', page: 1 })
-          }
-          className={SELECT_CLS}
-        >
-          <option value="">
-            {t('alerts.filterType')}: {t('common.all')}
-          </option>
-          <option value="DEVICE_OFFLINE">{t('alerts.type.DEVICE_OFFLINE')}</option>
-          <option value="HOST_CPU">{t('alerts.type.HOST_CPU')}</option>
-          <option value="HOST_MEMORY">{t('alerts.type.HOST_MEMORY')}</option>
-          <option value="HOST_DISK">{t('alerts.type.HOST_DISK')}</option>
-        </select>
+          <select
+            aria-label={t('alerts.filterType')}
+            value={typeParam}
+            onChange={(e) =>
+              updateUrl({ type: e.target.value as AlertType | '', page: 1 })
+            }
+            className={`${SELECT_CLS} w-full md:w-auto`}
+          >
+            <option value="">
+              {t('alerts.filterType')}: {t('common.all')}
+            </option>
+            {devicesEnabled ? (
+              <option value="DEVICE_OFFLINE">{t('alerts.type.DEVICE_OFFLINE')}</option>
+            ) : null}
+            <option value="HOST_CPU">{t('alerts.type.HOST_CPU')}</option>
+            <option value="HOST_MEMORY">{t('alerts.type.HOST_MEMORY')}</option>
+            <option value="HOST_DISK">{t('alerts.type.HOST_DISK')}</option>
+          </select>
+        </div>
+      </CollapsibleFilterBar>
 
-        {hasFilters ? (
-          <Button compact variant="ghost" onClick={() => navigate('/alerts')}>
-            {t('common.resetFilters')}
-          </Button>
-        ) : null}
-      </div>
-
-      {error ? (
+      {loadErr ? (
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
           onRetry={() => void fetchAlerts(false)}
@@ -213,16 +223,89 @@ export function AlertsScreen() {
 
       <div className={PANEL_CLS}>
         {loading && items.length === 0 ? (
-          <TableSkeleton rows={5} cols={6} />
+          <TableSkeleton rows={5} cols={isMobile ? 2 : 6} />
         ) : items.length === 0 ? (
           <EmptyState
             title={t('alerts.emptyTitle')}
             description={t('alerts.emptyDesc')}
           />
+        ) : isMobile ? (
+          /* Mobile List of Rows (< 768px) */
+          <div className="divide-y divide-[var(--border-subtle)]" data-testid="alerts-mobile-list">
+            {items.map((al) => {
+              let stateTone: 'danger' | 'warning' | 'neutral' = 'neutral';
+              if (al.state === 'OPEN') stateTone = 'danger';
+              else if (al.state === 'ACKED') stateTone = 'warning';
+
+              return (
+                <div key={al.id} className="p-3.5 space-y-2 hover:bg-[var(--bg-hover)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={al.severity === 'critical' ? 'danger' : 'warning'}>
+                        {t(`alerts.severity.${al.severity}`)}
+                      </Badge>
+                      <Badge tone={stateTone}>{t(`alerts.state.${al.state}`)}</Badge>
+                    </div>
+                    {al.value !== null ? (
+                      <span className="font-mono text-[13px] font-semibold tabular-nums text-[var(--fg-primary)]">
+                        {Math.round(al.value * 10) / 10}%
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <p className="text-[13px] font-semibold text-[var(--fg-primary)]">
+                    {t(`alerts.type.${al.type}`)}
+                  </p>
+
+                  <div className="text-xs text-[var(--fg-muted)] space-y-0.5 tabular-nums">
+                    <div>
+                      {t('alerts.col.target')}:{' '}
+                      {al.device_id && devicesEnabled ? (
+                        <a
+                          href={`#/devices/${encodeURIComponent(al.device_id)}`}
+                          onClick={(ev) => {
+                            ev.preventDefault();
+                            navigate(`/devices/${encodeURIComponent(al.device_id!)}`);
+                          }}
+                          className="font-medium text-[var(--accent)] hover:underline"
+                        >
+                          {al.device_name || al.device_id}
+                        </a>
+                      ) : (
+                        <span className="text-[var(--fg-secondary)]">
+                          {al.device_name || al.device_id || t('alerts.hostTarget')}
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      {t('alerts.col.openedAt')}: {fmtDateTime(al.opened_at)}
+                    </div>
+                    {al.acked_by ? (
+                      <div>
+                        {t('alerts.col.ackedBy')}: {al.acked_by} ({fmtDateTime(al.acked_at)})
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {allowAck && al.state === 'OPEN' ? (
+                    <div className="pt-1">
+                      <Button
+                        disabled={ackingId === al.id}
+                        onClick={() => void handleAck(al.id)}
+                      >
+                        {t('alerts.ackBtn')}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         ) : (
+          /* Desktop Dense 13px Table (>= 768px) */
           <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] uppercase tracking-wider text-[var(--fg-muted)]">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
                     {t('alerts.col.severity')}
@@ -275,7 +358,7 @@ export function AlertsScreen() {
                         {t(`alerts.type.${al.type}`)}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
-                        {al.device_id ? (
+                        {al.device_id && devicesEnabled ? (
                           <a
                             href={`#/devices/${encodeURIComponent(al.device_id)}`}
                             onClick={(ev) => {
@@ -288,7 +371,7 @@ export function AlertsScreen() {
                           </a>
                         ) : (
                           <span className="text-[var(--fg-secondary)]">
-                            {t('alerts.hostTarget')}
+                            {al.device_name || al.device_id || t('alerts.hostTarget')}
                           </span>
                         )}
                       </td>

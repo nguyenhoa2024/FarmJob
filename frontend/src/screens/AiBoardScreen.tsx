@@ -55,28 +55,22 @@ export function AiBoardScreen() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [tasks, setTasks] = useState<AiTask[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
 
-  const loadTasks = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await apiClient.getAiTasks();
-        setAvailable(res.available);
-        setTasks(res.items);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [tError],
-  );
+  const loadTasks = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setLoadErr(null);
+    try {
+      const res = await apiClient.getAiTasks();
+      setAvailable(res.available);
+      setTasks(res.items);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setLoadErr(err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     void loadTasks(false);
@@ -106,7 +100,7 @@ export function AiBoardScreen() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('ai.title')}</h1>
-          <p className="text-xs text-[var(--fg-muted)]">{t('ai.subtitle')}</p>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('ai.subtitle')}</p>
         </div>
         <Button onClick={() => void loadTasks(false)} className="self-start sm:self-auto">
           <IconRefresh width={14} height={14} />
@@ -114,10 +108,10 @@ export function AiBoardScreen() {
         </Button>
       </div>
 
-      {error ? (
+      {loadErr ? (
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
           onRetry={() => void loadTasks(false)}
@@ -147,7 +141,7 @@ export function AiBoardScreen() {
       ) : (
         <>
           {/* Summary Strip */}
-          <div className={`flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs ${PANEL_CLS}`}>
+          <div className={`flex flex-wrap items-center gap-3 px-4 py-3 text-[13px] ${PANEL_CLS}`}>
             <span className="font-semibold text-[var(--fg-primary)] tabular-nums">
               {t('ai.summaryTotal', { count: tasks.length })}
             </span>
@@ -186,7 +180,7 @@ export function AiBoardScreen() {
                         <article key={task.id} className="p-4 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="font-mono text-xs font-semibold text-[var(--accent)]">
+                              <span className="font-mono text-[13px] font-semibold text-[var(--accent)]">
                                 {task.id}
                               </span>
                               <Badge tone={priorityTone(task.priority)}>
@@ -201,9 +195,9 @@ export function AiBoardScreen() {
                             </span>
                           </div>
 
-                          <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                          <dl className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
                             <div>
-                              <dt className="text-[var(--fg-muted)]">
+                              <dt className="text-xs text-[var(--fg-muted)]">
                                 {t('ai.field.owner')}
                               </dt>
                               <dd className="font-medium text-[var(--fg-primary)]">
@@ -212,7 +206,7 @@ export function AiBoardScreen() {
                             </div>
 
                             <div>
-                              <dt className="text-[var(--fg-muted)]">
+                              <dt className="text-xs text-[var(--fg-muted)]">
                                 {t('ai.field.reviewer')}
                               </dt>
                               <dd className="font-medium text-[var(--fg-primary)]">
@@ -221,7 +215,7 @@ export function AiBoardScreen() {
                             </div>
 
                             <div>
-                              <dt className="text-[var(--fg-muted)]">
+                              <dt className="text-xs text-[var(--fg-muted)]">
                                 {t('ai.field.lease')}
                               </dt>
                               <dd className="flex flex-wrap items-center gap-1.5 tabular-nums text-[var(--fg-secondary)]">
@@ -235,7 +229,7 @@ export function AiBoardScreen() {
                             </div>
 
                             <div>
-                              <dt className="text-[var(--fg-muted)]">
+                              <dt className="text-xs text-[var(--fg-muted)]">
                                 {t('ai.field.lastSeen')}
                               </dt>
                               <dd className="tabular-nums text-[var(--fg-secondary)]">
@@ -274,7 +268,7 @@ export function AiBoardScreen() {
                           </div>
 
                           {task.blocked_reason ? (
-                            <div className="rounded border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]">
+                            <div className="rounded border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-[13px] text-[var(--status-err)]">
                               <span className="font-semibold">
                                 {t('ai.field.blockedReason')}:{' '}
                               </span>

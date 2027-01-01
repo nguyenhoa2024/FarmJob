@@ -31,17 +31,18 @@ export function computeLineChartGeometry(
   options: {
     width?: number;
     height?: number;
+    padLeft?: number;
     fixedMin?: number;
     fixedMax?: number;
     tickCount?: number;
   } = {},
 ): LineChartGeometry {
-  const width = options.width ?? 520;
-  const height = options.height ?? 160;
-  const padLeft = 42;
-  const padRight = 12;
-  const padTop = 12;
-  const padBottom = 24;
+  const width = Math.max(180, Math.round(options.width ?? 600));
+  const height = Math.max(120, Math.round(options.height ?? 176));
+  const padLeft = options.padLeft ?? 52;
+  const padRight = 14;
+  const padTop = 14;
+  const padBottom = 26;
   const plotW = Math.max(10, width - padLeft - padRight);
   const plotH = Math.max(10, height - padTop - padBottom);
 
@@ -49,7 +50,7 @@ export function computeLineChartGeometry(
     .map((d) => d.value)
     .filter((v): v is number => v !== null && Number.isFinite(v));
 
-  let minY = options.fixedMin ?? (validValues.length > 0 ? Math.min(...validValues) : 0);
+  const minY = options.fixedMin ?? (validValues.length > 0 ? Math.min(...validValues) : 0);
   let maxY = options.fixedMax ?? (validValues.length > 0 ? Math.max(...validValues) : 100);
 
   if (maxY <= minY) {
@@ -147,12 +148,12 @@ export function computeBarChartGeometry(
   data: BarDatum[],
   options: { width?: number; height?: number } = {},
 ): BarChartGeometry {
-  const width = options.width ?? 560;
-  const height = options.height ?? 164;
-  const padLeft = 36;
-  const padRight = 10;
-  const padTop = 12;
-  const padBottom = 24;
+  const width = Math.max(180, Math.round(options.width ?? 640));
+  const height = Math.max(120, Math.round(options.height ?? 180));
+  const padLeft = 42;
+  const padRight = 12;
+  const padTop = 14;
+  const padBottom = 26;
   const plotW = Math.max(10, width - padLeft - padRight);
   const plotH = Math.max(10, height - padTop - padBottom);
 
@@ -161,7 +162,7 @@ export function computeBarChartGeometry(
 
   const n = Math.max(1, data.length);
   const slotW = plotW / n;
-  const barW = Math.max(3, Math.min(22, slotW * 0.68));
+  const barW = Math.max(4, Math.min(48, slotW * 0.72));
 
   const bars: ComputedBar[] = data.map((d, idx) => {
     const safeCount = Math.max(0, d.count);

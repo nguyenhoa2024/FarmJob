@@ -48,9 +48,10 @@ export interface AppContextValue {
   route: ParsedRoute;
   navigate: (to: string, opts?: { replace?: boolean }) => void;
 
-  // Auth
+  // Auth & Modules
   authReady: boolean;
   session: Session | null;
+  devicesEnabled: boolean;
   sessionExpiredNotice: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -118,6 +119,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const sseRef = useRef<SseClient | null>(null);
   const batchListenersRef = useRef(new Set<(patch: SseBatchPatch) => void>());
   const reconnectListenersRef = useRef(new Set<() => void>());
+
+  const devicesEnabled = Boolean(session?.modules?.devices);
 
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
     const clean = to.startsWith('#') ? to.slice(1) : to;
@@ -209,6 +212,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [authReady, session, route.path, route.fullRoute, route.query, navigate]);
 
+  // Redirect device-module routes to Overview when Session.modules.devices === false
+  useEffect(() => {
+    if (!authReady || !session) return;
+    if (!devicesEnabled) {
+      const isDevRoute =
+        route.path === '/devices' ||
+        route.path.startsWith('/devices/') ||
+        route.path === '/enrollment-codes';
+      if (isDevRoute) {
+        navigate('/overview', { replace: true });
+      }
+    }
+  }, [authReady, session, devicesEnabled, route.path, navigate]);
+
   // SSE lifecycle tied to active session
   useEffect(() => {
     if (!session) {
@@ -217,6 +234,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSseState('disconnected');
       return;
     }
+
+    const triggerActiveRefetch = () => {
+      for (const fn of reconnectListenersRef.current) {
+        fn();
+      }
+    };
 
     const client = new SseClient({
       url: '/api/v1/stream',
@@ -229,20 +252,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
           fn(patch);
         }
       },
-      onReconnected: () => {
-        for (const fn of reconnectListenersRef.current) {
-          fn();
-        }
-      },
+      onReconnected: triggerActiveRefetch,
+      onFallbackPoll: triggerActiveRefetch,
+      onUnauthorized: handleUnauthorized,
       onStreamError: () => {
-        // Verify session is still valid & sync any role changes
         void apiClient
           .getMe(false)
           .then((fresh) => {
             setSession((prev) =>
               prev &&
               prev.user.role === fresh.user.role &&
-              prev.csrf_token === fresh.csrf_token
+              prev.csrf_token === fresh.csrf_token &&
+              Boolean(prev.modules?.devices) === Boolean(fresh.modules?.devices)
                 ? prev
                 : fresh,
             );
@@ -262,7 +283,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sseRef.current = null;
       }
     };
-  }, [session?.user.id]);
+  }, [session?.user.id, handleUnauthorized]);
 
   // Language & Theme effects
   const setLang = useCallback((next: Language) => {
@@ -324,8 +345,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const nextSession = await apiClient.login(username, password);
       setSessionExpiredNotice(false);
       setSession(nextSession);
-      const nextRoute = sanitizeNextRoute(routeRef.current.query.get('next'));
-      navigate(nextRoute, { replace: true });
+      const rawNext = sanitizeNextRoute(routeRef.current.query.get('next'));
+      const devEnabled = Boolean(nextSession.modules?.devices);
+      const targetIsDevice =
+        rawNext === '/devices' ||
+        rawNext.startsWith('/devices?') ||
+        rawNext.startsWith('/devices/') ||
+        rawNext === '/enrollment-codes' ||
+        rawNext.startsWith('/enrollment-codes?');
+      navigate(!devEnabled && targetIsDevice ? '/overview' : rawNext, {
+        replace: true,
+      });
     },
     [navigate],
   );
@@ -404,6 +434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       navigate,
       authReady,
       session,
+      devicesEnabled,
       sessionExpiredNotice,
       login,
       logout,
@@ -432,6 +463,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       navigate,
       authReady,
       session,
+      devicesEnabled,
       sessionExpiredNotice,
       login,
       logout,

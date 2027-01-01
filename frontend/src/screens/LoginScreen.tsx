@@ -32,12 +32,14 @@ export function LoginScreen() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--bg-canvas)] text-[var(--fg-primary)] flex flex-col">
-      <header className="flex items-center justify-between px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-[var(--accent)] text-xs font-bold text-white">
+      <header className="flex h-13 items-center justify-between gap-2 px-3 sm:px-6">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent)] text-xs font-bold text-white">
             FJ
           </span>
-          <span className="text-sm font-semibold tracking-tight">{t('app.name')}</span>
+          <span className="hidden sm:inline truncate text-sm font-semibold tracking-tight">
+            {t('app.name')}
+          </span>
         </div>
         <ThemeLangControls />
       </header>
@@ -48,13 +50,13 @@ export function LoginScreen() {
             <h1 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
               {t('login.title')}
             </h1>
-            <p className="mt-1 text-xs text-[var(--fg-muted)]">{t('login.subtitle')}</p>
+            <p className="mt-1 text-[13px] text-[var(--fg-muted)]">{t('login.subtitle')}</p>
           </div>
 
           {sessionExpiredNotice && !errorMsg ? (
             <div
               role="status"
-              className="mb-4 rounded-md border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-xs text-[var(--status-warn)]"
+              className="mb-4 rounded-md border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2.5 text-[13px] text-[var(--status-warn)]"
             >
               {t('login.sessionExpired')}
             </div>
@@ -63,11 +65,11 @@ export function LoginScreen() {
           {errorMsg ? (
             <div
               role="alert"
-              className="mb-4 rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="mb-4 rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
             >
               <p className="font-medium">{errorMsg}</p>
               {requestId ? (
-                <p className="mt-0.5 font-mono text-[11px] opacity-80">
+                <p className="mt-1 font-mono text-xs opacity-85">
                   {t('common.requestId')}: {requestId}
                 </p>
               ) : null}
@@ -78,7 +80,7 @@ export function LoginScreen() {
             <div>
               <label
                 htmlFor="login-username"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('login.username')}
               </label>
@@ -99,7 +101,7 @@ export function LoginScreen() {
             <div>
               <label
                 htmlFor="login-password"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('login.password')}
               </label>

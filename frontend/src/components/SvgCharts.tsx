@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   computeBarChartGeometry,
   computeLineChartGeometry,
@@ -6,6 +6,39 @@ import {
   type ChartPoint,
 } from '../lib/charts.ts';
 import { clampPercent } from '../lib/version.ts';
+
+function useMeasuredWidth(fallback = 600): {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  width: number;
+} {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState<number>(fallback);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = (nextW: number) => {
+      const rounded = Math.floor(nextW);
+      if (rounded >= 160) {
+        setWidth((prev) => (prev === rounded ? prev : rounded));
+      }
+    };
+
+    update(el.getBoundingClientRect().width || el.clientWidth);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        update(entry.contentRect.width);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return { containerRef, width };
+}
 
 export function HourlyBarChart({
   data,
@@ -16,31 +49,35 @@ export function HourlyBarChart({
   title: string;
   emptyText: string;
 }) {
+  const { containerRef, width } = useMeasuredWidth(640);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   if (data.length === 0) {
     return (
-      <div className="flex h-40 items-center justify-center text-xs text-[var(--fg-muted)]">
+      <div className="flex h-40 items-center justify-center text-[13px] text-[var(--fg-muted)]">
         {emptyText}
       </div>
     );
   }
 
-  const geo = computeBarChartGeometry(data, { width: 560, height: 164 });
+  const chartHeight = 180;
+  const geo = computeBarChartGeometry(data, { width, height: chartHeight });
   const activeBar =
     hoverIdx !== null ? geo.bars[hoverIdx] : geo.bars[geo.bars.length - 1];
 
   return (
-    <div className="w-full">
+    <div ref={containerRef} className="w-full min-w-0">
       <div className="mb-1.5 flex items-center justify-between text-xs text-[var(--fg-muted)] tabular-nums">
         <span>{activeBar ? activeBar.label : ''}</span>
-        <span className="font-medium text-[var(--fg-primary)]">
+        <span className="text-[13px] font-semibold text-[var(--fg-primary)]">
           {activeBar ? activeBar.count : 0}
         </span>
       </div>
       <svg
+        width={geo.width}
+        height={geo.height}
         viewBox={`0 0 ${geo.width} ${geo.height}`}
-        className="w-full h-40 select-none overflow-visible"
+        className="block w-full select-none"
         role="img"
         aria-label={title}
       >
@@ -56,10 +93,10 @@ export function HourlyBarChart({
               strokeWidth={1}
             />
             <text
-              x={geo.padLeft - 6}
-              y={t.y + 3.5}
+              x={geo.padLeft - 8}
+              y={t.y + 4}
               textAnchor="end"
-              fontSize="10"
+              fontSize="12"
               fill="var(--fg-muted)"
             >
               {t.value}
@@ -84,7 +121,7 @@ export function HourlyBarChart({
                 y={bar.height > 0 ? bar.y : geo.height - geo.padBottom - 1}
                 width={bar.width}
                 height={Math.max(1, bar.height)}
-                rx={1.5}
+                rx={2}
                 fill={isHovered ? 'var(--accent-hover)' : 'var(--accent)'}
                 fillOpacity={bar.count === 0 ? 0.25 : isHovered ? 1 : 0.85}
               />
@@ -99,7 +136,7 @@ export function HourlyBarChart({
                         ? 'end'
                         : 'middle'
                   }
-                  fontSize="10"
+                  fontSize="12"
                   fill="var(--fg-muted)"
                 >
                   {bar.label}
@@ -130,11 +167,14 @@ export function TimeSeriesChart({
   emptyText: string;
   formatValue?: (v: number) => string;
 }) {
+  const { containerRef, width } = useMeasuredWidth(580);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
+  const chartHeight = 176;
   const geo = computeLineChartGeometry(data, {
-    width: 520,
-    height: 156,
+    width,
+    height: chartHeight,
+    padLeft: 56,
     fixedMin,
     fixedMax,
     tickCount: 3,
@@ -142,15 +182,16 @@ export function TimeSeriesChart({
 
   if (geo.points.length === 0) {
     return (
-      <div className="flex h-36 items-center justify-center text-xs text-[var(--fg-muted)]">
+      <div
+        ref={containerRef}
+        className="flex h-40 items-center justify-center text-[13px] text-[var(--fg-muted)]"
+      >
         {emptyText}
       </div>
     );
   }
 
-  const fmt =
-    formatValue ??
-    ((v: number) => `${Math.round(v * 10) / 10}${unit}`);
+  const fmt = formatValue ?? ((v: number) => `${Math.round(v * 10) / 10}${unit}`);
 
   const activePoint =
     hoverIdx !== null && geo.points[hoverIdx]
@@ -161,16 +202,18 @@ export function TimeSeriesChart({
   const lastLabel = data[data.length - 1]?.xLabel ?? '';
 
   return (
-    <div className="w-full">
+    <div ref={containerRef} className="w-full min-w-0">
       <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
         <span className="text-[var(--fg-muted)]">{activePoint.xLabel}</span>
-        <span className="font-semibold text-[var(--fg-primary)]">
+        <span className="text-[13px] font-semibold text-[var(--fg-primary)]">
           {fmt(activePoint.value)}
         </span>
       </div>
       <svg
+        width={geo.width}
+        height={geo.height}
         viewBox={`0 0 ${geo.width} ${geo.height}`}
-        className="w-full h-36 select-none overflow-visible"
+        className="block w-full select-none"
         role="img"
         aria-label={title}
         onMouseLeave={() => setHoverIdx(null)}
@@ -187,10 +230,10 @@ export function TimeSeriesChart({
               strokeWidth={1}
             />
             <text
-              x={geo.padLeft - 6}
-              y={t.y + 3.5}
+              x={geo.padLeft - 8}
+              y={t.y + 4}
               textAnchor="end"
-              fontSize="10"
+              fontSize="12"
               fill="var(--fg-muted)"
             >
               {fmt(t.value)}
@@ -199,7 +242,7 @@ export function TimeSeriesChart({
         ))}
 
         {geo.areaPath ? (
-          <path d={geo.areaPath} fill="var(--accent)" fillOpacity={0.1} />
+          <path d={geo.areaPath} fill="var(--accent)" fillOpacity={0.12} />
         ) : null}
 
         {geo.linePath ? (
@@ -207,7 +250,7 @@ export function TimeSeriesChart({
             d={geo.linePath}
             fill="none"
             stroke="var(--accent)"
-            strokeWidth={1.75}
+            strokeWidth={2}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
@@ -216,7 +259,7 @@ export function TimeSeriesChart({
         <circle
           cx={activePoint.x}
           cy={activePoint.y}
-          r={3.5}
+          r={4}
           fill="var(--accent)"
           stroke="var(--bg-surface)"
           strokeWidth={1.5}
@@ -244,7 +287,7 @@ export function TimeSeriesChart({
           x={geo.padLeft}
           y={geo.height - 6}
           textAnchor="start"
-          fontSize="10"
+          fontSize="12"
           fill="var(--fg-muted)"
         >
           {firstLabel}
@@ -254,7 +297,7 @@ export function TimeSeriesChart({
             x={geo.width - geo.padRight}
             y={geo.height - 6}
             textAnchor="end"
-            fontSize="10"
+            fontSize="12"
             fill="var(--fg-muted)"
           >
             {lastLabel}
@@ -290,7 +333,7 @@ export function MeterBar({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
+      <div className="flex items-baseline justify-between gap-2 text-[13px]">
         <span className="font-medium text-[var(--fg-secondary)]">{label}</span>
         <span className="font-mono font-medium tabular-nums text-[var(--fg-primary)]">
           {valueText}
@@ -299,7 +342,7 @@ export function MeterBar({
       <svg
         viewBox="0 0 200 6"
         preserveAspectRatio="none"
-        className="h-1.5 w-full rounded-sm overflow-hidden"
+        className="h-2 w-full rounded-sm overflow-hidden"
         role="img"
         aria-label={`${label}: ${valueText}`}
       >
@@ -313,7 +356,7 @@ export function MeterBar({
         />
       </svg>
       {subText ? (
-        <p className="text-[11px] text-[var(--fg-muted)] tabular-nums">{subText}</p>
+        <p className="text-xs text-[var(--fg-muted)] tabular-nums">{subText}</p>
       ) : null}
     </div>
   );

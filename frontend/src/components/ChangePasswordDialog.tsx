@@ -15,27 +15,32 @@ export function ChangePasswordDialog({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [validationKey, setValidationKey] = useState<
+    'password.tooShort' | 'password.mismatch' | null
+  >(null);
+  const [submitErr, setSubmitErr] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const resetAndClose = () => {
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
-    setErrorMsg(null);
+    setValidationKey(null);
+    setSubmitErr(null);
     onClose();
   };
 
   const handleSubmit = async (ev: FormEvent) => {
     ev.preventDefault();
-    setErrorMsg(null);
+    setValidationKey(null);
+    setSubmitErr(null);
 
     if (newPassword.length < 10) {
-      setErrorMsg(t('password.tooShort'));
+      setValidationKey('password.tooShort');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setErrorMsg(t('password.mismatch'));
+      setValidationKey('password.mismatch');
       return;
     }
 
@@ -45,7 +50,7 @@ export function ChangePasswordDialog({
       pushToast({ kind: 'success', message: t('password.success') });
       resetAndClose();
     } catch (err) {
-      setErrorMsg(tError(err));
+      setSubmitErr(err);
       if (err instanceof ApiError && err.status === 401) {
         resetAndClose();
       }
@@ -53,6 +58,12 @@ export function ChangePasswordDialog({
       setSubmitting(false);
     }
   };
+
+  const errorMsg = validationKey
+    ? t(validationKey)
+    : submitErr
+      ? tError(submitErr)
+      : null;
 
   return (
     <Dialog
@@ -67,7 +78,7 @@ export function ChangePasswordDialog({
         {errorMsg ? (
           <div
             role="alert"
-            className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+            className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
           >
             {errorMsg}
           </div>
@@ -76,7 +87,7 @@ export function ChangePasswordDialog({
         <div>
           <label
             htmlFor="pw-current"
-            className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+            className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
           >
             {t('password.current')}
           </label>
@@ -95,7 +106,7 @@ export function ChangePasswordDialog({
         <div>
           <label
             htmlFor="pw-new"
-            className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+            className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
           >
             {t('password.new')}
           </label>
@@ -115,7 +126,7 @@ export function ChangePasswordDialog({
         <div>
           <label
             htmlFor="pw-confirm"
-            className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+            className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
           >
             {t('password.confirm')}
           </label>
