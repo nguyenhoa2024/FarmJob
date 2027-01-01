@@ -5,9 +5,9 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { root, startStack } from "./harness.ts";
+import { frontend, startStack } from "./harness.ts";
 
-const { chromium } = createRequire(join(root, "frontend/package.json"))("@playwright/test") as typeof import("@playwright/test");
+const { chromium } = createRequire(join(frontend, "package.json"))("@playwright/test") as typeof import("@playwright/test");
 type Page = import("@playwright/test").Page;
 const { values: a } = parseArgs({ options: { shots: { type: "string" } } });
 if (a.shots) mkdirSync(a.shots, { recursive: true });
@@ -56,7 +56,7 @@ async function pressAll(page: Page, href: string, at: (x: string) => void) {
 
 const browser = await chromium.launch();
 try {
-  await Promise.all([false, true].map(async (devices) => {
+  const runs = await Promise.allSettled([false, true].map(async (devices) => {
     const stack = await startStack({ devices });
     try {
       // layout of every page per viewport, alternating language and theme through storage-independent media settings
@@ -64,7 +64,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: n % 2 ? "dark" : "light", hasTouch: width < 800 });
         const page = await ctx.newPage(); let now = "login"; watch(page, () => `[${devices ? "devices" : "core"} ${width}x${height}] ${now}`);
         await page.goto(stack.url); if ((await overflow(page)) > 0) problems.push(`login overflows at ${width}x${height}`);
-        await login(page, stack.url, "admin", stack.password);
+        await login(page, stack.url, `admin${n}`, stack.password);
         const all = await links(page); if (devices && stack.devices[2]) { const d = all.find((x) => /devices$/.test(x)); if (d) all.push(`${d}/${stack.devices[2].id}`); }
         if (all.length < 6) problems.push(`only ${all.length} menu links found`);
         for (const href of all) {
@@ -90,6 +90,7 @@ try {
       if (stack.log.join("").includes("INTERNAL_ERROR")) problems.push("backend logged INTERNAL_ERROR");
     } finally { await stack.close(); }
   }));
+  for (const r of runs) if (r.status === "rejected") problems.push(`crawl aborted: ${String(r.reason).slice(0, 300)}`);
 } finally { await browser.close(); }
 const unique = [...new Set(problems)];
 console.log(JSON.stringify({ pages_checked: pagesSeen, buttons_pressed: buttonsPressed, problems: unique.length }));

@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export const root = resolve(import.meta.dirname, "..");
+export const frontend = process.env.FRONTEND_DIR ?? join(root, "frontend");
 export type Api = (method: string, path: string, body?: unknown) => Promise<any>;
 const json = { "content-type": "application/json" };
 
@@ -14,7 +15,7 @@ export async function startStack(o: { devices: boolean; synthetic?: number }) {
   mkdirSync(join(root, ".farmjob-tmp"), { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(root, ".farmjob-tmp/e2e-"));
   const port = await new Promise<number>((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
-  const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(root, "frontend/dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: "2", LOG_LEVEL: "warn", DISK_PATH: root };
+  const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(frontend, "dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: "2", LOG_LEVEL: "warn", DISK_PATH: root };
   const password = randomBytes(9).toString("hex"), url = `http://127.0.0.1:${port}`, api = url + "/api/v1";
   const cwd = join(root, "backend"), log: string[] = [];
   let proc: ChildProcess | undefined;
@@ -37,6 +38,7 @@ export async function startStack(o: { devices: boolean; synthetic?: number }) {
       return x.status === 204 ? null : x.json();
     };
     for (const role of ["operator", "viewer"]) await admin("POST", "/users", { username: role, password, role });
+    for (let i = 0; i < 6; i++) await admin("POST", "/users", { username: `admin${i}`, password, role: "admin" }); // one per parallel browser: streams are limited per user
     const devices: { id: string; token: string }[] = [];
     const device = (d: { token: string }, path: string, body: unknown) => fetch(api + path, { method: "POST", headers: { ...json, authorization: `Bearer ${d.token}` }, body: JSON.stringify(body) });
     const beat = (d: { token: string }, battery = 0.8) => device(d, "/device/heartbeat", { os_version: "18.1", app_version: "1.2.0", app_build: "12", battery_level: battery, free_disk_mb: 20480, network: "wifi" });
