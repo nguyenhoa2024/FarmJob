@@ -4,6 +4,7 @@
 #   farmjobctl activate <release>  back up the database, then point "current" at the release
 #   farmjobctl rollback            point "current" back at the previous release; refuses when migrations differ
 #   farmjobctl backup              verified online backup into .farmjob/backups
+#   farmjobctl copy-backups [dest] copy new backups to another disk or machine (/path or user@host:/path; default OFFSITE_DEST), compare them
 #   farmjobctl restore <file>      verify a backup and write it next to the live database as a new file
 #   farmjobctl status              releases, active release and health
 #   farmjobctl check               read-only look at everything a start needs; exit 1 when something is missing
@@ -99,6 +100,14 @@ rollback)
   fi
   switch "$back" "$from"; echo "active: $back. Restart the FarmJob process." ;;
 backup) backup ;;
+copy-backups) # adds files, never changes or deletes any at the destination
+  dest=${2:-${OFFSITE_DEST:-}}; if [[ $dest == --if-configured ]]; then dest=${OFFSITE_DEST:-}; [[ -n $dest ]] || { echo "OFFSITE_DEST is not set: backups stay on this disk only"; exit 0; }; fi
+  [[ $dest == /* || $dest =~ ^[A-Za-z0-9._@-]+:/ && $dest != -* ]] || fail "destination must be /path or user@host:/path"
+  if [[ $dest == /* ]]; then [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"; [[ $(stat -c %d "$dest") != $(stat -c %d "$BACKUP_DIR") ]] || echo "warning: $dest is on the same disk as the backups" >&2; fi
+  args=(-rt --chmod=F600 --timeout=300 -e "${RSYNC_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}" --include='/farmjob-*.db' --exclude='*')
+  rsync "${args[@]}" --ignore-existing -- "$BACKUP_DIR/" "$dest/" || fail "copy failed"
+  diff=$(rsync "${args[@]}" --checksum --dry-run --out-format=%n -- "$BACKUP_DIR/" "$dest/" | grep '\.db$' || true); [[ -z $diff ]] || fail "different at the destination: $diff"
+  echo "$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' | wc -l) backups are at $dest and identical" ;;
 restore)
   src=$(realpath -e -- "${2:?backup file}"); out=$(dirname "$DB_PATH")/restored-$(stamp).db
   # the release that made the backup must read it: after a migration that is the previous one
@@ -123,10 +132,12 @@ check) # read-only
   a=$(linked "$current"); if [[ -n $a ]]; then (release_dir "$a" >/dev/null) && say ok "active release $a" || say FAIL "active release $a is not valid"; else say FAIL "no active release"; fi
   b=$(linked "$previous"); [[ -n $b ]] && say ok "rollback goes to $b" || say warn "no previous release to roll back to"
   free=$(df -Pm "$home" | awk 'NR==2{print $4}'); (( free > 2048 )) && say ok "$((free / 1024)) GB free" || say FAIL "only $free MB free"
+  last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' -printf '%T@\n' 2>/dev/null | sort -n | tail -1); if [[ -z $last ]]; then say warn "no backup yet"; elif (( $(date +%s) - ${last%.*} > 129600 )); then say warn "the newest backup is older than 36 hours"; else say ok "newest backup is $(( ($(date +%s) - ${last%.*}) / 3600 )) hours old"; fi
+  [[ -n ${OFFSITE_DEST:-} ]] && say ok "backups are copied to $OFFSITE_DEST" || say warn "OFFSITE_DEST is not set: a broken disk takes the backups with it"
   for u in farmjob.service farmjob-backup.service farmjob-backup.timer; do
     f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$u; if [[ ! -e $f ]]; then say warn "$u is not installed"; elif cmp -s "$f" "$(dirname "$(realpath "$0")")/systemd/$u"; then say ok "$u is installed"; else say warn "$u differs from the one of this version"; fi
   done
   [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) == yes ]] && say ok "services start after a reboot (Linger)" || say warn "Linger is off: services stop at sign-out and do not start after a reboot"
   exit $bad ;;
-*) sed -n '2,11p' "$0"; exit 2 ;;
+*) sed -n '2,12p' "$0"; exit 2 ;;
 esac

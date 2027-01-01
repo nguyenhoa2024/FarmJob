@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Runs the nginx example with a self-signed certificate on free local ports in front of a temporary FarmJob, then uses
+# the website through HTTPS. Installs nothing. NGINX=/path/to/nginx, for example from: apt-get download nginx-core; dpkg -x
+set -euo pipefail
+umask 077
+root=$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel); nginx=${NGINX:-$(command -v nginx || true)}
+[[ -x $nginx ]] || { echo "SKIPPED: no nginx, set NGINX"; exit 77; }
+parent=; [[ -d $root/.farmjob-tmp ]] || { mkdir -m 700 "$root/.farmjob-tmp"; parent=new; }
+t=$(mktemp -d "$root/.farmjob-tmp/proxy-XXXXXX"); ino=$(stat -c %i "$t"); pids=()
+cleanup() {
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true
+  [[ -d $t && ! -L $t && $(stat -c %i "$t") == "$ino" ]] && find "$t" -xdev -depth -delete
+  [[ -z $parent ]] || rmdir "$root/.farmjob-tmp" 2>/dev/null || true
+}
+trap cleanup EXIT
+read -r app web tls < <(node -e 'const n=require("net"),l=[0,1,2].map(()=>n.createServer().listen(0,"127.0.0.1"));setTimeout(()=>{console.log(l.map(s=>s.address().port).join(" "));l.forEach(s=>s.close())},50)')
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=farmjob.example.com -addext subjectAltName=DNS:farmjob.example.com -keyout "$t/key.pem" -out "$t/cert.pem" 2>/dev/null
+mkdir "$t/tmp"
+{ echo "pid $t/nginx.pid; error_log $t/error.log; events {} http { access_log off; client_body_temp_path $t/tmp/b; proxy_temp_path $t/tmp/p; fastcgi_temp_path $t/tmp/f; uwsgi_temp_path $t/tmp/u; scgi_temp_path $t/tmp/s;"
+  sed -e "s|listen 80;|listen 127.0.0.1:$web;|; s|listen 443 |listen 127.0.0.1:$tls |; s|127.0.0.1:8870|127.0.0.1:$app|; s|/etc/letsencrypt/live/farmjob.example.com/fullchain.pem|$t/cert.pem|; s|/etc/letsencrypt/live/farmjob.example.com/privkey.pem|$t/key.pem|" "$root/tools/ubuntu/proxy/nginx.conf.example"; echo "}"; } >"$t/nginx.conf"
+"$nginx" -p "$t" -c "$t/nginx.conf" -t 2>"$t/check.log" || { cat "$t/check.log"; exit 1; }
+"$nginx" -p "$t" -c "$t/nginx.conf" -g 'daemon off;' 2>/dev/null & pids+=($!)
+export HOST=127.0.0.1 PORT=$app DB_PATH=$t/test.db BACKUP_DIR=$t COORDINATOR_DB_PATH=$t/none.db STATIC_DIR=$root/frontend/dist COOKIE_SECURE=true TRUST_PROXY=127.0.0.1 LOG_LEVEL=warn METRICS_INTERVAL_SECONDS=2
+pw=$(node -p 'require("crypto").randomBytes(12).toString("hex")'); cd "$root/backend"; printf '%s\n' "$pw" | node src/cli.ts create-admin admin >/dev/null
+node src/main.ts & pids+=($!)
+NODE_PATH=$root/frontend/node_modules PW=$pw TLS=$tls WEB=$web node - <<'JS'
+const { chromium } = require("@playwright/test"), assert = require("node:assert/strict");
+(async () => {
+  const { PW, TLS, WEB } = process.env, host = "farmjob.example.com", site = `https://${host}:${TLS}`;
+  const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${host} 127.0.0.1`] });
+  try {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en" }), page = await ctx.newPage(); let n = 0; const ok = (x) => console.log(`ok ${++n} - ${x}`);
+    const live = (p) => p.getByTestId("sse-status").filter({ hasText: /^\s*(Live|Trực tuyến)/ }).waitFor({ timeout: 10000 });
+    for (let i = 0; i < 50; i++) { try { if ((await ctx.request.get(`https://127.0.0.1:${TLS}/api/v1/health/ready`, { headers: { host } })).ok()) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+    const plain = await ctx.request.get(`http://127.0.0.1:${WEB}/x`, { headers: { host }, maxRedirects: 0 }); assert.equal(plain.status(), 301); assert.equal(plain.headers().location, `https://${host}/x`); ok("plain HTTP is sent to HTTPS");
+    await page.goto(site + "/#/login"); await page.locator("#login-username").fill("admin"); await page.locator("#login-password").fill(PW); await page.locator('button[type="submit"]').click(); await live(page);
+    const c = (await ctx.cookies()).find((x) => x.name === "fj_session"); assert.ok(c.secure && c.httpOnly && c.sameSite === "Strict"); ok("sign-in through HTTPS sets a Secure, HttpOnly, SameSite=Strict cookie");
+    assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation")[0].nextHopProtocol), "h2"); ok("the browser uses HTTP/2");
+    const gaps = await page.evaluate(async () => { const r = await fetch("/api/v1/stream"), rd = r.body.getReader(), at = []; while (at.length < 4) { const { done } = await rd.read(); if (done) break; at.push(performance.now()); } await rd.cancel(); return at.slice(1).map((x, i) => x - at[i]); });
+    assert.ok(gaps.length === 3 && gaps.every((g) => g < 4000), gaps.join()); ok("live events pass without buffering");
+    const tabs = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(async () => { const p = await ctx.newPage(); await p.goto(site + "/#/overview"); await live(p); return p; })); ok(`${tabs.length + 1} tabs are live at once`);
+    // A visitor cannot pick the address that sign-in limits count.
+    const codes = []; for (let i = 0; i < 31; i++) codes.push((await ctx.request.post(`https://127.0.0.1:${TLS}/api/v1/auth/login`, { headers: { host, "x-forwarded-for": `203.0.113.${i}` }, data: { username: `nobody${i}`, password: "wrong-password" } })).status());
+    assert.equal(codes.at(-1), 429, codes.join()); ok("a forged X-Forwarded-For does not avoid the sign-in limit");
+    await page.waitForTimeout(65000); await live(page); assert.equal(await page.evaluate(() => fetch("/api/v1/auth/me").then((r) => r.status)), 200); ok("a quiet minute does not end the live stream");
+    console.log(`${n} checks passed`);
+  } finally { await browser.close(); }
+})().catch((e) => { console.error("FAIL", e); process.exit(1); });
+JS
