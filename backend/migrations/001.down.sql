@@ -1,0 +1,11 @@
+DROP TABLE settings;
+DROP TABLE metrics;
+DROP TABLE activity;
+DROP TABLE alerts;
+DROP TABLE heartbeats;
+DROP TABLE hourly;
+DROP TABLE events;
+DROP TABLE codes;
+DROP TABLE devices;
+DROP TABLE sessions;
+DROP TABLE users;

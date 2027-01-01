@@ -1,0 +1,215 @@
+import { listBackups } from './store/backup.ts'
+import { randomUUID } from 'node:crypto'
+import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify'
+import cookie from '@fastify/cookie'
+import assets from '@fastify/static'
+import { Failure, fail, publicUser, type Context } from './routes/context.ts'
+import { users } from './routes/users.ts'
+import { dashboard } from './routes/dashboard.ts'
+import { devices } from './routes/devices.ts'
+import { alerts } from './routes/alerts.ts'
+
+import { resolve, sep } from 'node:path'
+import { realpathSync, statSync } from 'node:fs'
+import { open, password, hash, secret, equal, iso, type Row } from './db.ts'
+import { engine, visible } from './engine.ts'
+import { sampler } from './metrics.ts'
+import { spec, validation } from './contract.ts'
+import { env } from './config.ts'
+
+function access(path: string, method: string) {
+  if (path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && method === 'patch') return 'admin'
+  if (path === '/enrollment-codes' || path === '/devices/export.csv' || method !== 'get' && /^\/(devices|alerts)/.test(path)) return 'operator'
+  return 'viewer'
+}
+type Options = { config?: Partial<ReturnType<typeof env>>, clock?: () => number, loops?: boolean, readMetrics?: () => Row, logStream?: { write: (line: string) => void } }
+export function buildApp({ config, clock = Date.now, loops = true, readMetrics, logStream }: Options = {}) {
+  const c = { ...env(), ...config }
+  const app = Fastify({ trustProxy: c.trustProxy.length ? c.trustProxy : false, logController: new LogController({ disableRequestLogging: true }), logger: { level: c.logLevel, stream: logStream }, genReqId: () => randomUUID(), exposeHeadRoutes: false })
+  app.register(cookie)
+  const store = open(c.dbPath, statement => app.log.warn({ statement }, 'Slow query'))
+  store.migrate()
+  let backupRunning: ReturnType<typeof store.onlineBackup> | undefined
+  const { repo, transaction } = store
+  if (!Number.isFinite(c.metricsIntervalSeconds) || c.metricsIntervalSeconds <= 0) throw Error('Invalid metrics interval')
+  const at = () => iso(clock())
+  const streams = new Set<{ reply: FastifyReply, sid: string, role: string, id: string }>()
+  const active = (sid: string) => repo.session(sid, clock() - 43200000, clock() - 604800000)
+  function checkStreams(close = false) {
+    for (const client of streams) if (close || active(client.sid)?.role !== client.role) {
+      streams.delete(client); client.reply.raw.end()
+    }
+  }
+  let dirty = false
+  function broadcast(name: string, data: Row) {
+    for (const client of streams) {
+      const payload = name === 'device.updated' ? visible(data, client.role) : data
+      client.reply.raw.write(name ? 'event: ' + name + '\ndata: ' + JSON.stringify(payload) + '\n\n' : ': ping\n\n')
+      if (client.reply.raw.writableLength > 1024 * 1024) {
+        streams.delete(client); client.reply.raw.destroy()
+      }
+    }
+  }
+  let pending: [string, Row][] = []
+  const service = engine(repo, clock, (name, data) => pending.push([name, data]), c.devicesEnabled)
+  const { settings, overview } = service
+  // Hold notifications until COMMIT succeeds, including session revocations.
+  function write<T>(fn: () => T) {
+    try {
+      const result = transaction(fn)
+      checkStreams()
+      for (const [name, row] of pending) { broadcast(name, row); dirty = true }
+      return result
+    } finally { pending = [] }
+  }
+  const rates = new Map<string, { end: number, n: number }>()
+  function limit(key: string, max: number, reply: FastifyReply) {
+    let bucket = rates.get(key)
+    if (!bucket || bucket.end <= clock()) { bucket = { end: clock() + 60000, n: 0 }; rates.set(key, bucket) }
+    if (++bucket.n > max) { reply.header('Retry-After', Math.ceil((bucket.end - clock()) / 1000)); fail(429, 'RATE_LIMITED') }
+  }
+  const headers = { 'Content-Security-Policy': "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }
+  app.addHook('onRequest', async (req, res) => { res.headers(headers).header('x-request-id', req.id) })
+  app.setErrorHandler((err: any, req, res) => {
+    const status = err.statusCode ?? 500
+    const code = err instanceof Failure ? err.message : status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION'
+    if (status >= 500) app.log.error({ request_id: req.id, status }, code)
+    res.code(status).send({ error: { code, message: code, request_id: req.id } })
+  })
+  if (c.staticDir) app.register(assets, { root: resolve(c.staticDir), serve: false })
+  app.setNotFoundHandler((req, res) => {
+    let path: string
+    try { path = decodeURIComponent(req.url.split('?')[0]) } catch { fail(400, 'VALIDATION') }
+    if (c.staticDir && req.method === 'GET' && !/^\/api(?:\/|$)/.test(path) && !path.includes('..')) {
+      const root = realpathSync(c.staticDir)
+      let file = path.slice(1)
+      try {
+        if (!statSync(resolve(root, file)).isFile()) file = 'index.html'
+      } catch { file = 'index.html' }
+      if (realpathSync(resolve(root, file)).startsWith(root + sep)) return res.sendFile(file)
+    }
+    fail(404, 'NOT_FOUND')
+  })
+  const cookieOpts = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: c.cookieSecure }
+  function session(user: Row, raw: string, created: number) {
+    return { modules: { devices: c.devicesEnabled }, user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
+  }
+  const dummy = secret() + '.' + secret() + secret()
+  for (const [path, ops] of Object.entries(spec.paths as Record<string, Row>)) {
+    for (const method of Object.keys(ops).filter(k => k !== 'parameters')) {
+      const valid = validation(path, method), security = ops[method].security ?? spec.security
+      const role = access(path, method)
+      app.route({
+        method: method.toUpperCase() as 'GET' | 'POST' | 'PATCH', url: '/api/v1' + path.replace('{id}', ':id'), handler: async (req: FastifyRequest, res: FastifyReply) => {
+          const b = req.body as Row, q = req.query as Row, id = (req.params as Row).id
+          const raw = req.cookies.fj_session ?? '', sid = hash(raw)
+          const bearer = req.headers.authorization?.match(/^Bearer ([^ ]+)$/i)?.[1]
+          function authorize(): Row {
+            if (!security.length) return {}
+            if (security[0].device) {
+              const d = bearer && repo.deviceByToken(hash(bearer))
+              if (!d || d.approval === 'REVOKED' || !equal(d.token, hash(bearer!))) fail(401, 'DEVICE_UNAUTHORIZED')
+              limit('device:' + d.id, 120, res)
+              if (d.approval !== 'APPROVED') fail(403, 'DEVICE_PENDING')
+              return d
+            }
+            const u = active(sid) ?? fail(401, 'UNAUTHORIZED')
+            if (!equal(u.hash, sid)) fail(401, 'UNAUTHORIZED')
+            if (role !== 'viewer' && u.role !== 'admin' && u.role !== role) fail(403, 'FORBIDDEN')
+            if (method !== 'get' && !equal(String(req.headers['x-csrf-token'] ?? ''), hash('csrf:' + raw))) fail(403, 'CSRF')
+            if (clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
+            return u
+          }
+          const deviceRoute = path.startsWith('/device') || path === '/enrollment-codes'
+          if (!c.devicesEnabled && security[0]?.device) fail(404, 'MODULE_DISABLED')
+          const auth = authorize()
+          if (!c.devicesEnabled && deviceRoute) fail(404, 'MODULE_DISABLED')
+          if (!valid(b, q)) fail(400, 'VALIDATION')
+          if (path === '/system/backups') {
+            if (method === 'get') return listBackups(c.backupDir)
+            if (backupRunning) fail(409, 'BACKUP_RUNNING')
+            backupRunning = store.onlineBackup(c.backupDir, clock())
+            try {
+              const item = await backupRunning
+              write(() => service.activity('backup.created', auth, 'backup', item.name, req.id))
+              res.code(201)
+              return item
+            } finally { backupRunning = undefined }
+          }
+          if (path === '/openapi.json') return spec
+          if (path === '/health/live') return { status: 'ok' }
+          if (path === '/health/ready') {
+            try { if (settings()) return { status: 'ok' } } catch { }
+            fail(503, 'NOT_READY')
+          }
+          if (path === '/stream') {
+            if ([...streams].filter(s => s.id === auth.id).length >= 4) { res.header('Retry-After', 15); fail(429, 'RATE_LIMITED') }
+            res.hijack()
+            const client = { reply: res, sid, id: auth.id, role: auth.role }
+            streams.add(client)
+            res.raw.on('close', () => streams.delete(client))
+            res.raw.writeHead(200, { ...headers, 'x-request-id': req.id, 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
+            res.raw.write(': connected\n\n')
+            return
+          }
+          let digest: string | undefined, verified: string | undefined
+          if (path === '/auth/login') {
+            limit('ip:' + req.ip, 30, res); limit('username:' + b.username, 8, res)
+            verified = repo.passwordFor(b.username)?.password ?? dummy
+            digest = await password(b.password, verified!.split('.')[0])
+          } else if (path === '/auth/password') {
+            limit('password:' + auth.id, 5, res)
+            if (!equal(await password(b.current_password, auth.password.split('.')[0]), auth.password)) fail(400, 'WRONG_PASSWORD')
+            digest = await password(b.new_password)
+          } else if (path.startsWith('/users') && b?.password) digest = await password(b.password)
+          // Exports append an audit row separately. Keep list reads outside the writer lock.
+          const execute = method === 'get' ? <T>(fn: () => T) => fn() : write
+          return execute(() => {
+            // Recheck under BEGIN IMMEDIATE so revocation and ingestion serialize.
+            if (security[0]?.device && !repo.authorized(auth.id, hash(bearer!))) fail(401, "DEVICE_UNAUTHORIZED")
+            const actor = digest && security.length ? authorize() : auth
+            const audit: Context['audit'] = (action, target, targetId, did, details) => {
+              const fields = Object.keys(b ?? {}).filter(k => !['password', 'current_password', 'new_password', 'code'].includes(k))
+              const append = () => service.activity(action, actor, target, targetId, req.id, did, details ?? (fields.length ? { fields } : {}))
+              if (method === 'get') write(append)
+              else append()
+            }
+            const s = settings()
+            const ctx: Context = {
+              devicesEnabled: c.devicesEnabled, path, method, repo, service, actor, auth, s, req, res, b, q, id, at, clock, audit,
+              raw, sid, digest, verified, session, cookieOpts, coordinatorDbPath: c.coordinatorDbPath,
+              changed: () => { dirty = true }, notify: (name, row) => pending.push([name, row])
+            }
+            if (path.startsWith('/auth/') || path.startsWith('/users')) return users(ctx)
+            if (path.startsWith('/device') || path === '/enrollment-codes') return devices(ctx)
+            if (path.startsWith('/alerts') || path.startsWith('/activity')) return alerts(ctx)
+            return dashboard(ctx)
+          })
+        }
+      })
+    }
+  }
+  const intervals: NodeJS.Timeout[] = []
+  function every(ms: number, fn: () => void) {
+    intervals.push(setInterval(() => { try { fn() } catch { app.log.error('Background task failed') } }, ms).unref())
+  }
+  const detect = () => { if (c.devicesEnabled) write(service.detect) }
+  const sample = (m: Row) => write(() => service.sample(m))
+  if (loops) {
+    const read = readMetrics ?? sampler(c.diskPath)
+    every(c.metricsIntervalSeconds * 1000, () => sample(read()))
+    if (c.devicesEnabled) every(5000, detect)
+    every(3600000, () => void store.purge(clock(), c.devicesEnabled).catch(() => app.log.error('Purge failed')))
+  }
+  every(15000, () => {
+    checkStreams(); broadcast('', {})
+    for (const [key, bucket] of rates) if (bucket.end <= clock()) rates.delete(key)
+  })
+  every(1000, () => {
+    checkStreams()
+    if (dirty && streams.size) { broadcast('overview.changed', overview()); dirty = false }
+  })
+  app.addHook('preClose', async () => { intervals.forEach(clearInterval); checkStreams(true) })
+  app.addHook('onClose', async () => store.db.close())
+  return Object.assign(app, { store, detect, sample, streamCount: () => streams.size })
+}
