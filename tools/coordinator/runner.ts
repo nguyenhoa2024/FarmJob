@@ -1,7 +1,7 @@
 // Runs one AI CLI under a task lease: renews the lease, stops it when ownership is lost, and hands off on quota limits.
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFileSync, spawnSync } from "node:child_process";
 import { closeSync, openSync, readSync, fstatSync } from "node:fs";
-import { CoordError, MARK, sessionPids, type Lease, type Provider, type Store } from "./store.ts";
+import { CoordError, MARK, sessionPids, unitOf, type Lease, type Provider, type Store } from "./store.ts";
 import type { Usage } from "./resources.ts";
 
 export function command(p: Provider, worktree: string, prompt: string): { argv: string[]; stdin: string } {
@@ -14,11 +14,18 @@ export function command(p: Provider, worktree: string, prompt: string): { argv: 
   return { argv: ["claude", "--print", "--permission-mode", "acceptEdits"], stdin: prompt };
 }
 // Only the CLI's own closing lines count; the same words inside test output or code must not disable a provider.
-const LIMIT = /^(\W*error:?\s*)?(you('|’)ve (hit|reached) your .{0,30}limit|you have (hit|reached) your .{0,30}limit|(claude )?usage limit reached|(individual )?quota (has been )?(exceeded|exhausted|reached)|.{0,60}\bRESOURCE_EXHAUSTED\b|(.{0,60}\bstatus:? |http(\/[\d.]+)? )?429 too many requests|rate limit (reached|exceeded))/i;
+const LIMIT = /^(\W*error:?\s*)?(you('|’)ve (hit|reached) your .{0,30}limit|you have (hit|reached) your .{0,30}limit|(claude )?usage limit reached|(individual )?quota (has been )?(exceeded|exhausted|reached)|(?!test|assert|expect).{0,60}\bRESOURCE_EXHAUSTED(?=[\W_]*$|\W*[:,.)"'])|(you are |you're )?out of (credits|quota)\b|(.{0,60}\bstatus:? |http(\/[\d.]+)? )?429 too many requests|rate limit (reached|exceeded))/i;
 export const looksLimited = (tail: string) => tail.replace(/\x1b\[[\d;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-4).some((l) => LIMIT.test(l));
 const RETRY_MS = 15 * 60_000;
 
-/** Stop everything that carries the session marker. Each pid is matched by marker, so nothing else can be signalled. */
+let scopes: boolean | undefined;
+/** Wrap a command in a private systemd user scope when the machine supports it. */
+function contained(session: string, argv: string[]): string[] {
+  scopes ??= spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "--", "true"], { stdio: "ignore", timeout: 5000 }).status === 0;
+  return scopes ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${unitOf(session)}`, "--", ...argv] : argv;
+}
+
+/** Stop everything in the session's scope or carrying its marker; nothing else can be signalled. */
 export async function stopSession(id: string, graceMs = 5000): Promise<boolean> {
   const signal = (s: NodeJS.Signals) => { for (const p of sessionPids(id)) try { process.kill(p, s); } catch { /* gone */ } };
   for (const [sig, wait] of [["SIGTERM", graceMs], ["SIGKILL", 2000]] as const) {
@@ -46,7 +53,7 @@ export async function runWorker(o: RunOpts): Promise<RunResult> {
   try {
     store.verify(lease);
     const run = o.argv ? { argv: o.argv, stdin: o.prompt } : command(o.provider, worktree, o.prompt);
-    const [cmd, ...args] = run.argv;
+    const [cmd, ...args] = contained(lease.session, run.argv);
     const log = openSync(o.logPath, "a", 0o600);
     const child = spawn(cmd!, args, { cwd: worktree, stdio: ["pipe", log, log], detached: true, env: { ...process.env, [MARK]: lease.session } });
     closeSync(log);
@@ -93,7 +100,8 @@ export async function runHeavy(store: Store, session: string, argv: string[], us
   const onSignal = () => void stopSession(session);
   process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
   try {
-    const child = spawn(argv[0]!, argv.slice(1), { stdio: "inherit", env: { ...process.env, [MARK]: session } });
+    const [cmd, ...args] = contained(session, argv);
+    const child = spawn(cmd!, args, { stdio: "inherit", env: { ...process.env, [MARK]: session } });
     return await new Promise<number>((res) => { child.once("exit", (c) => res(c ?? 1)); child.once("error", () => res(127)); });
   } finally {
     process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal);

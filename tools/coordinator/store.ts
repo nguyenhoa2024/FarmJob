@@ -61,11 +61,14 @@ export function pidStart(pid: number): string | null {
     return f[0] === "Z" ? null : f[19]!;
   } catch { return null; }
 }
-/** Environment marker every worker inherits, so its children are found even after setsid or a dead parent. */
+/** Workers run in their own systemd user scope, which no child can leave by setsid or by clearing its environment.
+ *  The environment marker is the fallback where a user systemd is not available. */
+export const unitOf = (session: string) => `farmjob-${session.replace(/[^A-Za-z0-9-]/g, "_")}.scope`;
 export const MARK = "FARMJOB_SESSION";
 export function sessionPids(id: string): number[] {
-  const want = `${MARK}=${id}`;
+  const want = `${MARK}=${id}`, unit = unitOf(id);
   return readdirSync("/proc").filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid).filter((p) => {
+    try { if (readFileSync(`/proc/${p}/cgroup`, "utf8").split("\n").some((l) => l.endsWith("/" + unit))) return true; } catch { return false; }
     try { return readFileSync(`/proc/${p}/environ`, "utf8").split("\0").includes(want); } catch { return false; }
   }).map(Number);
 }
@@ -85,7 +88,11 @@ export class Store {
     this.db = new DatabaseSync(path);
     if (fresh) chmodSync(path, 0o600);
     this.db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
-    this.db.exec(SCHEMA);
+    this.tx(() => {
+      this.db.exec(SCHEMA);
+      const has = (this.db.prepare("PRAGMA table_info(tasks)").all() as Row[]).some((c) => c.name === "previous_session");
+      if (!has) this.db.exec("ALTER TABLE tasks ADD COLUMN previous_session TEXT"); // databases created before ab31053
+    });
   }
   close() { this.db.close(); }
   private iso(offsetMs = 0) { return new Date(this.now() + offsetMs).toISOString(); }
@@ -154,8 +161,11 @@ export class Store {
         const stopped = this.sessionStopped(t.session_id);
         if (stopped === false) throw new CoordError("OLD_SESSION_ALIVE", `${t.session_id} is still running`);
         if (stopped === null && !confirmStopped) throw new CoordError("OLD_SESSION_UNKNOWN", `confirm that ${t.session_id} has stopped`);
-      } else if (t.previous_session && t.previous_session !== session && this.sessionStopped(t.previous_session) === false)
-        throw new CoordError("OLD_SESSION_ALIVE", `${t.previous_session} handed off but is still running`);
+      } else if (t.previous_session && t.previous_session !== session) {
+        const stopped = this.sessionStopped(t.previous_session);
+        if (stopped === false) throw new CoordError("OLD_SESSION_ALIVE", `${t.previous_session} handed off but is still running`);
+        if (stopped === null && !confirmStopped) throw new CoordError("OLD_SESSION_UNKNOWN", `confirm that ${t.previous_session} has stopped`);
+      }
       for (const d of JSON.parse(t.depends_on) as string[]) if (this.get(d).state !== "DONE") throw new CoordError("DEPENDENCY", `${id} waits for ${d}`);
       this.assertFree(s.provider, id);
       const scope = JSON.parse(t.scope) as string[];

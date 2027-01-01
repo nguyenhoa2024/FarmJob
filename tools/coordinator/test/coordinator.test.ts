@@ -116,6 +116,8 @@ test("quota: fallback order, known reset reopens, unknown reset stays closed", (
 test("handoff keeps the checkpoint for the next owner", () => {
   const { s } = setup();
   s.handoff(s.claim("A", "s1"), { done: "half", next: "finish", commit: "abc" });
+  assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_UNKNOWN"));
+  s.endSession("s1");
   assert.equal(s.claim("A", "s2").generation, 2);
   assert.equal(s.checkpoints("A")[0]!.next, "finish");
 });
@@ -192,8 +194,8 @@ test("each CLI gets its prompt the way it accepts it", () => {
 });
 
 test("quota detection reads only the CLI's closing message", () => {
-  for (const x of ["You've hit your usage limit. Try again later.", "ERROR: You've hit your usage limit", "HTTP 429 Too Many Requests", "Error: RESOURCE_EXHAUSTED: quota", "Individual quota reached", "\x1b[31mClaude usage limit reached\x1b[0m"]) assert.equal(looksLimited(x), true, x);
-  for (const x of ["test failed: usage limit label missing", "added a rate limiter and tests pass", "assert response 429 Too Many Requests in login test", "You've hit your usage limit\n1\n2\n3\n4"]) assert.equal(looksLimited(x), false, x);
+  for (const x of ["You've hit your usage limit. Try again later.", "ERROR: You've hit your usage limit", "HTTP 429 Too Many Requests", "Error: RESOURCE_EXHAUSTED: quota", "Individual quota reached", "out of credits", "You're out of credits.", '{"status": "RESOURCE_EXHAUSTED"}', "\x1b[31mClaude usage limit reached\x1b[0m"]) assert.equal(looksLimited(x), true, x);
+  for (const x of ["test failed: usage limit label missing", "test failed: RESOURCE_EXHAUSTED label missing", "missing RESOURCE_EXHAUSTED label", "added a rate limiter and tests pass", "assert response 429 Too Many Requests in login test", "You've hit your usage limit\n1\n2\n3\n4"]) assert.equal(looksLimited(x), false, x);
 });
 
 test("handoff waits for the old worker; its orphaned children are stopped first", async (t) => {
@@ -203,7 +205,7 @@ test("handoff waits for the old worker; its orphaned children are stopped first"
   s.handoff(l, { done: "d", next: "n" });
   assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_ALIVE"));
   s.endSession("s1");
-  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l"), argv: ["sh", "-c", "setsid sleep 30 & echo $! ; exit 1"] });
+  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l"), argv: ["sh", "-c", "setsid sleep 30 & env -i sleep 30 & echo $! ; sleep 0.1; exit 1"] });
   assert.equal(r.outcome, "handoff");
   const pid = Number(readFileSync(join(d, "l"), "utf8").trim());
   assert.ok(pid > 1); assert.equal(pidStart(pid), null);
@@ -272,4 +274,18 @@ test("CLI rejects malformed values without changing state", (t) => {
   run("quota", "codex", "--limited", "true", "--source", "test");
   assert.throws(() => run("quota", "codex", "--limited", "tru", "--source", "test"));
   assert.match(run("quotas"), /"limited": 1/);
+});
+
+test("heavy lock is not released while a clean-environment child lives", async () => {
+  const { s } = setup();
+  await runHeavy(s, "s1", ["sh", "-c", "env -i sleep 31 & sleep 0.1"], { mem: 1, disk: 1 });
+  assert.equal(execFileSync("sh", ["-c", "pgrep -fx 'sleep 31' || true"], { encoding: "utf8" }), "");
+});
+
+test("a database from the first release is upgraded in place", (t) => {
+  const d = scratch(t), db = join(d, "c.db");
+  let s = new Store(db); s.add({ id: "A", title: "a", scope: ["x"] }); s.ready("A"); s.startSession("s1", "codex"); const l = s.claim("A", "s1");
+  s.db.exec("ALTER TABLE tasks DROP COLUMN previous_session"); s.close();
+  s = new Store(db); s.handoff(l, { done: "d", next: "n" });
+  assert.equal(s.get("A").state, "HANDOFF"); s.close();
 });
