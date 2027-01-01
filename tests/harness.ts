@@ -1,7 +1,7 @@
 // Starts a private backend on a temporary database with the real website build and synthetic data.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { onExit, scratch } from "./scratch.ts";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,8 +12,7 @@ export type Api = (method: string, path: string, body?: unknown) => Promise<any>
 const json = { "content-type": "application/json" };
 
 export async function startStack(o: { devices: boolean; synthetic?: number }) {
-  mkdirSync(join(root, ".farmjob-tmp"), { recursive: true, mode: 0o700 });
-  const dir = mkdtempSync(join(root, ".farmjob-tmp/e2e-"));
+  const tmp = scratch(), dir = tmp.dir;
   const port = await new Promise<number>((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
   const env = { ...process.env, HOST: "127.0.0.1", PORT: String(port), DB_PATH: join(dir, "e2e.db"), BACKUP_DIR: dir, COORDINATOR_DB_PATH: join(dir, "none.db"), STATIC_DIR: join(frontend, "dist"), DEVICES_ENABLED: String(o.devices), METRICS_INTERVAL_SECONDS: "2", LOG_LEVEL: "warn", DISK_PATH: root };
   const password = randomBytes(9).toString("hex"), url = `http://127.0.0.1:${port}`, api = url + "/api/v1";
@@ -26,7 +25,7 @@ export async function startStack(o: { devices: boolean; synthetic?: number }) {
     throw new Error("backend did not start: " + log.join(""));
   };
   const stop = async (signal: NodeJS.Signals = "SIGTERM") => { if (proc && proc.exitCode === null && proc.signalCode === null) { const p = new Promise((r) => proc!.once("exit", r)); proc.kill(signal); await p; } };
-  const close = async () => { await stop(); rmSync(dir, { recursive: true }); };
+  const close = onExit(async () => { await stop(); if (tmp.clean() !== "CLEAN") process.exitCode = 1; });
   try {
     execFileSync(process.execPath, ["src/cli.ts", "create-admin", "admin"], { cwd, env, input: password + "\n", stdio: ["pipe", "ignore", "inherit"] });
     await start();
