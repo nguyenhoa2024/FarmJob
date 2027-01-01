@@ -537,7 +537,7 @@ export function OverviewScreen() {
                 subText={t('system.swap', { mb: m.swap_used_mb })}
               />
               <MeterBar
-                label="Disk"
+                label={t('system.disk')}
                 valueText={`${m.disk_used_gb.toFixed(1)} / ${m.disk_total_gb.toFixed(1)} GB (${Math.round(diskPct)}%)`}
                 percent={diskPct}
                 subText={t('system.lastSample', { time: fmtRelative(m.at) })}
@@ -824,7 +824,7 @@ export function OverviewScreen() {
                   subText={t('system.swap', { mb: m.swap_used_mb })}
                 />
                 <MeterBar
-                  label="Disk"
+                  label={t('system.disk')}
                   valueText={`${m.disk_used_gb.toFixed(1)} / ${m.disk_total_gb.toFixed(1)} GB (${Math.round(diskPct)}%)`}
                   percent={diskPct}
                 />

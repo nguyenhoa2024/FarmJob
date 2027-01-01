@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiClient, ApiError } from './api.ts';
-import { SseClient, computeBackoffDelay, type EventSourceLike } from './sse.ts';
+import { SseClient, computeBackoffDelay } from './sse.ts';
 import type { SseBatchPatch, SseConnectionState } from '../types/api.ts';
 
 describe('ApiClient CSRF, headers, and 401 handling', () => {
@@ -99,101 +99,118 @@ class FakeTimerQueue {
   }
 }
 
-class FakeEventSource implements EventSourceLike {
-  onopen: ((ev: Event) => void) | null = null;
-  onerror: ((ev: Event) => void) | null = null;
-  onmessage: ((ev: MessageEvent) => void) | null = null;
-  closed = false;
-  private listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
-
-  addEventListener(type: string, listener: (ev: MessageEvent) => void): void {
-    const arr = this.listeners.get(type) ?? [];
-    arr.push(listener);
-    this.listeners.set(type, arr);
+/** One open stream of a fake server. */
+class FakeStream {
+  private ctrl!: ReadableStreamDefaultController<Uint8Array>;
+  readonly response: Response;
+  constructor() {
+    const body = new ReadableStream<Uint8Array>({ start: (c) => { this.ctrl = c; } });
+    this.response = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   }
-
-  emitNamed(type: string, data: unknown): void {
-    const arr = this.listeners.get(type) ?? [];
-    const ev = { data: JSON.stringify(data) } as MessageEvent;
-    for (const fn of arr) fn(ev);
+  send(text: string): void {
+    this.ctrl.enqueue(new TextEncoder().encode(text));
   }
-
-  close(): void {
-    this.closed = true;
+  drop(): void {
+    this.ctrl.close();
   }
 }
 
-describe('SseClient reconnect backoff and burst throttling (fake clock)', () => {
-  it('throttles bursts into a single batch and refetches after reconnect', () => {
-    const clock = new FakeTimerQueue();
-    const sources: FakeEventSource[] = [];
-    const states: SseConnectionState[] = [];
-    const batches: SseBatchPatch[] = [];
-    let reconnectCount = 0;
+/** Lets pending promises and stream reads finish. The client itself runs on the fake clock. */
+const settle = () => new Promise<void>((r) => setTimeout(r, 5));
 
-    const client = new SseClient({
-      throttleMs: 150,
-      baseBackoffMs: 500,
-      maxBackoffMs: 4000,
-      random: () => 0,
-      setTimer: clock.setTimer,
-      clearTimer: clock.clearTimer,
-      createEventSource: () => {
-        const es = new FakeEventSource();
-        sources.push(es);
-        return es;
-      },
-      onStateChange: (s) => states.push(s),
-      onBatch: (b) => batches.push(b),
-      onReconnected: () => {
-        reconnectCount += 1;
-      },
-    });
+function setup(answer: (n: number) => Response | Error) {
+  const clock = new FakeTimerQueue();
+  const states: SseConnectionState[] = [];
+  const batches: SseBatchPatch[] = [];
+  const count = { requests: 0, reconnected: 0, polls: 0, unauthorized: 0 };
+  const client = new SseClient({
+    throttleMs: 150,
+    baseBackoffMs: 500,
+    maxBackoffMs: 4000,
+    rateLimitBaseMs: 15_000,
+    fallbackPollMs: 12_000,
+    random: () => 0,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    fetchFn: async () => {
+      const a = answer(count.requests++);
+      if (a instanceof Error) throw a;
+      return a;
+    },
+    onStateChange: (s) => states.push(s),
+    onBatch: (b) => batches.push(b),
+    onReconnected: () => { count.reconnected += 1; },
+    onFallbackPoll: () => { count.polls += 1; },
+    onUnauthorized: () => { count.unauthorized += 1; },
+  });
+  return { clock, states, batches, count, client };
+}
 
+describe('SseClient (fake clock)', () => {
+  it('throttles bursts, survives split frames, backs off and refetches after reconnect', async () => {
+    const first = new FakeStream();
+    const last = new FakeStream();
+    const { clock, states, batches, count, client } = setup((n) => (n === 0 ? first.response : n === 1 ? new Error('down') : last.response));
     client.start();
     expect(states).toEqual(['connecting']);
-    expect(sources).toHaveLength(1);
-
-    sources[0]!.onopen?.(new Event('open'));
+    await settle();
     expect(client.getState()).toBe('connected');
-    expect(reconnectCount).toBe(0); // First connect is not a reconnect
+    expect(count.reconnected).toBe(0);
 
-    // Emit a burst of 10 rapid device updates within 150ms
     for (let i = 0; i < 10; i++) {
-      sources[0]!.emitNamed('device.updated', {
-        id: 'dev-01',
-        name: `Name-${i}`,
-      });
+      const frame = `event: device.updated\ndata: {"id":"dev-01","name":"Name-${i}"}\n\n`;
+      first.send(frame.slice(0, 20));
+      first.send(frame.slice(20));
     }
+    await settle();
     expect(batches).toHaveLength(0);
     clock.advanceBy(150);
     expect(batches).toHaveLength(1);
     expect(batches[0]!.devices.get('dev-01')?.name).toBe('Name-9');
 
-    // Simulate disconnect -> backoff 500ms -> fail -> backoff 1000ms -> reconnect!
-    sources[0]!.onerror?.(new Event('error'));
+    first.drop();
+    await settle();
     expect(client.getState()).toBe('reconnecting');
-
     clock.advanceBy(499);
-    expect(sources).toHaveLength(1);
+    expect(count.requests).toBe(1);
     clock.advanceBy(1);
-    expect(sources).toHaveLength(2);
-
-    // Fail second attempt -> next backoff should be 1000ms
-    sources[1]!.onerror?.(new Event('error'));
+    await settle();
+    expect(count.requests).toBe(2); // failed: the next wait is twice as long
     clock.advanceBy(999);
-    expect(sources).toHaveLength(2);
+    expect(count.requests).toBe(2);
     clock.advanceBy(1);
-    expect(sources).toHaveLength(3);
-
-    // Succeed reconnect -> must trigger onReconnected
-    sources[2]!.onopen?.(new Event('open'));
+    await settle();
     expect(client.getState()).toBe('connected');
-    expect(reconnectCount).toBe(1);
+    expect(count.reconnected).toBe(1);
 
-    expect(computeBackoffDelay(0, 500, 15_000, 0)).toBe(500);
-    expect(computeBackoffDelay(3, 500, 15_000, 0)).toBe(4000);
     client.stop();
     expect(client.getState()).toBe('disconnected');
+    expect(computeBackoffDelay(3, 500, 15_000, 0)).toBe(4000);
+  });
+
+  it('answers 429 with a slow retry and normal refetching, never a fast loop', async () => {
+    const open = new FakeStream();
+    const { clock, count, client } = setup((n) => (n === 0 ? new Response('', { status: 429, headers: { 'retry-after': '20' } }) : open.response));
+    client.start();
+    await settle();
+    expect(client.getState()).toBe('rate_limited');
+    clock.advanceBy(19_999);
+    await settle();
+    expect(count.requests).toBe(1);
+    expect(count.polls).toBe(1);
+    clock.advanceBy(1);
+    await settle();
+    expect(client.getState()).toBe('connected');
+    client.stop();
+  });
+
+  it('stops for good on 401', async () => {
+    const { clock, count, client } = setup(() => new Response('', { status: 401 }));
+    client.start();
+    await settle();
+    clock.advanceBy(60_000);
+    await settle();
+    expect(count).toMatchObject({ requests: 1, unauthorized: 1 });
+    client.stop();
   });
 });

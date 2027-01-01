@@ -360,14 +360,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [navigate],
   );
 
-  const logout = useCallback(async () => {
-    sseRef.current?.stop();
-    await apiClient.logout();
-    setSession(null);
-    setSessionExpiredNotice(false);
-    navigate('/login', { replace: true });
-  }, [navigate]);
-
   const refreshSession = useCallback(async () => {
     const fresh = await apiClient.getMe(false);
     setSession(fresh);
@@ -389,6 +381,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [lang],
   );
+
+  const logout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } catch (err) {
+      // 401 means that the session is already over. Anything else: the server still has it, so stay signed in and say so.
+      if (!(err instanceof ApiError && err.status === 401)) {
+        pushToast({ kind: 'error', message: tError(err) });
+        return;
+      }
+    }
+    sseRef.current?.stop();
+    setSession(null);
+    setSessionExpiredNotice(false);
+    navigate('/login', { replace: true });
+  }, [navigate, pushToast, tError]);
 
   const fmtDateTime = useCallback(
     (iso: string | null | undefined) => formatDateTime(iso, lang),
