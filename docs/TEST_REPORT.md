@@ -26,11 +26,13 @@ Mỗi mức gồm 15 phút ổn định, ngắt mạng 5 phút, rồi nối lạ
 | Tổng sự kiện duy nhất | 3.602 | 12.007 | 24.027 | |
 | Mất, đếm trùng | 0, 0 | 0, 0 | 0, 0 | 0 |
 | ACK p95, p99 (ms) | 10,8, 12,6 | 10,1, 14,5 | 10,3, 15,7 | 500, 1.500 |
-| Tới dashboard p95 (ms) | 7,0 | 6,4 | 6,4 | 2.000 |
+| Heartbeat tới client nhận SSE, p95 (ms) | 7,0 | 6,4 | 6,4 | 2.000 |
 | Phản hồi lỗi HTTP | 0 | 0 | 0 | 5xx dưới 1% |
 | Xử lý hết phần tồn (giây) | 0,31 | 0,58 | 1,2 | 120 |
 | CPU, % của một nhân | 1,7 | 4,8 | 8,8 | |
 | RAM cao nhất (MB) | 144 | 158 | 173 | |
+
+Thời gian tới SSE được đo bằng client Node, không gồm phần trình duyệt vẽ lại. Phần đó đo riêng trong `tests/flows.ts`: từ lúc gửi heartbeat tới lúc số pin mới hiện trên trang chi tiết thiết bị trong Chromium. Bốn lần chạy, mỗi lần 20 mẫu với một thiết bị, p95 từ 184 đến 216 ms. Chưa đo phần này khi có 100 client.
 
 Giới hạn của phép đo:
 

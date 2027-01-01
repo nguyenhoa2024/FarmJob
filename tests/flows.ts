@@ -154,7 +154,10 @@ const flows: Flow[] = [
     await button(v.page, /^Approve device$/).click(); await confirm(/^(Approve|Confirm)/); await until("approved", async () => (await get()).approval === "APPROVED");
     // the page may not ask for the device again: the new value can only come through the stream
     await v.page.waitForTimeout(500); const own = (u: URL) => u.pathname === `/api/v1/devices/${d.id}` || /\/heartbeats$/.test(u.pathname); await v.page.route(own, (r) => r.request().method() === "GET" ? r.abort() : r.continue());
-    await s.beat(d, 0.37); await v.page.locator("main").getByText(/\b37\s?%/).first().waitFor({ timeout: 5000 }); await v.page.unroute(own);
+    await s.beat(d, 0.37); await v.page.locator("main").getByText(/\b37\s?%/).first().waitFor({ timeout: 5000 }); 
+    const visible: number[] = []; for (let i = 0; i < 20; i++) { const b = i % 2 ? 0.41 : 0.63, t = performance.now(); await s.beat(d, b); await v.page.waitForFunction((x) => new RegExp(`\\b${x}\\s?%`).test(document.querySelector("main")!.innerText), Math.round(b * 100), { polling: "raf", timeout: 5000 }); visible.push(performance.now() - t); }
+    visible.sort((x, y) => x - y); console.log(`     heartbeat to visible text: p50 ${Math.round(visible[9]!)} ms, p95 ${Math.round(visible[18]!)} ms, 20 samples`); assert.ok(visible[18]! <= 2000);
+    await v.page.unroute(own);
     if (!(await v.page.locator("#dev-edit-name").isVisible())) await button(v.page, /^Edit/).click();
     await v.page.locator("#dev-edit-name").fill("Renamed <b>phone</b>"); await button(v.page, /^Save changes$/).click(); await until("renamed", async () => (await get()).name === "Renamed <b>phone</b>"); assert.equal(await v.page.locator("main b").filter({ hasText: /^phone$/ }).count(), 0, "name rendered as HTML");
     await button(v.page, /^Revoke access$/).click(); await confirm(/^(Revoke|Confirm)/); await until("revoked", async () => (await get()).approval === "REVOKED"); assert.equal((await s.beat(d)).status, 401); v.check(); await v.ctx.close();

@@ -77,7 +77,7 @@ Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
 
 ## 4. Backup và restore
 
-- Backup: nút trong trang Hệ thống (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày lúc 03:20. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
+- Backup: nút trong trang Sao lưu cơ sở dữ liệu (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày trong khoảng 03:20 đến 03:30. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
 - Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Hãy chép định kỳ sang máy khác. Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
 - File backup chứa hash mật khẩu và nhật ký. Giữ quyền 0600.
 
