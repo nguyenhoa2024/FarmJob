@@ -1,5 +1,7 @@
 # FarmJob V2 — Prompt triển khai và nghiệm thu cho Claude, Codex và Gemini
 
+**Ubuntu** — Dùng duy nhất `/home/hoanguyen/QuanLyPort/FarmJob` làm gốc dự án và dữ liệu local. Đọc [quy ước lưu trữ](docs/UBUNTU.md) trước khi ghi. Dữ liệu bền vững ở .farmjob/ của gốc chính. Dữ liệu thử theo phiên ở .farmjob-tmp/. Không tự dọn dữ liệu bền vững.
+
 **Bắt buộc đọc [AGENTS.md](AGENTS.md) trước khi bắt đầu hoặc tiếp quản.** Tự tiếp tục từng mốc trong phạm vi được giao. Chỉ nghiệm thu khi đủ bằng chứng kỹ thuật và đã xác minh không còn tệp tạm của phiên. Cấm dọn dự án khác.
 
 ## Bắt đầu trong một phiên mới

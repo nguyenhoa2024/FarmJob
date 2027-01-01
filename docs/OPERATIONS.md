@@ -1,5 +1,7 @@
 # Điều phối trên Ubuntu
 
+**Ubuntu** — Dùng duy nhất `/home/hoanguyen/QuanLyPort/FarmJob` làm gốc dự án và dữ liệu local. Đọc [quy ước lưu trữ](UBUNTU.md) trước khi ghi. Dữ liệu bền vững ở .farmjob/ của gốc chính. Dữ liệu thử theo phiên ở .farmjob-tmp/. Không tự dọn dữ liệu bền vững.
+
 ## Có thể áp dụng ngay
 
 Khi chưa xác minh có bộ khóa hoạt động, dùng một người phân công duy nhất theo thứ tự Claude, Codex, Gemini. Chuyển vai bằng bàn giao rõ ràng trên bản ghi chung. Nếu không xác định được chủ hiện tại, chỉ làm ticket riêng đã giao hoặc kiểm tra chỉ đọc. Không tự chiếm việc chỉ vì mất heartbeat. Mỗi ticket dùng một nhánh và một worktree riêng. Cô lập thư mục build, cổng test và dữ liệu giả theo phiên. Không tự xóa worktree.
