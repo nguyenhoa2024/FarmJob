@@ -49,6 +49,11 @@ const flows: Flow[] = [
     await live(v.page); await button(v.page, /^Sign out$/).click(); await v.page.locator("#login-username").waitFor();
     assert.equal((await v.ctx.request.get(s.url + "/api/v1/auth/me")).status(), 401); v.check(); await v.ctx.close();
   }],
+  ["sign-out without network says so and keeps the session", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); await v.page.route("**/auth/logout", (r) => r.abort());
+    await button(v.page, /^Sign out$/).click(); await v.page.getByText(/Unable to reach/).first().waitFor(); assert.equal((await v.ctx.request.get(s.url + "/api/v1/auth/me")).status(), 200); assert.ok(await v.page.locator("main h1").count());
+    await v.page.unroute("**/auth/logout"); await button(v.page, /^Sign out$/).click(); await v.page.locator("#login-username").waitFor(); v.check(); await v.ctx.close();
+  }],
   ["language and theme survive a reload", "core", async (s) => {
     const v = await visitor(s); await v.login("admin0"); await live(v.page);
     await v.page.getByRole("button", { name: "vi", exact: true }).first().click(); await v.page.getByRole("button", { name: /^Tối$/ }).first().click();
@@ -99,7 +104,7 @@ const flows: Flow[] = [
     const before = (await s.admin("GET", "/system/backups")).items.length;
     await button(v.page.locator("main"), /(create|new|back ?up now).*/i).click(); if (await dialog(v.page).count()) await dialog(v.page).locator("button").last().click();
     let items: any[] = []; await until("backup listed by the API", async () => (items = (await s.admin("GET", "/system/backups")).items).length === before + 1);
-    await v.page.locator("main").getByText(items[0].name).first().waitFor(); assert.ok(items[0].size_bytes > 0); v.check(); await v.ctx.close();
+    await v.page.locator("main").getByText(items[0].name).filter({ visible: true }).first().waitFor(); assert.ok(items[0].size_bytes > 0); v.check(); await v.ctx.close();
   }],
   ["API document page lists real operations", "core", async (s) => {
     const v = await visitor(s); await v.login("viewer"); await live(v.page);
@@ -170,6 +175,50 @@ const flows: Flow[] = [
     assert.equal(await enroll(), 201, "shown code does not enroll"); assert.ok((await enroll()) >= 400, "code worked twice");
     await v.page.reload(); await v.page.locator("main h1").first().waitFor(); await v.page.waitForTimeout(500); assert.ok(!(await v.page.content()).includes(code), "code visible after reload"); v.check(); await v.ctx.close();
   }],
+  ["live: alerts and settings follow the server under a filter", "restart2" as "core", async (s) => {
+    const v = await visitor(s), w = await visitor(s); await v.login("admin0"); await live(v.page); await v.go("/alerts?state=OPEN"); await w.login("viewer"); await live(w.page); await w.go("/settings");
+    const acks = button(v.page.locator("main"), /^Acknowledge$/); assert.equal(await acks.count(), 0);
+    await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, memory_alert_percent: 10 });
+    await until("viewer sees the new threshold", async () => (await w.page.locator("#cfg-mem-alert").inputValue()) === "10");
+    await acks.waitFor({ timeout: 15_000 }); await acks.click(); await until("acknowledged alert leaves the OPEN list", async () => (await acks.count()) === 0);
+    assert.equal((await s.admin("GET", "/alerts?state=ACKED")).total, 1);
+    // unsaved edits survive someone else's change; Refresh replaces them
+    await v.go("/settings"); const cpu = v.page.locator("#cfg-cpu-alert"); await cpu.fill("66"); await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, cpu_alert_percent: 95 });
+    await v.page.waitForTimeout(1500); assert.equal(await cpu.inputValue(), "66"); await button(v.page.locator("main"), /^Refresh$/).click(); await until("server value", async () => (await cpu.inputValue()) === "95");
+    await cpu.fill("66"); await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, cpu_alert_percent: 93 }); await v.page.waitForTimeout(1000); await cpu.fill("95"); await until("newest value once nothing is unsaved", async () => (await cpu.inputValue()) === "93");
+    // a failed refresh is reported and does not cost later edits
+    v.allowed.push(/^503 GET .*\/settings$/); await v.page.route("**/api/v1/settings", (r) => r.request().method() === "GET" ? r.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE", message: "x", request_id: "r" } } }) : r.continue());
+    await button(v.page.locator("main"), /^Refresh$/).click(); await v.page.getByRole("alert").first().waitFor(); await cpu.fill("71"); await v.page.unroute("**/api/v1/settings");
+    await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, disk_alert_percent: 77 }); await v.page.waitForTimeout(1200); assert.equal(await cpu.inputValue(), "71"); assert.equal(await v.page.locator("main").getByRole("alert").count(), 0);
+    v.check(); w.check(); await v.ctx.close(); await w.ctx.close();
+  }],
+  ["live: first connection refused, page still catches up", "restart2" as "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^429 GET .*stream$/); await v.page.route("**/api/v1/stream", (r) => r.abort()); await v.login("admin1"); await v.go("/users");
+    await v.page.waitForTimeout(500); await s.admin("POST", "/users", { username: "while.closed", password: "first-password-1", role: "viewer" }); await v.page.unroute("**/api/v1/stream"); await live(v.page);
+    await v.page.locator("main").getByText("while.closed").first().waitFor({ timeout: 3000 });
+    await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-password").fill("typed-secret-1"); await button(dialog(v.page), /^Cancel$/).click(); await button(v.page, /^New user$/).click(); assert.equal(await v.page.locator("#new-user-password").inputValue(), ""); v.check(); await v.ctx.close();
+  }],
+  ["live: device and activity lists follow their filters, late answers are dropped", "devices2" as "devices", async (s) => {
+    const v = await visitor(s), d = s.devices[0]!, main = v.page.locator("main"); await v.login("admin0"); await live(v.page);
+    const ids = () => main.locator('a[href*="/devices/"]').evaluateAll((l) => l.map((e) => e.getAttribute("href")!.split("/").pop())), shownTotal = async () => +(await main.innerText()).match(/\d+\s*[–-]\s*\d+ of (\d+)/)![1]!;
+    await v.go("/devices?status=ONLINE"); await until("list", async () => (await ids()).length > 5); const before = await shownTotal(); assert.ok(!(await ids()).includes(d.id));
+    await s.admin("POST", `/devices/${d.id}/approve`); await s.beat(d, 0.5); await until("new ONLINE device appears", async () => (await ids()).includes(d.id) || (await shownTotal()) === before + 1);
+    await s.admin("POST", `/devices/${d.id}/revoke`); await until("and leaves when revoked", async () => (await shownTotal()) === (await s.admin("GET", "/devices?status=ONLINE")).total && !(await ids()).includes(d.id));
+    // another filter fails: the previous rows are gone, not shown as if they matched. A page that no longer exists leads to the last one.
+    v.allowed.push(/^503 GET .*\/devices$/); const offline = (u: URL) => u.pathname === "/api/v1/devices" && u.searchParams.get("status") === "OFFLINE"; await v.page.route(offline, (r) => r.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE", message: "x", request_id: "r" } } }));
+    await main.getByRole("combobox", { name: /^Status/ }).selectOption("OFFLINE"); await v.page.getByRole("alert").first().waitFor(); assert.equal(await main.locator('a[href*="/devices/"]').filter({ visible: true }).count(), 0); await v.page.unroute(offline); await button(main, /^Retry$/).click(); await until("OFFLINE rows", async () => (await main.locator('a[href*="/devices/"]').filter({ visible: true }).count()) > 0);
+    await v.go("/devices?page=9"); await until("last page", async () => /page=2/.test(v.page.url()) && (await ids()).length > 0);
+    const old = new Date(Date.now() - 86_400_000).toISOString(); await v.go(`/activity?to=${encodeURIComponent(old)}`); await v.page.waitForTimeout(300); const n = (await s.admin("GET", `/activity?to=${encodeURIComponent(old)}`)).total;
+    await s.admin("POST", `/devices/${s.devices[5]!.id}/approve`); await v.page.waitForTimeout(1800); assert.equal(n, 0); assert.equal(await main.getByText("device.approved").filter({ visible: true }).count(), 0, "today's event in yesterday's list");
+    // A answers after B: B stays
+    const [a1, b1] = [s.devices[1]!, s.devices[2]!]; await v.page.route(`**/api/v1/devices/${a1.id}`, async (r) => { await new Promise((x) => setTimeout(x, 1200)); await r.continue().catch(() => {}); });
+    await v.page.evaluate((h) => { location.hash = h; }, `/devices/${a1.id}`); await v.page.waitForTimeout(100); await v.page.evaluate((h) => { location.hash = h; }, `/devices/${b1.id}`);
+    const nameB = (await s.admin("GET", `/devices/${b1.id}`)).name; await main.locator("h1").filter({ hasText: nameB }).waitFor(); await v.page.waitForTimeout(1600); assert.ok((await main.locator("h1").innerText()).includes(nameB));
+    // a code that is used elsewhere stops being shown as active
+    await v.go("/enrollment-codes"); const { code } = await s.admin("POST", "/enrollment-codes", { label: "watched code" }); const row = main.locator("tr").filter({ hasText: "watched code" }); await row.getByText("Active", { exact: true }).waitFor();
+    await fetch(s.api + "/device/enroll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, install_id: randomUUID(), name: "Other client", model: "iPhone15,2", os_version: "18.1", app_version: "1.2.0", app_build: "12" }) }); await row.getByText("Used", { exact: true }).waitFor({ timeout: 5000 });
+    v.check(); await v.ctx.close();
+  }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/activity");
     const add = async (n: string) => { const u = await s.admin("POST", "/users", { username: n, password: "first-password-1", role: "viewer" }); return v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: new RegExp(`${n.replace(".", "\\.")}|${u.id.slice(0, 8)}`) }).first(); };
@@ -182,9 +231,9 @@ const flows: Flow[] = [
 
 let failed = 0, ran = 0;
 try {
-  await Promise.all(["core", "devices", "restart"].map(async (kind) => {
+  await Promise.all(["core", "devices", "devices2", "restart", "restart2"].map(async (kind) => {
     const mine = flows.filter(([n, on]) => on === kind && (!a.only || n.includes(a.only))); if (!mine.length) return;
-    const s = await startStack({ devices: kind === "devices" });
+    const s = await startStack({ devices: kind.startsWith("devices") });
     try { await Promise.all(mine.map(async ([name, , run]) => { const t = Date.now(); ran++; try { await run(s); console.log(`ok   ${name} (${Date.now() - t} ms)`); } catch (e) { failed++; console.log(`FAIL ${name}: ${String(e).slice(0, 500)}`); } })); }
     finally { await s.close(); }
   }));
