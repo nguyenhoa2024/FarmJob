@@ -24,7 +24,7 @@ point() { ln -s -- "$2" "$1.new.$$" && mv -T -- "$1.new.$$" "$1"; } # atomic swi
 cli() { (cd "$current/backend" && node src/cli.ts "$@"); }
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
 backup() {
-  local file; file=$BACKUP_DIR/manual-$(stamp).db
+  local file; file=$BACKUP_DIR/farmjob-$(date +%s%3N)-$(cat /proc/sys/kernel/random/uuid).db # same name pattern as the website, so it is listed there
   cli backup "$file" >/dev/null && printf '%s\n' "$file"
 }
 
