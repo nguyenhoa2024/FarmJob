@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useApp } from '../context/AppContext.tsx';
 import type { SseBatchPatch } from '../types/api.ts';
 import { ApiError } from './api.ts';
@@ -65,6 +65,13 @@ export function useLiveLoad<T>(
   const view = {
     hidden: Boolean(loadErr) && !ready,
     'aria-busy': dimmed || undefined,
+    // also stops Enter and Space on a focused button; `inert` would drop the focus from the page buttons
+    onClickCapture: dimmed
+      ? (ev: MouseEvent) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      : undefined,
     style: dimmed ? ({ opacity: 0.5, pointerEvents: 'none' } as const) : undefined,
   };
   return { loading, loadErr, reload, ready, view };

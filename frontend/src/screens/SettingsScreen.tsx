@@ -272,7 +272,7 @@ export function SettingsScreen() {
                 required
                 min={10}
                 max={100}
-                disabled={!editable}
+                disabled={!editable || saving}
                 value={cpuAlert}
                 onChange={(e) =>
                   setCpuAlert(Number.parseInt(e.target.value, 10) || 10)
@@ -294,7 +294,7 @@ export function SettingsScreen() {
                 required
                 min={10}
                 max={100}
-                disabled={!editable}
+                disabled={!editable || saving}
                 value={memAlert}
                 onChange={(e) =>
                   setMemAlert(Number.parseInt(e.target.value, 10) || 10)
@@ -316,7 +316,7 @@ export function SettingsScreen() {
                 required
                 min={10}
                 max={100}
-                disabled={!editable}
+                disabled={!editable || saving}
                 value={diskAlert}
                 onChange={(e) =>
                   setDiskAlert(Number.parseInt(e.target.value, 10) || 10)
@@ -338,7 +338,7 @@ export function SettingsScreen() {
                 required
                 min={7}
                 max={730}
-                disabled={!editable}
+                disabled={!editable || saving}
                 value={retentionDays}
                 onChange={(e) =>
                   setRetentionDays(Number.parseInt(e.target.value, 10) || 7)
@@ -373,7 +373,7 @@ export function SettingsScreen() {
                   required
                   min={5}
                   max={3600}
-                  disabled={!editable}
+                  disabled={!editable || saving}
                   value={heartbeatSec}
                   onChange={(e) =>
                     setHeartbeatSec(Number.parseInt(e.target.value, 10) || 5)
@@ -398,7 +398,7 @@ export function SettingsScreen() {
                   required
                   min={30}
                   max={86400}
-                  disabled={!editable}
+                  disabled={!editable || saving}
                   value={offlineSec}
                   onChange={(e) =>
                     setOfflineSec(Number.parseInt(e.target.value, 10) || 30)
@@ -420,7 +420,7 @@ export function SettingsScreen() {
                 <input
                   id="cfg-min-version"
                   type="text"
-                  disabled={!editable}
+                  disabled={!editable || saving}
                   placeholder="1.4.0"
                   value={minAppVersion}
                   onChange={(e) => setMinAppVersion(e.target.value)}
