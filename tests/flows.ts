@@ -182,6 +182,13 @@ const flows: Flow[] = [
     await until("viewer sees the new threshold", async () => (await w.page.locator("#cfg-mem-alert").inputValue()) === "10");
     await acks.waitFor({ timeout: 15_000 }); await acks.click(); await until("acknowledged alert leaves the OPEN list", async () => (await acks.count()) === 0);
     assert.equal((await s.admin("GET", "/alerts?state=ACKED")).total, 1);
+    // results of the previous filter cannot be used while the next ones load, not even with the keyboard
+    await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, disk_alert_percent: 10 }); await v.go("/alerts?state=OPEN"); await acks.waitFor({ timeout: 15_000 });
+    const acked = (u: URL) => u.pathname === "/api/v1/alerts" && u.searchParams.get("state") === "ACKED"; await v.page.route(acked, async (r) => { await new Promise((x) => setTimeout(x, 1000)); await r.continue(); });
+    await v.page.getByRole("combobox", { name: /^State/ }).selectOption("ACKED"); await acks.focus(); await v.page.keyboard.press("Enter"); await v.page.waitForTimeout(1300); assert.equal((await s.admin("GET", "/alerts?state=ACKED")).total, 1); await v.page.unroute(acked);
+    // fields are locked while a save is on its way
+    await v.go("/settings"); await v.page.route("**/api/v1/settings", async (r) => { if (r.request().method() === "PATCH") await new Promise((x) => setTimeout(x, 800)); await r.continue(); });
+    await v.page.locator("#cfg-retention").fill("91"); await button(v.page, /^Save changes$/).click(); await until("fields locked", () => v.page.locator("#cfg-mem-alert").isDisabled(), 600); await until("saved and unlocked", () => v.page.locator("#cfg-mem-alert").isEnabled()); assert.equal(await v.page.locator("#cfg-retention").inputValue(), "91"); await v.page.unroute("**/api/v1/settings");
     // unsaved edits survive someone else's change; Refresh replaces them
     await v.go("/settings"); const cpu = v.page.locator("#cfg-cpu-alert"); await cpu.fill("66"); await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, cpu_alert_percent: 95 });
     await v.page.waitForTimeout(1500); assert.equal(await cpu.inputValue(), "66"); await button(v.page.locator("main"), /^Refresh$/).click(); await until("server value", async () => (await cpu.inputValue()) === "95");
