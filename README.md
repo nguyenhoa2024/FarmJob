@@ -15,11 +15,12 @@ Website và server quản trị độc lập: giám sát máy chủ Ubuntu, cả
 
 ```bash
 bash tools/ubuntu/init-layout.sh
-export PATH=$PWD/.farmjob/cache/node/bin:$PATH        # Node 26
+bash tools/ubuntu/install-node.sh                     # Node 26 riêng cho dự án, có kiểm tra checksum
+export PATH=$PWD/.farmjob/cache/node/bin:$PATH
 (cd backend && npm ci) && (cd frontend && npm ci && npm run build)
 cd backend
 export DB_PATH=$PWD/../.farmjob/data/dev.db STATIC_DIR=$PWD/../frontend/dist
-node src/cli.ts create-admin admin                    # nhập mật khẩu qua stdin, xem docs/DEPLOYMENT.md
+read -rsp 'Mật khẩu: ' P; printf '%s\n' "$P" | node src/cli.ts create-admin admin; unset P   # ít nhất 10 ký tự
 node src/main.ts                                      # http://127.0.0.1:8870
 ```
 

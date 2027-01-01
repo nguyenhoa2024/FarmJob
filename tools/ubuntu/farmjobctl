@@ -2,7 +2,7 @@
 # Build, activate and roll back FarmJob releases inside .farmjob. Never touches system services.
 #   farmjobctl release [git-ref]   build an immutable release from a commit
 #   farmjobctl activate <release>  back up the database, then point "current" at the release
-#   farmjobctl rollback            point "current" back at the previous release
+#   farmjobctl rollback            point "current" back at the previous release; refuses when migrations differ
 #   farmjobctl backup              verified online backup into .farmjob/backups
 #   farmjobctl restore <file>      verify a backup and write it next to the live database as a new file
 #   farmjobctl status              releases, active release and health
@@ -20,6 +20,23 @@ releases=$home/build/releases current=$home/build/current previous=$home/build/p
 if [[ -f $home/config/backend.env ]]; then set -a; . "$home/config/backend.env"; set +a; fi
 export DB_PATH=${DB_PATH:-$home/data/devices.db} BACKUP_DIR=${BACKUP_DIR:-$home/backups}
 
+# Every directory below the data root must be real, ours and inside it. Symlinks are only allowed for current and previous.
+for d in build build/releases config data backups; do
+  p=$home/$d; [[ ! -L $p ]] || fail "$d is a symlink"
+  [[ ! -e $p || ( -d $p && -O $p ) ]] || fail "check ownership of $d"
+done
+release_dir() { # prints the release path after checking that it is a real directory in releases/
+  local p=$releases/$1; [[ $1 =~ ^[0-9a-f]{12}$ && -d $p && ! -L $p && -O $p && -f $p/COMMIT ]] || fail "no valid release $1"; printf '%s' "$p"
+}
+linked() { [[ -L $1 ]] || return 0; basename "$(readlink "$1")"; }
+# Deletes a build directory made by this process: same inode, same filesystem, only our files, links not followed.
+remove_build() {
+  local p=$1 ino=$2
+  [[ $p == "$releases"/.build-* && -d $p && ! -L $p && $(stat -c %i -- "$p") == "$ino" ]] || { echo "CLEANUP_BLOCKED $p" >&2; return 1; }
+  [[ -z $(find "$p" -xdev ! -user "$(id -un)" -print -quit) ]] && ! grep -qF " $p/" /proc/self/mounts || { echo "CLEANUP_BLOCKED $p" >&2; return 1; }
+  find "$p" -xdev -depth -delete
+}
+migrations_of() { (cd "$1/backend/migrations" && sha256sum -- *.sql); }
 point() { ln -s -- "$2" "$1.new.$$" && mv -T -- "$1.new.$$" "$1"; } # atomic switch
 cli() { (cd "$current/backend" && node src/cli.ts "$@"); }
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
@@ -33,32 +50,37 @@ release)
   sha=$(git -C "$repo" rev-parse --verify "${2:-HEAD}^{commit}"); name=${sha:0:12}
   [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
   mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")
-  trap 'find "$work" -xdev -depth -delete 2>/dev/null || true' EXIT
+  ino=$(stat -c %i -- "$work"); trap 'remove_build "$work" "$ino"' EXIT
   git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml | tar -x -C "$work"
   (cd "$work/backend" && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >/dev/null)
   (cd "$work/frontend" && npm ci --no-audit --no-fund >/dev/null && npm run -s build >/dev/null)
   [[ -s $work/frontend/dist/index.html ]] || fail "frontend build produced no index.html"
-  mv -- "$work/frontend/dist" "$work/web"
-  find "$work/frontend" -xdev -depth -delete
-  echo "$sha" >"$work/COMMIT"
-  mv -T -- "$work" "$releases/$name"; trap - EXIT; echo "$name" ;;
+  out=$(mktemp -d "$releases/.build-XXXXXX"); mv -- "$work/backend" "$work/docs" "$out/"; mv -- "$work/frontend/dist" "$out/web"
+  echo "$sha" >"$out/COMMIT"; chmod -R go-rwx "$out"
+  mv -T -- "$out" "$releases/$name"; echo "$name" ;;
 activate)
-  name=${2:?release name}; [[ $name =~ ^[0-9a-f]{12}$ && -d $releases/$name ]] || fail "no release $name"
-  old=; [[ -L $current ]] && old=$(readlink "$current")
-  [[ $old != "$releases/$name" ]] || { echo "$name is already active"; exit 0; }
-  if [[ -n $old && -s $DB_PATH ]]; then echo "backup: $(backup)"; fi
-  [[ -z $old ]] || point "$previous" "$old"
-  point "$current" "$releases/$name"; echo "active: $name. Restart the FarmJob process to use it." ;;
+  to=$(release_dir "${2:?release name}"); old=$(linked "$current")
+  [[ $old != "$2" ]] || { echo "$2 is already active"; exit 0; }
+  if [[ -n $old && -s $DB_PATH ]]; then
+    saved=$(backup) && [[ -s $saved ]] || fail "backup failed; still on $old"
+    echo "backup: $saved"
+  fi
+  # current moves first: if this is interrupted, previous still names a usable older release
+  point "$current" "$to"; [[ -z $old ]] || point "$previous" "$releases/$old"
+  echo "active: $2. Restart the FarmJob process to use it." ;;
 rollback)
-  [[ -L $previous ]] || fail "no previous release"
-  to=$(readlink "$previous") from=$(readlink "$current"); [[ -d $to ]] || fail "missing $to"
-  new=$(cd "$from/backend/migrations" && ls); old=$(cd "$to/backend/migrations" && ls)
-  point "$current" "$to"; point "$previous" "$from"; echo "active: $(basename "$to"). Restart the FarmJob process."
-  [[ $new == "$old" ]] || echo "Migrations differ: the older release refuses this database. Restore the backup made by activate." ;;
+  from=$(linked "$current") back=$(linked "$previous"); [[ -n $back && $back != "$from" ]] || fail "no previous release"
+  to=$(release_dir "$back")
+  if [[ $(migrations_of "$to") != $(migrations_of "$(release_dir "$from")") && ${2:-} != --database-restored ]]; then
+    fail "$back uses different migrations and would refuse the current database. Nothing was changed. Restore the backup made by activate (farmjobctl restore <file>), set DB_PATH, then run: farmjobctl rollback --database-restored"
+  fi
+  point "$current" "$to"; point "$previous" "$releases/$from"; echo "active: $back. Restart the FarmJob process." ;;
 backup) backup ;;
 restore)
   src=$(realpath -e -- "${2:?backup file}"); out=$(dirname "$DB_PATH")/restored-$(stamp).db
-  cli restore "$src" "$out" >/dev/null; echo "$out"
+  # the release that made the backup must read it: after a migration that is the previous one
+  cli restore "$src" "$out" >/dev/null 2>&1 || { old=$(linked "$previous"); [[ -n $old ]] && (cd "$(release_dir "$old")/backend" && node src/cli.ts restore "$src" "$out" >/dev/null 2>&1); } || fail "backup does not verify with the current or previous release"
+  echo "$out"
   echo "The live database was not changed. Stop FarmJob, set DB_PATH to this file in backend.env, then start it." ;;
 status)
   echo "active:   $([[ -L $current ]] && basename "$(readlink "$current")" || echo none)"

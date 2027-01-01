@@ -6,8 +6,11 @@ Mọi lệnh chạy với user `hoanguyen`, không sudo, từ `/home/hoanguyen/Q
 
 ```bash
 bash tools/ubuntu/init-layout.sh
-install -m 600 backend/.env.example .farmjob/config/backend.env
+bash tools/ubuntu/install-node.sh
+[ -e .farmjob/config/backend.env ] || install -m 600 backend/.env.example .farmjob/config/backend.env
 ```
+
+Lệnh cuối không ghi đè cấu hình đã có.
 
 Sửa `.farmjob/config/backend.env`. Dùng đường dẫn tuyệt đối:
 
@@ -34,12 +37,13 @@ Tạo tài khoản quản trị đầu tiên. Mật khẩu đi qua stdin nên kh
 ```bash
 cd .farmjob/build/current/backend
 export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
-read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | ../../../cache/node/bin/node src/cli.ts create-admin admin; unset P
+read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin; unset P
 ```
 
 Chạy nền bằng systemd của user. Bước này do chủ máy thực hiện:
 
 ```bash
+mkdir -p ~/.config/systemd/user
 cp tools/ubuntu/systemd/farmjob*.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now farmjob.service farmjob-backup.timer
@@ -63,7 +67,13 @@ tools/ubuntu/farmjobctl rollback
 systemctl --user restart farmjob.service
 ```
 
-Nếu lệnh báo migration khác nhau, bản cũ sẽ từ chối database mới. Khi đó phục hồi file backup mà `activate` đã in ra theo mục 4. Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
+Nếu hai bản dùng migration khác nhau, `rollback` từ chối và không đổi gì, vì bản cũ không đọc được database mới. Khi đó:
+
+1. Dừng dịch vụ: `systemctl --user stop farmjob.service`.
+2. Phục hồi file backup mà `activate` đã in ra: `tools/ubuntu/farmjobctl restore <file>`, rồi đặt `DB_PATH` thành đường dẫn vừa in.
+3. Chạy `tools/ubuntu/farmjobctl rollback --database-restored` và khởi động lại dịch vụ.
+
+Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
 
 ## 4. Backup và restore
 
