@@ -1,5 +1,7 @@
 # PROMPT — FarmJob Central Platform đồng bộ TIPA iOS
 
+**Bắt buộc đọc [AGENTS.md](AGENTS.md) trước khi bắt đầu hoặc tiếp quản.** Tự tiếp tục từng mốc trong phạm vi được giao. Chỉ nghiệm thu khi đủ bằng chứng kỹ thuật và đã xác minh không còn tệp tạm của phiên. Cấm dọn dự án khác.
+
 ## Lệnh khởi động chung cho Claude, Codex và Gemini
 
 Bạn là một trong ba AI của FarmJob. Đọc toàn bộ file này và hướng dẫn của repo trước khi làm. Xác định vai trò của mình, kiểm tra GitHub Issues, PR đang mở, nhánh và commit mới nhất. Tìm việc đang dở cần tiếp quản trước khi tạo việc mới. Chỉ báo cáo AI nào đang hoạt động khi có bằng chứng. Nếu không gọi được AI khác, ghi yêu cầu review và tiếp tục phần độc lập trong phạm vi được giao.
@@ -54,6 +56,7 @@ File đang sửa / thay đổi chưa push:
 Đã xong / tiêu chí còn thiếu:
 Lệnh test / kết quả / môi trường / link CI:
 Lỗi tái hiện / phụ thuộc / quyền còn thiếu:
+Dọn tệp tạm (đã tạo / đã dọn / còn lại / trạng thái):
 Bước tiếp theo cụ thể:
 ```
 
