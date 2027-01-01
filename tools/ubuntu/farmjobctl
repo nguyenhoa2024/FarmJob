@@ -16,17 +16,24 @@ fail() { printf 'farmjobctl: %s\n' "$*" >&2; exit 1; }
 [[ $EUID != 0 ]] || fail "run without sudo"
 [[ $home == "$main"/* && $(realpath -e -- "$home") == "$home" && -O $home ]] || fail "data root must be a real directory inside $main"
 export PATH=$main/.farmjob/cache/node/bin:$PATH npm_config_cache=$main/.farmjob/cache/npm npm_config_update_notifier=false
-releases=$home/build/releases current=$home/build/current previous=$home/build/previous
-if [[ -f $home/config/backend.env ]]; then set -a; . "$home/config/backend.env"; set +a; fi
-export DB_PATH=${DB_PATH:-$home/data/devices.db} BACKUP_DIR=${BACKUP_DIR:-$home/backups}
+releases=$home/build/releases
+# "state" is the only thing that is switched. It names a directory holding both links, so current and previous always change together.
+state=$home/build/state current=$home/build/state/current previous=$home/build/state/previous
 
-# Every directory below the data root must be real, ours and inside it. Symlinks are only allowed for current and previous.
+# Every directory below the data root must be real, ours and inside it. The only symlinks are the release pointers.
 for d in build build/releases config data backups; do
   p=$home/$d; [[ ! -L $p ]] || fail "$d is a symlink"
   [[ ! -e $p || ( -d $p && -O $p ) ]] || fail "check ownership of $d"
 done
+conf=$home/config/backend.env
+if [[ -e $conf || -L $conf ]]; then
+  [[ -f $conf && ! -L $conf && -O $conf ]] || fail "backend.env must be a regular file you own"
+  set -a; . "$conf"; set +a
+fi
+export DB_PATH=${DB_PATH:-$home/data/devices.db} BACKUP_DIR=${BACKUP_DIR:-$home/backups}
 release_dir() { # prints the release path after checking that it is a real directory in releases/
-  local p=$releases/$1; [[ $1 =~ ^[0-9a-f]{12}$ && -d $p && ! -L $p && -O $p && -f $p/COMMIT ]] || fail "no valid release $1"; printf '%s' "$p"
+  local p=$releases/$1; [[ $1 =~ ^[0-9a-f]{12}$ && -d $p && ! -L $p && -O $p && -f $p/COMMIT ]] || fail "no valid release $1"
+  [[ -z $(find "$p" -xdev -name node_modules -prune -o -type l -print -quit) ]] || fail "release $1 contains a symlink"; printf '%s' "$p"
 }
 linked() { [[ -L $1 ]] || return 0; basename "$(readlink "$1")"; }
 # Deletes a build directory made by this process: same inode, same filesystem, only our files, links not followed.
@@ -37,7 +44,15 @@ remove_build() {
   find "$p" -xdev -depth -delete
 }
 migrations_of() { (cd "$1/backend/migrations" && sha256sum -- *.sql); }
-point() { ln -s -- "$2" "$1.new.$$" && mv -T -- "$1.new.$$" "$1"; } # atomic switch
+switch() { # switch <current> [previous]: one atomic rename changes both
+  local new old= l; new=$(mktemp -d "$home/build/.state-XXXXXX"); [[ ! -L $state ]] || old=$(readlink "$state")
+  ln -s -- "$releases/$1" "$new/current"; [[ -z ${2:-} ]] || ln -s -- "$releases/$2" "$new/previous"
+  ln -s -- "$(basename "$new")" "$new/.link"; mv -T -- "$new/.link" "$state"
+  if [[ $old =~ ^\.state-[A-Za-z0-9]{6}$ && -d $home/build/$old && ! -L $home/build/$old ]]; then
+    for l in current previous; do [[ ! -L $home/build/$old/$l ]] || rm -- "$home/build/$old/$l"; done
+    rmdir -- "$home/build/$old" || echo "kept $home/build/$old: it holds other files" >&2
+  fi
+}
 cli() { (cd "$current/backend" && node src/cli.ts "$@"); }
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
 backup() {
@@ -50,14 +65,15 @@ release)
   sha=$(git -C "$repo" rev-parse --verify "${2:-HEAD}^{commit}"); name=${sha:0:12}
   [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
   mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")
-  ino=$(stat -c %i -- "$work"); trap 'remove_build "$work" "$ino"' EXIT
+  ino=$(stat -c %i -- "$work") out='' out_ino=''
+  trap 'remove_build "$work" "$ino"; [[ ! -d $out ]] || remove_build "$out" "$out_ino"' EXIT
   git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml tools/ubuntu | tar -x -C "$work"
   (cd "$work/backend" && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >/dev/null)
   (cd "$work/frontend" && npm ci --no-audit --no-fund >/dev/null && npm run -s build >/dev/null)
   [[ -s $work/frontend/dist/index.html ]] || fail "frontend build produced no index.html"
-  out=$(mktemp -d "$releases/.build-XXXXXX"); mv -- "$work/backend" "$work/docs" "$work/tools" "$out/"; mv -- "$work/frontend/dist" "$out/web"
+  out=$(mktemp -d "$releases/.build-XXXXXX"); out_ino=$(stat -c %i -- "$out"); mv -- "$work/backend" "$work/docs" "$work/tools" "$out/"; mv -- "$work/frontend/dist" "$out/web"
   echo "$sha" >"$out/COMMIT"; chmod -R go-rwx "$out"
-  mv -T -- "$out" "$releases/$name"; echo "$name" ;;
+  mv -T --no-clobber -- "$out" "$releases/$name" || true; [[ ! -d $out ]] || fail "$name was published by another run"; echo "$name" ;;
 activate)
   to=$(release_dir "${2:?release name}"); old=$(linked "$current")
   [[ $old != "$2" ]] || { echo "$2 is already active"; exit 0; }
@@ -65,8 +81,7 @@ activate)
     saved=$(backup) && [[ -s $saved ]] || fail "backup failed; still on $old"
     echo "backup: $saved"
   fi
-  # current moves first: if this is interrupted, previous still names a usable older release
-  point "$current" "$to"; [[ -z $old ]] || point "$previous" "$releases/$old"
+  switch "$2" "$old"
   echo "active: $2. Restart the FarmJob process to use it." ;;
 rollback)
   from=$(linked "$current") back=$(linked "$previous"); [[ -n $back && $back != "$from" ]] || fail "no previous release"
@@ -74,7 +89,7 @@ rollback)
   if [[ $(migrations_of "$to") != $(migrations_of "$(release_dir "$from")") && ${2:-} != --database-restored ]]; then
     fail "$back uses different migrations and would refuse the current database. Nothing was changed. Restore the backup made by activate (farmjobctl restore <file>), set DB_PATH, then run: farmjobctl rollback --database-restored"
   fi
-  point "$current" "$to"; point "$previous" "$releases/$from"; echo "active: $back. Restart the FarmJob process." ;;
+  switch "$back" "$from"; echo "active: $back. Restart the FarmJob process." ;;
 backup) backup ;;
 restore)
   src=$(realpath -e -- "${2:?backup file}"); out=$(dirname "$DB_PATH")/restored-$(stamp).db

@@ -3,6 +3,6 @@ Description=FarmJob verified database backup
 
 [Service]
 Type=oneshot
-ExecStart=%h/QuanLyPort/FarmJob/.farmjob/build/current/tools/ubuntu/farmjobctl backup
+ExecStart=%h/QuanLyPort/FarmJob/.farmjob/build/state/current/tools/ubuntu/farmjobctl backup
 UMask=0077
 Nice=10

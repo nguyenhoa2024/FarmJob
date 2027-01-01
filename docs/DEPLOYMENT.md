@@ -20,7 +20,7 @@ Sửa `.farmjob/config/backend.env`. Dùng đường dẫn tuyệt đối:
 | `DB_PATH` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db` |
 | `BACKUP_DIR` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/backups` |
 | `COORDINATOR_DB_PATH` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/coordinator.db` |
-| `STATIC_DIR` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/build/current/web` |
+| `STATIC_DIR` | `/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/build/state/current/web` |
 | `COOKIE_SECURE` | `true` khi truy cập qua HTTPS. Để `true` mà dùng HTTP thì không đăng nhập được |
 | `TRUST_PROXY` | IP của reverse proxy, ví dụ `127.0.0.1`. Để trống nếu không có proxy |
 | `DEVICES_ENABLED` | `false`. Chỉ bật khi cần module thiết bị |
@@ -35,7 +35,7 @@ tools/ubuntu/farmjobctl activate <tên-bản>
 Tạo tài khoản quản trị đầu tiên. Mật khẩu đi qua stdin nên không nằm trong lịch sử lệnh:
 
 ```bash
-cd .farmjob/build/current/backend
+cd .farmjob/build/state/current/backend
 export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
 read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin; unset P
 ```

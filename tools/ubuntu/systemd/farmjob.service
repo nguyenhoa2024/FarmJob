@@ -5,7 +5,7 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
-WorkingDirectory=%h/QuanLyPort/FarmJob/.farmjob/build/current/backend
+WorkingDirectory=%h/QuanLyPort/FarmJob/.farmjob/build/state/current/backend
 EnvironmentFile=%h/QuanLyPort/FarmJob/.farmjob/config/backend.env
 ExecStart=%h/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/main.ts
 Restart=on-failure
