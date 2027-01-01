@@ -1,0 +1,6 @@
+# Chỉ vùng tạm của FarmJob trong từng worktree
+/.farmjob-tmp/
+# Cấu hình riêng, giữ mẫu không có bí mật
+.env
+.env.*
+!.env.example

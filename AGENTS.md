@@ -26,3 +26,15 @@ Claude, Codex và Gemini phải đọc [prompt dự án](PROMPT_FARMJOB_PLATFORM
 ## Điều kiện hoàn tất
 
 Chỉ ghi DONE khi mọi tiêu chí của ticket đều đạt, kiểm thử bắt buộc có kết quả thực, reviewer độc lập đã xác nhận đúng SHA, không còn P0/P1 và trạng thái dọn dẹp là CLEAN. Báo rõ ticket đã đạt trên tổng số, SHA, test, review, số tệp tạm còn lại và blocker. Chỉ công bố 100% khi đối soát đủ toàn bộ phạm vi đã giao.
+
+## Quy trình theo nhiệm vụ
+
+Codex phụ trách backend và client đồng bộ theo phân công trong prompt. Cả ba AI dùng cùng quy tắc. Mở đúng SKILL.md dưới đây nếu môi trường không tự nhận. Đọc [vận hành](docs/OPERATIONS.md) và [nghiệm thu](docs/ACCEPTANCE.md) khi áp dụng. Các file là hướng dẫn, không tự khởi chạy tiến trình.
+
+- [farmjob-coordinator](.agents/skills/farmjob-coordinator/SKILL.md) — Phân công khi bắt đầu đợt việc hoặc có ticket bị chặn.
+- [farmjob-task-manager](.agents/skills/farmjob-task-manager/SKILL.md) — Nhận hoặc chuyển trạng thái ticket.
+- [farmjob-quota-handoff](.agents/skills/farmjob-quota-handoff/SKILL.md) — Bàn giao khi sắp hết quota hoặc mất phiên.
+- [farmjob-context-recovery](.agents/skills/farmjob-context-recovery/SKILL.md) — Khôi phục sau rút gọn hội thoại hoặc reboot.
+- [farmjob-cross-review](.agents/skills/farmjob-cross-review/SKILL.md) — Review độc lập trước nghiệm thu.
+- [farmjob-safe-cleanup](.agents/skills/farmjob-safe-cleanup/SKILL.md) — Dọn dữ liệu tạm của phiên sau test hoặc khi bàn giao.
+- [farmjob-final-verification](.agents/skills/farmjob-final-verification/SKILL.md) — Xác nhận ticket hoặc mốc dự án.

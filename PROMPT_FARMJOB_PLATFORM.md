@@ -1,6 +1,12 @@
-# PROMPT — FarmJob Central Platform đồng bộ TIPA iOS
+# FarmJob V2 — Prompt triển khai và nghiệm thu cho Claude, Codex và Gemini
 
 **Bắt buộc đọc [AGENTS.md](AGENTS.md) trước khi bắt đầu hoặc tiếp quản.** Tự tiếp tục từng mốc trong phạm vi được giao. Chỉ nghiệm thu khi đủ bằng chứng kỹ thuật và đã xác minh không còn tệp tạm của phiên. Cấm dọn dự án khác.
+
+## Bắt đầu trong một phiên mới
+
+1. Đọc [trạng thái và thứ tự ưu tiên](docs/PROJECT_STATE.md), [lộ trình](docs/ROADMAP.md) và [quy trình Ubuntu](docs/OPERATIONS.md). Đối chiếu với Git, ticket và lần CI gần nhất. Chỉ đọc phần nguồn liên quan tới ticket. Khi đổi phiên, dùng checkpoint thay cho toàn bộ lịch sử chat.
+2. Áp dụng [hướng dẫn theo nhiệm vụ](AGENTS.md#quy-trình-theo-nhiệm-vụ). Mỗi AI giữ tối đa một ticket triển khai tại một thời điểm. Không để hai AI cùng làm một bản sửa. Sau khi bàn giao review, nhận việc độc lập tiếp theo.
+3. Các ngưỡng trong V2 là mục tiêu ban đầu. Chỉ công bố số liệu đo được. Bộ điều phối, giám sát, tự khởi động và CI mô tả dưới đây là yêu cầu triển khai, chưa được kích hoạt bằng tài liệu.
 
 ## Lệnh khởi động chung cho Claude, Codex và Gemini
 
@@ -32,16 +38,16 @@ Trong lúc chờ FJ-01, Codex khảo sát vòng đời iOS và khả năng chạ
 ### Cách phối hợp qua GitHub
 
 1. Dùng một Issue cho mỗi ID khi có quyền. Tìm theo ID trước khi tạo. Nếu Issues không khả dụng, dùng một file theo mẫu bên dưới tại docs/tasks/<ID>.md trên nhánh phối hợp chung. Chọn một nơi làm bản ghi chính và liên kết từ PR.
-2. Ghi người làm, reviewer, phạm vi file, nhánh, hạn giữ việc UTC và tiêu chí nghiệm thu. Cập nhật rồi đọc lại trước khi sửa. Nếu hai AI cùng nhận, ưu tiên lượt nhận hợp lệ đầu tiên trên GitHub. AI còn lại chuyển việc. Khi chỉ có quyền đọc, báo rõ checkpoint chỉ ở local.
+2. Chỉ nhận việc theo quy tắc khóa trong [quy trình Ubuntu](docs/OPERATIONS.md). Issue lưu tiến độ. Việc ghi bình luận rồi đọc lại không bảo đảm độc quyền. Khi chưa có bộ khóa, chỉ một điều phối viên phân công từng ID trên danh sách chung.
 3. Dùng nhánh riêng theo mẫu task/FJ-02-codex và worktree riêng nếu dùng chung máy. Mỗi file dùng chung có một người sửa tại một thời điểm. Đề xuất thay đổi schema qua người phụ trách hợp đồng, cập nhật fixture và test tương thích cùng đợt.
 4. Mỗi mốc chạy được, lưu commit nhỏ và cập nhật checkpoint. Khi được phép push, đưa nhánh công việc lên GitHub để máy khác tiếp quản. Không force-push, ghi đè thay đổi dở hoặc commit dữ liệu thật. Không tự merge main, phát hành TIPA hay restart production.
 
 ### Khi hết quota tuần, giới hạn tạm thời hoặc mất phiên
 
-- Khi nhận việc, đặt hạn giữ việc mặc định 60 phút. Gia hạn khi cập nhật tiến độ, mặc định mỗi 30 phút trong lúc hoạt động. Với test dài, ghi run ID và thời hạn dự kiến trước khi chạy. Hạn này dùng để phối hợp, độc lập với hạn mức nhà cung cấp.
+- Khi nhận việc, đặt hạn giữ việc mặc định 60 phút. Gia hạn khi cập nhật tiến độ, mặc định mỗi 15 phút trong lúc hoạt động. Với test dài, ghi run ID và thời hạn dự kiến trước khi chạy. Hạn này dùng để phối hợp, độc lập với hạn mức nhà cung cấp.
 - Khi thấy cảnh báo sắp hết quota, ưu tiên lưu checkpoint trước tác vụ dài. Khi bị giới hạn, ghi HANDOFF và thời điểm reset nếu công cụ có thông báo, nếu chưa biết ghi UNKNOWN. Không suy đoán lịch reset, không đổi tài khoản để né giới hạn.
 - Nếu AI ngắt đột ngột, AI còn hoạt động kiểm tra Issue, PR, commit, CI và worktree có thể truy cập. Khi có HANDOFF rõ ràng, tiếp quản ngay. Nếu chỉ im lặng, chờ hết hạn giữ việc và kiểm tra không có cập nhật mới trước khi nhận. Trong lúc chờ, xử lý ticket khác.
-- Người tiếp quản ghi tên và hạn mới, đọc lại xác nhận, tạo nhánh kế tiếp từ SHA đã chia sẻ, chạy lại test gần nhất rồi tiếp tục bước còn thiếu. Nếu commit chỉ nằm trên máy không truy cập được, ghi rõ phần chưa lấy được. Khi AI cũ quay lại, đọc trạng thái mới trước khi sửa, bàn giao diff còn sót cho chủ hiện tại.
+- Người tiếp quản lấy quyền sở hữu mới theo quy trình khóa, xác minh mã phiên và thế hệ khóa, tạo nhánh kế tiếp từ SHA đã chia sẻ, chạy lại test gần nhất rồi tiếp tục bước còn thiếu. Nếu commit chỉ nằm trên máy không truy cập được, ghi rõ phần chưa lấy được. Khi AI cũ quay lại, đọc trạng thái mới trước khi sửa, bàn giao diff còn sót cho chủ hiện tại.
 - Còn hai AI thì một người triển khai và người kia review. Nếu cả hai đã sửa cùng phần, chờ người độc lập kiểm tra. Còn một AI thì tiếp tục code, test và tự kiểm tra diff, đánh dấu WAITING_REVIEW. Khi cả ba hết quota, tiếp tục từ checkpoint khi một phiên khả dụng trở lại. Prompt không tự khởi chạy phiên khác.
 - Nếu thiếu quyền, dữ liệu hoặc thiết bị, ghi BLOCKED kèm điều kiện mở khóa, chuyển sang phần độc lập. Không coi mock là bằng chứng tích hợp thật.
 
@@ -49,7 +55,7 @@ Trong lúc chờ FJ-01, Codex khảo sát vòng đời iOS và khả năng chạ
 
 ```text
 ID / trạng thái / ưu tiên:
-Người làm / reviewer / người thay:
+Người làm / reviewer / người thay / session_id / generation:
 Cập nhật UTC / giữ việc đến UTC / quota reset nếu biết:
 Repo / nhánh / base SHA / SHA mới nhất đã chia sẻ / PR:
 File đang sửa / thay đổi chưa push:
@@ -65,7 +71,7 @@ Bước tiếp theo cụ thể:
 - Tác giả tự kiểm tra diff, chạy test liên quan và gửi SHA cần review. Reviewer đọc diff so với base, kiểm tra tiêu chí nghiệm thu và chạy lại tình huống quan trọng. Ghi mức độ, file và dòng, cách tái hiện, kết quả mong đợi và thực tế.
 - P0 gồm lộ dữ liệu, sai quyền hoặc mất dữ liệu. P1 gồm sai chức năng chính, ghi trùng hoặc mất đồng bộ. P2 gồm lỗi nhỏ có thể theo dõi riêng. P0 và P1 chặn nghiệm thu. Tác giả hoặc người tiếp quản sửa, thêm regression test rồi yêu cầu review lại trên SHA mới.
 - Claude tổng hợp kết quả cuối khi khả dụng. Nếu Claude trực tiếp sửa code, AI độc lập phải review phần đó. Khi Claude vắng, reviewer độc lập còn lại có thể chốt. Không tự phê duyệt, không ghi tên AI chưa thực sự review.
-- Chỉ ghi DONE khi đủ bằng chứng theo tiêu chí ticket, có review độc lập cho bản cuối và không còn P0/P1. Báo cáo riêng PASS, FAIL, NOT_RUN, MOCK_ONLY, BLOCKED và WAITING_REVIEW. Nêu commit, PR, giới hạn kiểm thử và việc tiếp theo.
+- Chỉ ghi DONE khi đủ bằng chứng theo tiêu chí ticket, có review độc lập cho bản cuối và không còn P0/P1, dọn dẹp đạt CLEAN. Báo cáo riêng PASS, FAIL, NOT_RUN, MOCK_ONLY, BLOCKED và WAITING_REVIEW. Nêu commit, PR, giới hạn kiểm thử và việc tiếp theo.
 
 ## Tích hợp FarmKit hiện có
 
@@ -79,6 +85,8 @@ Giữ ứng dụng iOS hiện tại. Ưu tiên hoàn thành một luồng có th
 - FarmJob chứa đặc tả. Nếu thiếu source ứng dụng hoặc tài liệu API trong môi trường triển khai, ghi rõ phần chưa xác minh và dùng fixture tổng hợp. Không tự đẩy thay đổi sang repo ứng dụng hoặc phát hành bản mới.
 
 ### Hợp đồng đồng bộ đề xuất
+
+Dùng /api/v1 cho API mới. Nếu phát hiện route cũ đã triển khai, giữ tương thích và thêm contract test trước khi đưa alias vào sử dụng. Xem [kiến trúc](docs/ARCHITECTURE.md) và [điều kiện nghiệm thu](docs/ACCEPTANCE.md).
 
 1. Thiết bị tạo ID cài đặt ngẫu nhiên. Ghép nối bằng mã một lần có hạn, chờ duyệt, lưu khóa riêng của FarmJob trong Keychain. Server xác định thiết bị từ danh tính đã xác thực, kiểm tra quyền trên từng UID và Page. Thu hồi máy phải chặn cả kết nối đang mở.
 2. Gửi HTTPS từ iOS lên server. Dashboard nhận SSE hoặc WebSocket từ server. Khi iOS tạm ngưng ứng dụng, hiển thị thời điểm liên lạc cuối và trạng thái STALE. Không suy ra tài khoản DIE từ việc thiếu heartbeat. Khi trở lại foreground, gửi lại phần chưa xác nhận.
@@ -123,7 +131,7 @@ Hệ thống hiện có các nguồn job như:
 - `nhiemvucheo`
 - Các server job khác sẽ tích hợp qua adapter trong tương lai
 
-Mục tiêu là tạo một nền tảng trung tâm để quản lý thiết bị, account UID, Page UID, credential, job, log farm, trạng thái LIVE/DIE và thống kê realtime.
+Mục tiêu là tạo một nền tảng trung tâm để quản lý thiết bị, account UID, Page UID, trạng thái cấp quyền, job, log farm, trạng thái LIVE/DIE và thống kê realtime.
 
 ---
 
@@ -135,7 +143,7 @@ Mục tiêu là tạo một nền tảng trung tâm để quản lý thiết b�
 4. Chỉ dùng cho account, Page, thiết bị và dữ liệu mà người vận hành có quyền quản lý.
 5. Không bypass checkpoint, 2FA, captcha, rate limit, giới hạn nền tảng hoặc cơ chế bảo mật.
 6. Không xây dựng chức năng spam, chiếm quyền, đánh cắp credential hoặc thao tác trái phép.
-7. Cookie, token, refresh token và secret phải được mã hóa khi lưu; không được ghi vào log.
+7. Bảo vệ bí mật đăng nhập FarmJob bằng kho khóa phù hợp. Không lưu phiên Facebook. Không ghi bí mật vào log.
 8. Không hard-code secret trong source, frontend hoặc Git.
 9. Mọi thao tác nhạy cảm phải có RBAC và audit log.
 10. Không tự merge production, restart production hoặc xóa dữ liệu nếu chưa có yêu cầu rõ ràng.
@@ -155,7 +163,7 @@ Trước khi triển khai, hãy kiểm tra:
 - Database và schema hiện có.
 - Cách TIPA đăng ký thiết bị.
 - Cách TIPA nhận job và báo kết quả.
-- Các loại UID, Page UID, cookie và token.
+- Định dạng UID, Page UID và metadata cấp quyền được phép.
 - Cơ chế retry, timeout, rate limit.
 - Log hiện tại.
 - Các API có nguy cơ làm lộ credential.
@@ -317,8 +325,7 @@ Các trường chính:
 - trạng thái: `LIVE`, `DIE`, `CHECKPOINT`, `LOCKED`, `UNKNOWN`, `DISABLED`.
 - device hiện tại.
 - server job hiện tại.
-- cookie status.
-- token status.
+- Trạng thái cấp quyền, nguồn xác nhận và hạn dùng nếu có.
 - lần kiểm tra cuối.
 - ghi chú.
 - created/updated time.
@@ -333,18 +340,17 @@ Chức năng:
 - Lọc LIVE/DIE/UNKNOWN.
 - Phát hiện UID trùng.
 - Lịch sử thay đổi.
-- Mask credential khi hiển thị.
-- Xác nhận trước khi revoke/xóa credential.
+- Chỉ hiển thị metadata theo Phase 6. Xác nhận trước khi thu hồi quyền FarmJob.
 
 API tối thiểu:
 
-- `GET /api/accounts`
-- `POST /api/accounts`
-- `PATCH /api/accounts/:id`
-- `DELETE /api/accounts/:id`
-- `POST /api/accounts/import`
-- `GET /api/accounts/export`
-- `POST /api/accounts/:id/sync`
+- `GET /api/v1/accounts`
+- `POST /api/v1/accounts`
+- `PATCH /api/v1/accounts/:id`
+- `DELETE /api/v1/accounts/:id`
+- `POST /api/v1/accounts/import`
+- `GET /api/v1/accounts/export`
+- `POST /api/v1/accounts/:id/sync`
 
 ---
 
@@ -356,7 +362,7 @@ Quản lý:
 - Page name.
 - Page status.
 - Account quản lý Page.
-- Token status.
+- Trạng thái cấp quyền Page.
 - Last check.
 - Job liên quan.
 - Ghi chú.
@@ -372,11 +378,11 @@ Yêu cầu:
 
 API:
 
-- `GET /api/pages`
-- `POST /api/pages`
-- `PATCH /api/pages/:id`
-- `POST /api/pages/:id/check`
-- `POST /api/pages/:id/sync`
+- `GET /api/v1/pages`
+- `POST /api/v1/pages`
+- `PATCH /api/v1/pages/:id`
+- `POST /api/v1/pages/:id/check`
+- `POST /api/v1/pages/:id/sync`
 
 ---
 
@@ -384,8 +390,8 @@ API:
 
 Chỉ đồng bộ trạng thái VALID, EXPIRED, REVOKED hoặc UNKNOWN, thời điểm kiểm tra và hạn dùng nếu nguồn hợp lệ cung cấp. Không thu thập, nhập, xuất, lưu hay phân phối cookie hoặc token Facebook. Khi hết hạn, hướng dẫn chủ tài khoản cấp quyền lại qua luồng chính thức. Tách thông tin đăng nhập FarmJob khỏi thông tin bên thứ ba.
 
-- GET /api/accounts/:id/authorization-status chỉ trả metadata theo quyền.
-- POST /api/devices/:id/revoke thu hồi quyền truy cập FarmJob của thiết bị và ghi audit log.
+- GET /api/v1/accounts/:id/authorization-status chỉ trả metadata theo quyền.
+- POST /api/v1/devices/:id/revoke thu hồi quyền truy cập FarmJob của thiết bị và ghi audit log.
 - Kiểm thử bằng chuỗi giả đánh dấu. Xác nhận chuỗi không có trong DB, hàng đợi, bản xuất, log proxy, báo cáo lỗi hoặc dashboard.
 
 ---
@@ -422,15 +428,17 @@ Yêu cầu:
 
 API:
 
-- `POST /api/accounts/check`
-- `POST /api/accounts/check-batch`
-- `GET /api/accounts/:id/status`
-- `GET /api/accounts/check-history`
-- `GET /api/accounts/export?status=LIVE`
+- `POST /api/v1/accounts/check`
+- `POST /api/v1/accounts/check-batch`
+- `GET /api/v1/accounts/:id/status`
+- `GET /api/v1/accounts/check-history`
+- `GET /api/v1/accounts/export?status=LIVE`
 
 ---
 
 ## Phase 8 — Job Orchestrator
+
+Chỉ áp dụng cho tác vụ nội bộ. Ánh xạ started và running sang RUNNING, success sang SUCCESS, failed sang FAILED, skipped sang SKIPPED. Không cho sự kiện đến muộn mở lại trạng thái cuối. Tách số lần thử khỏi kết quả cuối cùng.
 
 Vòng đời job:
 
@@ -441,6 +449,7 @@ Vòng đời job:
 - `SUCCESS`
 - `FAILED`
 - `RETRYING`
+- `SKIPPED` (bỏ qua có mã lý do, không tính thành công và không tự thử lại)
 - `CANCELLED`
 - `EXPIRED`
 
@@ -475,13 +484,13 @@ Bắt buộc:
 
 API:
 
-- `GET /api/jobs`
-- `POST /api/jobs`
-- `POST /api/jobs/:id/claim`
-- `POST /api/jobs/:id/start`
-- `POST /api/jobs/:id/report`
-- `POST /api/jobs/:id/cancel`
-- `POST /api/jobs/:id/retry`
+- `GET /api/v1/jobs`
+- `POST /api/v1/jobs`
+- `POST /api/v1/jobs/:id/claim`
+- `POST /api/v1/jobs/:id/start`
+- `POST /api/v1/jobs/:id/report`
+- `POST /api/v1/jobs/:id/cancel`
+- `POST /api/v1/jobs/:id/retry`
 
 ---
 
@@ -523,9 +532,9 @@ Giao diện log:
 
 API:
 
-- `GET /api/farm-logs`
-- `GET /api/farm-logs/:id`
-- `GET /api/farm-logs/export`
+- `GET /api/v1/farm-logs`
+- `GET /api/v1/farm-logs/:id`
+- `GET /api/v1/farm-logs/export`
 
 ---
 
@@ -561,12 +570,12 @@ Chức năng:
 
 API:
 
-- `POST /api/devices/register`
-- `GET /api/devices`
-- `POST /api/devices/:id/approve`
-- `POST /api/devices/:id/revoke`
-- `POST /api/devices/:id/heartbeat`
-- `POST /api/devices/:id/sync`
+- `POST /api/v1/devices/register`
+- `GET /api/v1/devices`
+- `POST /api/v1/devices/:id/approve`
+- `POST /api/v1/devices/:id/revoke`
+- `POST /api/v1/devices/:id/heartbeat`
+- `POST /api/v1/devices/:id/sync`
 
 ---
 
@@ -578,7 +587,7 @@ Menu:
 2. Devices
 3. Accounts
 4. Pages
-5. Credentials
+5. Authorization Status
 6. Jobs
 7. Live/Die Check
 8. Farm Logs
@@ -599,7 +608,7 @@ Dashboard hiển thị:
 - Success rate.
 - Lỗi theo server.
 - Biểu đồ theo giờ/ngày.
-- Credential sắp hết hạn.
+- Quyền sắp hết hạn.
 - Device mất heartbeat.
 - Rate limit alert.
 - Server health.
@@ -615,7 +624,7 @@ UI/UX:
 - Toast lỗi/thành công.
 - WebSocket hoặc SSE.
 - Không reload toàn trang khi realtime update.
-- Credential luôn được mask.
+- Chỉ hiển thị trạng thái và thời hạn cấp quyền.
 
 ---
 
@@ -676,7 +685,7 @@ Không được báo hoàn thành chỉ vì frontend build thành công. Phải 
 - Farm log hiển thị trên website.
 - UID check trả trạng thái đúng.
 - Device offline/online cập nhật đúng.
-- Hai adapter cũ vẫn hoạt động.
+- Hai adapter đọc trạng thái được kiểm chứng trên nguồn được phép. Nếu chỉ có fixture, ghi MOCK_ONLY.
 - Token/cookie không xuất hiện trong log.
 - Job không chạy trùng.
 
