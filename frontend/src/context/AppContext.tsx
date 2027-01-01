@@ -48,9 +48,10 @@ export interface AppContextValue {
   route: ParsedRoute;
   navigate: (to: string, opts?: { replace?: boolean }) => void;
 
-  // Auth
+  // Auth & Modules
   authReady: boolean;
   session: Session | null;
+  devicesEnabled: boolean;
   sessionExpiredNotice: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -84,7 +85,8 @@ export interface AppContextValue {
   sseState: SseConnectionState;
   reconnectSse: () => void;
   subscribeSseBatch: (listener: (patch: SseBatchPatch) => void) => () => void;
-  subscribeSseReconnect: (listener: () => void) => () => void;
+  /** `poll`: no new connection, only the periodic refresh while the stream is down. */
+  subscribeSseReconnect: (listener: (poll: boolean) => void) => () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -117,7 +119,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
   const sseRef = useRef<SseClient | null>(null);
   const batchListenersRef = useRef(new Set<(patch: SseBatchPatch) => void>());
-  const reconnectListenersRef = useRef(new Set<() => void>());
+  const reconnectListenersRef = useRef(new Set<(poll: boolean) => void>());
+
+  const devicesEnabled = Boolean(session?.modules?.devices);
 
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
     const clean = to.startsWith('#') ? to.slice(1) : to;
@@ -209,6 +213,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [authReady, session, route.path, route.fullRoute, route.query, navigate]);
 
+  // Redirect device-module routes to Overview when Session.modules.devices === false
+  useEffect(() => {
+    if (!authReady || !session) return;
+    if (!devicesEnabled) {
+      const isDevRoute =
+        route.path === '/devices' ||
+        route.path.startsWith('/devices/') ||
+        route.path === '/enrollment-codes';
+      if (isDevRoute) {
+        navigate('/overview', { replace: true });
+      }
+    }
+  }, [authReady, session, devicesEnabled, route.path, navigate]);
+
   // SSE lifecycle tied to active session
   useEffect(() => {
     if (!session) {
@@ -217,6 +235,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSseState('disconnected');
       return;
     }
+
+    const triggerActiveRefetch = (poll: boolean) => {
+      for (const fn of reconnectListenersRef.current) {
+        fn(poll);
+      }
+    };
 
     const client = new SseClient({
       url: '/api/v1/stream',
@@ -229,20 +253,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
           fn(patch);
         }
       },
-      onReconnected: () => {
-        for (const fn of reconnectListenersRef.current) {
-          fn();
-        }
-      },
+      onReconnected: () => triggerActiveRefetch(false),
+      onFallbackPoll: () => triggerActiveRefetch(true),
+      onUnauthorized: handleUnauthorized,
       onStreamError: () => {
-        // Verify session is still valid & sync any role changes
         void apiClient
           .getMe(false)
           .then((fresh) => {
             setSession((prev) =>
               prev &&
               prev.user.role === fresh.user.role &&
-              prev.csrf_token === fresh.csrf_token
+              prev.csrf_token === fresh.csrf_token &&
+              Boolean(prev.modules?.devices) === Boolean(fresh.modules?.devices)
                 ? prev
                 : fresh,
             );
@@ -262,7 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sseRef.current = null;
       }
     };
-  }, [session?.user.id]);
+  }, [session?.user.id, handleUnauthorized]);
 
   // Language & Theme effects
   const setLang = useCallback((next: Language) => {
@@ -324,19 +346,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const nextSession = await apiClient.login(username, password);
       setSessionExpiredNotice(false);
       setSession(nextSession);
-      const nextRoute = sanitizeNextRoute(routeRef.current.query.get('next'));
-      navigate(nextRoute, { replace: true });
+      const rawNext = sanitizeNextRoute(routeRef.current.query.get('next'));
+      const devEnabled = Boolean(nextSession.modules?.devices);
+      const targetIsDevice =
+        rawNext === '/devices' ||
+        rawNext.startsWith('/devices?') ||
+        rawNext.startsWith('/devices/') ||
+        rawNext === '/enrollment-codes' ||
+        rawNext.startsWith('/enrollment-codes?');
+      navigate(!devEnabled && targetIsDevice ? '/overview' : rawNext, {
+        replace: true,
+      });
     },
     [navigate],
   );
-
-  const logout = useCallback(async () => {
-    sseRef.current?.stop();
-    await apiClient.logout();
-    setSession(null);
-    setSessionExpiredNotice(false);
-    navigate('/login', { replace: true });
-  }, [navigate]);
 
   const refreshSession = useCallback(async () => {
     const fresh = await apiClient.getMe(false);
@@ -359,6 +382,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [lang],
   );
+
+  const logout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } catch (err) {
+      // 401 means that the session is already over. Anything else: the server still has it, so stay signed in and say so.
+      if (!(err instanceof ApiError && err.status === 401)) {
+        pushToast({ kind: 'error', message: tError(err) });
+        return;
+      }
+    }
+    sseRef.current?.stop();
+    setSession(null);
+    setSessionExpiredNotice(false);
+    navigate('/login', { replace: true });
+  }, [navigate, pushToast, tError]);
 
   const fmtDateTime = useCallback(
     (iso: string | null | undefined) => formatDateTime(iso, lang),
@@ -391,7 +430,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const subscribeSseReconnect = useCallback((listener: () => void) => {
+  const subscribeSseReconnect = useCallback((listener: (poll: boolean) => void) => {
     reconnectListenersRef.current.add(listener);
     return () => {
       reconnectListenersRef.current.delete(listener);
@@ -404,6 +443,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       navigate,
       authReady,
       session,
+      devicesEnabled,
       sessionExpiredNotice,
       login,
       logout,
@@ -432,6 +472,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       navigate,
       authReady,
       session,
+      devicesEnabled,
       sessionExpiredNotice,
       login,
       logout,

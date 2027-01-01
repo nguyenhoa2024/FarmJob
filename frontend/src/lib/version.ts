@@ -39,6 +39,19 @@ export function formatDiskMb(mb: number | null | undefined): string {
   return `${Math.round(mb)} MB`;
 }
 
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+    return '—';
+  }
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(2)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
 export function clampPercent(val: number): number {
   if (!Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(100, val));

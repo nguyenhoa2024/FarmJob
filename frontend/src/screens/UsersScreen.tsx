@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canManageUsers } from '../lib/permissions.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { Role, User } from '../types/api.ts';
 import { Dialog } from '../components/Dialog.tsx';
 import {
@@ -12,9 +14,12 @@ import {
   INPUT_CLS,
   PANEL_CLS,
   SELECT_CLS,
+  Pagination,
   TableSkeleton,
 } from '../components/ui.tsx';
 import { IconPlus, IconRefresh } from '../components/icons.tsx';
+
+const PAGE_SIZE = 25;
 
 export function UsersScreen() {
   const {
@@ -24,14 +29,12 @@ export function UsersScreen() {
     tError,
     fmtDateTime,
     pushToast,
-    subscribeSseReconnect,
   } = useApp();
 
+  const isMobile = useIsMobileLayout();
   const allowed = canManageUsers(session?.user.role);
 
   const [users, setUsers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   // Create user modal
@@ -39,68 +42,69 @@ export function UsersScreen() {
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<Role>('operator');
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createErr, setCreateErr] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
 
   // Reset password modal
   const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [resetPassword, setResetPassword] = useState('');
-  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetValidationKey, setResetValidationKey] = useState<'password.tooShort' | null>(
+    null,
+  );
+  const [resetErr, setResetErr] = useState<unknown>(null);
   const [resetSaving, setResetSaving] = useState(false);
 
   // Disable user confirmation modal
   const [disableTarget, setDisableTarget] = useState<User | null>(null);
 
-  const loadUsers = useCallback(
-    async (silent = false) => {
-      if (!allowed) return;
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await apiClient.getUsers();
-        setUsers(res.items);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [allowed, tError],
+  const fetchUsers = useCallback((signal: AbortSignal) => apiClient.getUsers(signal), []);
+  const { loading, loadErr, reload } = useLiveLoad(
+    allowed,
+    fetchUsers,
+    (res) => setUsers(res.items),
+    (patch) => (patch.activities.some((a) => /^(user|auth)\./.test(a.action)) ? 1000 : null),
   );
 
-  useEffect(() => {
-    void loadUsers(false);
-  }, [loadUsers]);
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visible = users.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void loadUsers(true);
-    });
-  }, [subscribeSseReconnect, loadUsers]);
+  // passwords must not outlive their dialog
+  const closeCreate = () => {
+    setCreateOpen(false);
+    setNewPassword('');
+    setCreateErr(null);
+  };
+  const closeReset = () => {
+    setResetTarget(null);
+    setResetPassword('');
+    setResetValidationKey(null);
+    setResetErr(null);
+  };
 
   if (!allowed) {
     return (
-      <div className={PANEL_CLS}>
-        <EmptyState
-          title={t('common.forbiddenTitle')}
-          description={t('common.forbiddenDesc')}
-          action={
-            <Button onClick={() => navigate('/overview')}>
-              {t('common.backToOverview')}
-            </Button>
-          }
-        />
+      <div className="space-y-4">
+        <h1 className="text-lg font-semibold tracking-tight">{t('users.title')}</h1>
+        <div className={PANEL_CLS}>
+          <EmptyState
+            title={t('common.forbiddenTitle')}
+            description={t('common.forbiddenDesc')}
+            action={
+              <Button onClick={() => navigate('/overview')}>
+                {t('common.backToOverview')}
+              </Button>
+            }
+          />
+        </div>
       </div>
     );
   }
 
   const handleCreateUser = async (ev: FormEvent) => {
     ev.preventDefault();
-    setCreateError(null);
+    setCreateErr(null);
     setCreating(true);
     try {
       const created = await apiClient.createUser({
@@ -115,7 +119,7 @@ export function UsersScreen() {
       setNewRole('operator');
       pushToast({ kind: 'success', message: t('users.createdToast') });
     } catch (err) {
-      setCreateError(tError(err));
+      setCreateErr(err);
     } finally {
       setCreating(false);
     }
@@ -161,9 +165,10 @@ export function UsersScreen() {
   const handleResetPassword = async (ev: FormEvent) => {
     ev.preventDefault();
     if (!resetTarget) return;
-    setResetError(null);
+    setResetValidationKey(null);
+    setResetErr(null);
     if (resetPassword.length < 10) {
-      setResetError(t('password.tooShort'));
+      setResetValidationKey('password.tooShort');
       return;
     }
     setResetSaving(true);
@@ -176,53 +181,140 @@ export function UsersScreen() {
       setResetPassword('');
       pushToast({ kind: 'success', message: t('users.updatedToast') });
     } catch (err) {
-      setResetError(tError(err));
+      setResetErr(err);
     } finally {
       setResetSaving(false);
     }
   };
 
+  const resetErrorMsg = resetValidationKey
+    ? t(resetValidationKey)
+    : resetErr
+      ? tError(resetErr)
+      : null;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('users.title')}</h1>
-          <p className="text-xs text-[var(--fg-muted)]">{t('users.subtitle')}</p>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('users.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
             onClick={() => {
-              setCreateError(null);
+              setCreateErr(null);
               setCreateOpen(true);
             }}
           >
             <IconPlus width={14} height={14} />
             <span>{t('users.createBtn')}</span>
           </Button>
-          <Button onClick={() => void loadUsers(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
       </div>
 
-      {error ? (
+      {loadErr ? (
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadUsers(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 
       <div className={PANEL_CLS}>
         {loading && users.length === 0 ? (
-          <TableSkeleton rows={4} cols={5} />
+          <TableSkeleton rows={4} cols={isMobile ? 2 : 5} />
+        ) : isMobile ? (
+          /* Mobile List of Rows (< 768px) */
+          <div className="divide-y divide-[var(--border-subtle)]" data-testid="users-mobile-list">
+            {visible.map((u) => {
+              const isSelf = session?.user.id === u.id;
+              const busy = busyUserId === u.id;
+              return (
+                <div key={u.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-semibold text-[var(--fg-primary)] truncate">
+                        {u.username}
+                      </span>
+                      {isSelf ? (
+                        <Badge tone="accent">{t('users.youBadge')}</Badge>
+                      ) : null}
+                    </div>
+                    <Badge tone={u.disabled ? 'danger' : 'success'}>
+                      {u.disabled ? t('users.statusDisabled') : t('users.statusActive')}
+                    </Badge>
+                  </div>
+
+                  <div className="text-xs text-[var(--fg-muted)] space-y-0.5 tabular-nums">
+                    <div>
+                      {t('users.col.lastLogin')}:{' '}
+                      {u.last_login_at ? fmtDateTime(u.last_login_at) : t('common.never')}
+                    </div>
+                    <div>
+                      {t('users.col.createdAt')}: {fmtDateTime(u.created_at)}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      aria-label={`${t('users.col.role')} ${u.username}`}
+                      disabled={busy}
+                      value={u.role}
+                      onChange={(e) =>
+                        void handleRoleChange(u, e.target.value as Role)
+                      }
+                      className={SELECT_CLS}
+                    >
+                      <option value="admin">{t('role.admin')}</option>
+                      <option value="operator">{t('role.operator')}</option>
+                      <option value="viewer">{t('role.viewer')}</option>
+                    </select>
+
+                    <Button
+                      disabled={busy}
+                      onClick={() => {
+                        setResetTarget(u);
+                        setResetPassword('');
+                        setResetValidationKey(null);
+                        setResetErr(null);
+                      }}
+                    >
+                      {t('users.resetPasswordBtn')}
+                    </Button>
+
+                    {u.disabled ? (
+                      <Button
+                        disabled={busy}
+                        onClick={() => void handleToggleDisabled(u, false)}
+                      >
+                        {t('users.enableBtn')}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => setDisableTarget(u)}
+                      >
+                        {t('users.disableBtn')}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
+          /* Desktop Dense 13px Table (>= 768px) */
           <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] uppercase tracking-wider text-[var(--fg-muted)]">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
                     {t('users.col.username')}
@@ -245,7 +337,7 @@ export function UsersScreen() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {users.map((u) => {
+                {visible.map((u) => {
                   const isSelf = session?.user.id === u.id;
                   const busy = busyUserId === u.id;
                   return (
@@ -266,7 +358,7 @@ export function UsersScreen() {
                           onChange={(e) =>
                             void handleRoleChange(u, e.target.value as Role)
                           }
-                          className={`${SELECT_CLS} min-h-10 lg:min-h-7 text-xs`}
+                          className={SELECT_CLS}
                         >
                           <option value="admin">{t('role.admin')}</option>
                           <option value="operator">{t('role.operator')}</option>
@@ -296,7 +388,8 @@ export function UsersScreen() {
                             onClick={() => {
                               setResetTarget(u);
                               setResetPassword('');
-                              setResetError(null);
+                              setResetValidationKey(null);
+                              setResetErr(null);
                             }}
                           >
                             {t('users.resetPasswordBtn')}
@@ -328,6 +421,22 @@ export function UsersScreen() {
             </table>
           </div>
         )}
+        {users.length > PAGE_SIZE ? (
+          <Pagination
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            total={users.length}
+            summaryText={t('pagination.summary', {
+              from: (safePage - 1) * PAGE_SIZE + 1,
+              to: Math.min(users.length, safePage * PAGE_SIZE),
+              total: users.length,
+            })}
+            pageOfText={t('pagination.pageOf', { page: safePage, totalPages })}
+            prevLabel={t('pagination.prev')}
+            nextLabel={t('pagination.next')}
+            onPageChange={setPage}
+          />
+        ) : null}
       </div>
 
       {/* Create User Modal */}
@@ -336,22 +445,22 @@ export function UsersScreen() {
         title={t('users.createTitle')}
         closeLabel={t('common.close')}
         busy={creating}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
       >
         <form onSubmit={(e) => void handleCreateUser(e)} className="space-y-3">
-          {createError ? (
+          {createErr ? (
             <div
               role="alert"
-              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
             >
-              {createError}
+              {tError(createErr)}
             </div>
           ) : null}
 
           <div>
             <label
               htmlFor="new-user-username"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('users.usernameField')}
             </label>
@@ -366,7 +475,7 @@ export function UsersScreen() {
               onChange={(e) => setNewUsername(e.target.value)}
               className={INPUT_CLS}
             />
-            <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
+            <p className="mt-1 text-xs text-[var(--fg-muted)]">
               {t('users.usernameHint')}
             </p>
           </div>
@@ -374,7 +483,7 @@ export function UsersScreen() {
           <div>
             <label
               htmlFor="new-user-password"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('users.passwordField')}
             </label>
@@ -394,7 +503,7 @@ export function UsersScreen() {
           <div>
             <label
               htmlFor="new-user-role"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('users.roleField')}
             </label>
@@ -411,7 +520,7 @@ export function UsersScreen() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button disabled={creating} onClick={() => setCreateOpen(false)}>
+            <Button disabled={creating} onClick={closeCreate}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={creating}>
@@ -430,21 +539,21 @@ export function UsersScreen() {
         description={t('users.resetPasswordDesc')}
         closeLabel={t('common.close')}
         busy={resetSaving}
-        onClose={() => setResetTarget(null)}
+        onClose={closeReset}
       >
         <form onSubmit={(e) => void handleResetPassword(e)} className="space-y-3">
-          {resetError ? (
+          {resetErrorMsg ? (
             <div
               role="alert"
-              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2 text-xs text-[var(--status-err)]"
+              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
             >
-              {resetError}
+              {resetErrorMsg}
             </div>
           ) : null}
           <div>
             <label
               htmlFor="reset-user-pw"
-              className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
             >
               {t('users.newPasswordField')}
             </label>
@@ -461,7 +570,7 @@ export function UsersScreen() {
             />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button disabled={resetSaving} onClick={() => setResetTarget(null)}>
+            <Button disabled={resetSaving} onClick={closeReset}>
               {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" disabled={resetSaving}>

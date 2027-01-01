@@ -10,12 +10,22 @@ import { EnrollmentCodesScreen } from './screens/EnrollmentCodesScreen.tsx';
 import { AlertsScreen } from './screens/AlertsScreen.tsx';
 import { ActivityScreen } from './screens/ActivityScreen.tsx';
 import { SystemScreen } from './screens/SystemScreen.tsx';
+import { BackupsScreen } from './screens/BackupsScreen.tsx';
+import { ApiDocsScreen } from './screens/ApiDocsScreen.tsx';
 import { AiBoardScreen } from './screens/AiBoardScreen.tsx';
 import { UsersScreen } from './screens/UsersScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 
 function AppRouter() {
-  const { authReady, session, route, toasts, dismissToast, t } = useApp();
+  const {
+    authReady,
+    session,
+    devicesEnabled,
+    route,
+    toasts,
+    dismissToast,
+    t,
+  } = useApp();
 
   if (!authReady) {
     return (
@@ -40,19 +50,28 @@ function AppRouter() {
     if (route.path === '/overview') {
       screen = <OverviewScreen />;
     } else if (route.path === '/devices') {
-      screen = <DevicesScreen />;
+      screen = devicesEnabled ? <DevicesScreen /> : <OverviewScreen />;
     } else if (route.segments[0] === 'devices' && route.segments[1]) {
-      screen = (
-        <DeviceDetailScreen deviceId={decodeURIComponent(route.segments[1])} />
+      screen = devicesEnabled ? (
+        <DeviceDetailScreen
+          key={route.segments[1]} // another device is another page: no state is carried over
+          deviceId={decodeURIComponent(route.segments[1])}
+        />
+      ) : (
+        <OverviewScreen />
       );
     } else if (route.path === '/enrollment-codes') {
-      screen = <EnrollmentCodesScreen />;
+      screen = devicesEnabled ? <EnrollmentCodesScreen /> : <OverviewScreen />;
     } else if (route.path === '/alerts') {
       screen = <AlertsScreen />;
     } else if (route.path === '/activity') {
       screen = <ActivityScreen />;
     } else if (route.path === '/system') {
       screen = <SystemScreen />;
+    } else if (route.path === '/backups') {
+      screen = <BackupsScreen />;
+    } else if (route.path.includes('api')) {
+      screen = <ApiDocsScreen />;
     } else if (route.path === '/ai') {
       screen = <AiBoardScreen />;
     } else if (route.path === '/users') {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canEditSettings } from '../lib/permissions.ts';
-import type { Settings } from '../types/api.ts';
+import type { Settings, SettingsPatch } from '../types/api.ts';
 import {
   Badge,
   Button,
@@ -18,6 +19,7 @@ const VERSION_PATTERN = /^[0-9]+(\.[0-9]+){0,3}$/;
 export function SettingsScreen() {
   const {
     session,
+    devicesEnabled,
     t,
     tError,
     fmtDateTime,
@@ -27,8 +29,6 @@ export function SettingsScreen() {
   const editable = canEditSettings(session?.user.role);
 
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
 
   const [heartbeatSec, setHeartbeatSec] = useState(60);
   const [offlineSec, setOfflineSec] = useState(180);
@@ -39,7 +39,10 @@ export function SettingsScreen() {
   const [retentionDays, setRetentionDays] = useState(90);
 
   const [saving, setSaving] = useState(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationKey, setValidationKey] = useState<
+    'settings.validationOfflineRatio' | 'settings.validationVersionFormat' | null
+  >(null);
+  const [saveErr, setSaveErr] = useState<unknown>(null);
   const [conflictReloaded, setConflictReloaded] = useState(false);
 
   const applySettingsToForm = useCallback((s: Settings) => {
@@ -53,60 +56,66 @@ export function SettingsScreen() {
     setRetentionDays(s.activity_retention_days);
   }, []);
 
-  const loadSettings = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await apiClient.getSettings();
-        applySettingsToForm(res);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [applySettingsToForm, tError],
+  const dirty =
+    settings !== null &&
+    (heartbeatSec !== settings.heartbeat_interval_seconds ||
+      offlineSec !== settings.offline_after_seconds ||
+      minAppVersion !== (settings.min_app_version ?? '') ||
+      cpuAlert !== settings.cpu_alert_percent ||
+      memAlert !== settings.memory_alert_percent ||
+      diskAlert !== settings.disk_alert_percent ||
+      retentionDays !== settings.activity_retention_days);
+  const [incoming, setIncoming] = useState<Settings | null>(null); // newest version from the server
+  const fetchSettings = useCallback((signal: AbortSignal) => apiClient.getSettings(signal), []);
+  const { loadErr, reload } = useLiveLoad(
+    true,
+    fetchSettings,
+    setIncoming,
+    (patch) => (patch.activities.some((a) => a.action.startsWith('settings.')) ? 300 : null),
   );
 
+  // Never overwrite what someone is typing. Saving an old version is refused with 409 and explained.
+  // As soon as nothing is unsaved, the newest version is shown.
   useEffect(() => {
-    void loadSettings(false);
-  }, [loadSettings]);
+    if (incoming && !dirty && !saving && (!settings || incoming.version > settings.version)) {
+      applySettingsToForm(incoming);
+    }
+  }, [incoming, dirty, saving, settings, applySettingsToForm]);
 
   const handleSave = async (ev: FormEvent) => {
     ev.preventDefault();
     if (!settings || !editable) return;
 
-    setValidationError(null);
+    setValidationKey(null);
+    setSaveErr(null);
     setConflictReloaded(false);
 
-    if (offlineSec < 2 * heartbeatSec) {
-      setValidationError(t('settings.validationOfflineRatio'));
-      return;
-    }
+    const patch: SettingsPatch = {
+      version: settings.version,
+      cpu_alert_percent: cpuAlert,
+      memory_alert_percent: memAlert,
+      disk_alert_percent: diskAlert,
+      activity_retention_days: retentionDays,
+    };
 
-    const trimmedMinVer = minAppVersion.trim();
-    if (trimmedMinVer && !VERSION_PATTERN.test(trimmedMinVer)) {
-      setValidationError(t('settings.validationVersionFormat'));
-      return;
+    if (devicesEnabled) {
+      if (offlineSec < 2 * heartbeatSec) {
+        setValidationKey('settings.validationOfflineRatio');
+        return;
+      }
+      const trimmedMinVer = minAppVersion.trim();
+      if (trimmedMinVer && !VERSION_PATTERN.test(trimmedMinVer)) {
+        setValidationKey('settings.validationVersionFormat');
+        return;
+      }
+      patch.heartbeat_interval_seconds = heartbeatSec;
+      patch.offline_after_seconds = offlineSec;
+      patch.min_app_version = trimmedMinVer === '' ? null : trimmedMinVer;
     }
 
     setSaving(true);
     try {
-      const updated = await apiClient.patchSettings({
-        version: settings.version,
-        heartbeat_interval_seconds: heartbeatSec,
-        offline_after_seconds: offlineSec,
-        min_app_version: trimmedMinVer === '' ? null : trimmedMinVer,
-        cpu_alert_percent: cpuAlert,
-        memory_alert_percent: memAlert,
-        disk_alert_percent: diskAlert,
-        activity_retention_days: retentionDays,
-      });
+      const updated = await apiClient.patchSettings(patch);
       applySettingsToForm(updated);
       pushToast({ kind: 'success', message: t('settings.savedToast') });
     } catch (err) {
@@ -114,7 +123,6 @@ export function SettingsScreen() {
         err instanceof ApiError &&
         (err.status === 409 || err.code === 'VERSION_CONFLICT')
       ) {
-        // Reload fresh server settings on 409 conflict
         try {
           const fresh = await apiClient.getSettings();
           applySettingsToForm(fresh);
@@ -128,7 +136,7 @@ export function SettingsScreen() {
           pushToast({ kind: 'error', message: tError(reloadErr) });
         }
       } else {
-        setValidationError(tError(err));
+        setSaveErr(err);
         pushToast({
           kind: 'error',
           message: tError(err),
@@ -140,7 +148,7 @@ export function SettingsScreen() {
     }
   };
 
-  if (loading && !settings) {
+  if (!settings && !loadErr) {
     return (
       <div className="space-y-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-44" />
@@ -151,22 +159,28 @@ export function SettingsScreen() {
     );
   }
 
-  if (error && !settings) {
+  if (loadErr && !settings) {
     return (
       <div className="space-y-4">
         <h1 className="text-lg font-semibold">{t('settings.title')}</h1>
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void loadSettings(false)}
+          onRetry={() => reload()}
         />
       </div>
     );
   }
 
   if (!settings) return null;
+
+  const validationErrorMsg = validationKey
+    ? t(validationKey)
+    : saveErr
+      ? tError(saveErr)
+      : null;
 
   return (
     <div className="space-y-5 max-w-3xl">
@@ -180,7 +194,7 @@ export function SettingsScreen() {
               {t('settings.versionBadge', { version: settings.version })}
             </Badge>
           </div>
-          <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+          <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
             {t('settings.subtitle')} ·{' '}
             {t('settings.updatedAt', { time: fmtDateTime(settings.updated_at) })}
           </p>
@@ -189,7 +203,8 @@ export function SettingsScreen() {
         <Button
           onClick={() => {
             setConflictReloaded(false);
-            void loadSettings(false);
+            applySettingsToForm(incoming && incoming.version > settings.version ? incoming : settings); // drops unsaved edits
+            reload();
           }}
           className="self-start sm:self-auto"
         >
@@ -198,11 +213,21 @@ export function SettingsScreen() {
         </Button>
       </div>
 
+      {loadErr ? (
+        <ErrorState
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
+          retryLabel={t('common.retry')}
+          requestIdLabel={t('common.requestId')}
+          onRetry={() => reload(true)}
+        />
+      ) : null}
+
       {!editable ? (
         <div
           role="status"
           data-testid="settings-readonly-banner"
-          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--fg-secondary)]"
+          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] text-[var(--fg-secondary)]"
         >
           {t('settings.readOnlyBanner')}
         </div>
@@ -212,101 +237,22 @@ export function SettingsScreen() {
         <div
           role="alert"
           data-testid="settings-conflict-banner"
-          className="rounded-md border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-2.5 text-xs text-[var(--status-warn)]"
+          className="rounded-md border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-2.5 text-[13px] text-[var(--status-warn)]"
         >
           {t('settings.conflictBanner')}
         </div>
       ) : null}
 
-      {validationError ? (
+      {validationErrorMsg ? (
         <div
           role="alert"
-          className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-4 py-2.5 text-xs text-[var(--status-err)]"
+          className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-4 py-2.5 text-[13px] text-[var(--status-err)]"
         >
-          {validationError}
+          {validationErrorMsg}
         </div>
       ) : null}
 
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-        <section className={`p-4 space-y-4 ${PANEL_CLS}`}>
-          <h2 className="text-sm font-semibold">
-            {t('settings.section.heartbeat')}
-          </h2>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="cfg-hb-interval"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
-              >
-                {t('settings.heartbeatInterval')}
-              </label>
-              <input
-                id="cfg-hb-interval"
-                type="number"
-                required
-                min={5}
-                max={3600}
-                disabled={!editable}
-                value={heartbeatSec}
-                onChange={(e) =>
-                  setHeartbeatSec(Number.parseInt(e.target.value, 10) || 5)
-                }
-                className={`${INPUT_CLS} tabular-nums`}
-              />
-              <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-                {t('settings.heartbeatIntervalHint')}
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="cfg-offline-after"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
-              >
-                {t('settings.offlineAfter')}
-              </label>
-              <input
-                id="cfg-offline-after"
-                type="number"
-                required
-                min={30}
-                max={86400}
-                disabled={!editable}
-                value={offlineSec}
-                onChange={(e) =>
-                  setOfflineSec(Number.parseInt(e.target.value, 10) || 30)
-                }
-                className={`${INPUT_CLS} tabular-nums`}
-              />
-              <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-                {t('settings.offlineAfterHint')}
-              </p>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="cfg-min-version"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
-              >
-                {t('settings.minAppVersion')}
-              </label>
-              <input
-                id="cfg-min-version"
-                type="text"
-                disabled={!editable}
-                placeholder="1.4.0"
-                value={minAppVersion}
-                onChange={(e) => setMinAppVersion(e.target.value)}
-                className={`${INPUT_CLS} font-mono`}
-              />
-              <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
-                {t('settings.minAppVersionHint')}
-              </p>
-            </div>
-          </div>
-        </section>
-
         <section className={`p-4 space-y-4 ${PANEL_CLS}`}>
           <h2 className="text-sm font-semibold">
             {t('settings.section.thresholds')}
@@ -316,7 +262,7 @@ export function SettingsScreen() {
             <div>
               <label
                 htmlFor="cfg-cpu-alert"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('settings.cpuAlert')}
               </label>
@@ -338,7 +284,7 @@ export function SettingsScreen() {
             <div>
               <label
                 htmlFor="cfg-mem-alert"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('settings.memoryAlert')}
               </label>
@@ -360,7 +306,7 @@ export function SettingsScreen() {
             <div>
               <label
                 htmlFor="cfg-disk-alert"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('settings.diskAlert')}
               </label>
@@ -382,7 +328,7 @@ export function SettingsScreen() {
             <div>
               <label
                 htmlFor="cfg-retention"
-                className="mb-1 block text-xs font-medium text-[var(--fg-secondary)]"
+                className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
               >
                 {t('settings.retentionDays')}
               </label>
@@ -399,12 +345,94 @@ export function SettingsScreen() {
                 }
                 className={`${INPUT_CLS} tabular-nums`}
               />
-              <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
+              <p className="mt-1 text-xs text-[var(--fg-muted)]">
                 {t('settings.retentionHint')}
               </p>
             </div>
           </div>
         </section>
+
+        {/* Device-only settings shown ONLY when devices module is enabled */}
+        {devicesEnabled ? (
+          <section className={`p-4 space-y-4 ${PANEL_CLS}`}>
+            <h2 className="text-sm font-semibold">
+              {t('settings.section.heartbeat')}
+            </h2>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="cfg-hb-interval"
+                  className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+                >
+                  {t('settings.heartbeatInterval')}
+                </label>
+                <input
+                  id="cfg-hb-interval"
+                  type="number"
+                  required
+                  min={5}
+                  max={3600}
+                  disabled={!editable}
+                  value={heartbeatSec}
+                  onChange={(e) =>
+                    setHeartbeatSec(Number.parseInt(e.target.value, 10) || 5)
+                  }
+                  className={`${INPUT_CLS} tabular-nums`}
+                />
+                <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                  {t('settings.heartbeatIntervalHint')}
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cfg-offline-after"
+                  className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+                >
+                  {t('settings.offlineAfter')}
+                </label>
+                <input
+                  id="cfg-offline-after"
+                  type="number"
+                  required
+                  min={30}
+                  max={86400}
+                  disabled={!editable}
+                  value={offlineSec}
+                  onChange={(e) =>
+                    setOfflineSec(Number.parseInt(e.target.value, 10) || 30)
+                  }
+                  className={`${INPUT_CLS} tabular-nums`}
+                />
+                <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                  {t('settings.offlineAfterHint')}
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="cfg-min-version"
+                  className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+                >
+                  {t('settings.minAppVersion')}
+                </label>
+                <input
+                  id="cfg-min-version"
+                  type="text"
+                  disabled={!editable}
+                  placeholder="1.4.0"
+                  value={minAppVersion}
+                  onChange={(e) => setMinAppVersion(e.target.value)}
+                  className={`${INPUT_CLS} font-mono`}
+                />
+                <p className="mt-1 text-xs text-[var(--fg-muted)]">
+                  {t('settings.minAppVersionHint')}
+                </p>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         {editable ? (
           <div className="flex justify-end">

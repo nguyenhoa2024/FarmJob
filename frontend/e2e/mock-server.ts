@@ -108,6 +108,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
   let alerts: Alert[] = [];
   let activities: Activity[] = [];
   let activitySeq = 100;
+  const backups: Array<{ name: string; size_bytes: number; created_at: string }> = [];
   let settings!: Settings;
   let aiAvailable = true;
   let aiTasks: AiTask[] = [];
@@ -654,6 +655,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           user: toPublicUser(found),
           csrf_token: csrfToken,
           expires_at: expiresAt,
+          modules: { devices: true },
         };
 
         sendJson(res, 200, payload, reqId, {
@@ -690,6 +692,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           user: toPublicUser(currentUser),
           csrf_token: storedSess.csrfToken,
           expires_at: storedSess.expiresAt,
+          modules: { devices: true },
         };
         sendJson(res, 200, payload, reqId);
         return;
@@ -762,6 +765,21 @@ export async function startMockServer(): Promise<MockServerInstance> {
         req.on('close', () => {
           sseClients.delete(sub);
         });
+        return;
+      }
+
+      // /system/backups (admin)
+      if (subPath === '/system/backups') {
+        if (currentUser.role !== 'admin') {
+          sendError(res, 403, 'FORBIDDEN', 'Admin only', reqId);
+          return;
+        }
+        if (method === 'POST') {
+          backups.unshift({ name: `farmjob-${backups.length + 1}.db`, size_bytes: 4096, created_at: new Date().toISOString() });
+          sendJson(res, 201, backups[0], reqId);
+          return;
+        }
+        sendJson(res, 200, { items: backups }, reqId);
         return;
       }
 

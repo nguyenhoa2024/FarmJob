@@ -45,10 +45,21 @@ export interface User {
   last_login_at: string | null;
 }
 
+export interface SessionModules {
+  devices?: boolean;
+}
+
 export interface Session {
   user: User;
   csrf_token: string;
   expires_at: string;
+  modules?: SessionModules;
+}
+
+export interface Backup {
+  name: string;
+  size_bytes: number;
+  created_at: string;
 }
 
 export interface Device {
@@ -166,14 +177,16 @@ export interface EventHourBucket {
   count: number;
 }
 
+export interface OverviewDevicesSummary {
+  total: number;
+  online: number;
+  offline: number;
+  pending: number;
+  outdated: number;
+}
+
 export interface Overview {
-  devices: {
-    total: number;
-    online: number;
-    offline: number;
-    pending: number;
-    outdated: number;
-  };
+  devices: OverviewDevicesSummary | null;
   alerts_open: number;
   versions: VersionBucket[];
   events_24h: EventHourBucket[];
@@ -222,6 +235,7 @@ export type SseConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
+  | 'rate_limited'
   | 'disconnected';
 
 export interface SseBatchPatch {

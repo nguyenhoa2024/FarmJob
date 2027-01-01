@@ -140,7 +140,7 @@ export function Dialog({
               {title}
             </h2>
             {description ? (
-              <p id={descId} className="mt-1 text-xs text-[var(--fg-muted)]">
+              <p id={descId} className="mt-1 text-[13px] text-[var(--fg-muted)]">
                 {description}
               </p>
             ) : null}

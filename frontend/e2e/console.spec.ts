@@ -192,7 +192,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await page.getByRole('button', { name: 'en', exact: true }).click();
 
       // 1. Overview screen
-      await expect(page.getByRole('heading', { name: 'System Overview' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Server Overview' })).toBeVisible();
       await expect(
         page.getByRole('heading', { name: 'Device events (last 24h)' }),
       ).toBeVisible();
@@ -204,7 +204,7 @@ test.describe('FarmJob Device Console E2E', () => {
       // Switch to Dark + VI for Overview screenshot too
       await page.getByRole('button', { name: 'Dark' }).click();
       await page.getByRole('button', { name: 'vi', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Tổng quan hệ thống' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Tổng quan máy chủ' })).toBeVisible();
       await maybeScreenshot(page, '03-overview-dark-vi');
 
       // Back to EN + Light for full workflow walkthrough
@@ -212,7 +212,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await page.getByRole('button', { name: 'Light' }).click();
 
       // 2. Devices screen: search, URL filter sync, column visibility, CSV export
-      await page.getByRole('link', { name: 'Devices', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
 
       const statusSelect = page.getByLabel('Status');
@@ -271,7 +271,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await maybeScreenshot(page, '05-device-detail-charts');
 
       // 4. Enrollment Codes: create & show one-time code
-      await page.getByRole('link', { name: 'Enrollment Codes' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Enrollment Codes' }).click();
       await page.locator('#enroll-label').fill('Lab Bench Unit 19');
       await page.getByRole('button', { name: 'Generate code' }).click();
       const revealed = page.getByTestId('revealed-enrollment-code');
@@ -282,7 +282,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await expect(revealed).toBeHidden();
 
       // 5. Alerts: filter & acknowledge
-      await page.getByRole('link', { name: 'Alerts' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Alerts' }).click();
       await page.getByLabel('State').selectOption('OPEN');
       await expect(page).toHaveURL(/state=OPEN/);
       const ackButtons = page.getByRole('button', { name: 'Acknowledge' });
@@ -292,7 +292,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await expect(page.getByText('Alert acknowledged.')).toBeVisible();
 
       // 6. Activity Log: filter & admin CSV export
-      await page.getByRole('link', { name: 'Activity Log' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity Log' }).click();
       await expect(page.getByRole('heading', { name: 'Activity Log' })).toBeVisible();
       const actDownloadPromise = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Export CSV' }).click();
@@ -300,7 +300,7 @@ test.describe('FarmJob Device Console E2E', () => {
       expect(actDownload.suggestedFilename()).toBe('activity.csv');
 
       // 7. System Monitoring: range switch & 4 SVG charts
-      await page.getByRole('link', { name: 'System Monitoring' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'System Monitoring' }).click();
       await expect(page.getByRole('heading', { name: 'System Monitoring' })).toBeVisible();
       await page.getByRole('button', { name: '24h' }).click();
       await expect(page).toHaveURL(/range=24h/);
@@ -308,7 +308,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await maybeScreenshot(page, '07-system-monitoring');
 
       // 8. AI Development Board: grouped tasks + honest available=false state
-      await page.getByRole('link', { name: 'AI Dev Board' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'AI Dev Board' }).click();
       await expect(page.getByRole('heading', { name: 'AI Development Board' })).toBeVisible();
       await expect(page.getByText('Waiting for FJ-02 and FJ-03 branch handoff SHAs')).toBeVisible();
       await maybeScreenshot(page, '08-ai-board-populated');
@@ -320,7 +320,7 @@ test.describe('FarmJob Device Console E2E', () => {
       harness.mock.setAiAvailable(true);
 
       // 9. Users (Admin): create user & LAST_ADMIN protection
-      await page.getByRole('link', { name: 'Users' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Users' }).click();
       await page.getByRole('button', { name: 'New user' }).click();
       await page.locator('#new-user-username').fill('ops.lead');
       await page.locator('#new-user-password').fill('ops-lead-pass-123');
@@ -337,7 +337,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await maybeScreenshot(page, '10-users-admin');
 
       // 10. Settings: 409 VERSION_CONFLICT auto-reload & subsequent save
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
       await expect(page.getByText('Config version #3')).toBeVisible();
 
       // Bump settings externally on server to v4 with cpu_alert_percent=77
@@ -385,7 +385,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await page.getByRole('button', { name: 'en', exact: true }).click();
       await expect(page.getByTestId('sse-status')).toContainText('Live');
 
-      await page.getByRole('link', { name: 'Devices', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices', exact: true }).click();
       await expect(page.locator('[data-device-row="dev-14"]')).toBeVisible();
 
       // Focus search input and Verify live SSE burst patch updates row in-place without losing focus!
@@ -437,11 +437,11 @@ test.describe('FarmJob Device Console E2E', () => {
       await loginAs(page, harness.baseUrl, 'viewer', 'viewer-password-123');
       await page.getByRole('button', { name: 'en', exact: true }).click();
 
-      await expect(page.getByRole('link', { name: 'Users' })).toHaveCount(0);
-      await expect(page.getByRole('link', { name: 'Enrollment Codes' })).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Users' })).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Enrollment Codes' })).toHaveCount(0);
 
       // Devices: no Export CSV for viewer
-      await page.getByRole('link', { name: 'Devices', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 
       // Device detail: no Edit, Approve, or Revoke buttons, IP hidden
@@ -453,7 +453,7 @@ test.describe('FarmJob Device Console E2E', () => {
       await expect(page.getByText('Hidden for viewer')).toBeVisible();
 
       // Settings: read-only banner & disabled inputs, no Save button
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
       await expect(page.getByTestId('settings-readonly-banner')).toBeVisible();
       await expect(page.locator('#cfg-hb-interval')).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
@@ -467,11 +467,11 @@ test.describe('FarmJob Device Console E2E', () => {
       // Operator role checks
       await loginAs(page, harness.baseUrl, 'operator', 'operator-password-123');
       await page.getByRole('button', { name: 'en', exact: true }).click();
-      await expect(page.getByRole('link', { name: 'Enrollment Codes' })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Users' })).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Enrollment Codes' })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Users' })).toHaveCount(0);
 
       // Activity log: no Export CSV for operator (admin only)
-      await page.getByRole('link', { name: 'Activity Log' }).click();
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Activity Log' }).click();
       await expect(page.getByRole('heading', { name: 'Activity Log' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 

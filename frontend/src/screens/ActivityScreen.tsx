@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportActivity } from '../lib/permissions.ts';
 import { buildRoute } from '../lib/router.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { Activity, ActorType } from '../types/api.ts';
 import {
   Badge,
   Button,
+  CollapsibleFilterBar,
   EmptyState,
   ErrorState,
   INPUT_CLS,
@@ -37,22 +40,25 @@ export function ActivityScreen() {
     route,
     navigate,
     session,
+    devicesEnabled,
     t,
     tError,
     fmtDateTime,
     pushToast,
-    subscribeSseBatch,
-    subscribeSseReconnect,
   } = useApp();
+
+  const isMobile = useIsMobileLayout();
 
   const qParam = route.query.get('q') ?? '';
   const actorRaw = route.query.get('actor_type') ?? '';
   const actorParam: ActorType | '' =
-    actorRaw === 'user' || actorRaw === 'device' || actorRaw === 'system'
-      ? actorRaw
+    actorRaw === 'user' ||
+    (actorRaw === 'device' && devicesEnabled) ||
+    actorRaw === 'system'
+      ? (actorRaw as ActorType)
       : '';
   const actionParam = route.query.get('action') ?? '';
-  const deviceIdParam = route.query.get('device_id') ?? '';
+  const deviceIdParam = devicesEnabled ? (route.query.get('device_id') ?? '') : '';
   const fromParam = route.query.get('from') ?? '';
   const toParam = route.query.get('to') ?? '';
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
@@ -69,8 +75,6 @@ export function ActivityScreen() {
 
   const [items, setItems] = useState<Activity[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{ msg: string; reqId: string | null } | null>(null);
   const [exporting, setExporting] = useState(false);
 
   const updateUrl = useCallback(
@@ -91,8 +95,11 @@ export function ActivityScreen() {
       const nextActor =
         overrides.actor_type !== undefined ? overrides.actor_type : actorParam;
       const nextAction = overrides.action !== undefined ? overrides.action : actionParam;
-      const nextDev =
-        overrides.device_id !== undefined ? overrides.device_id : deviceIdParam;
+      const nextDev = devicesEnabled
+        ? overrides.device_id !== undefined
+          ? overrides.device_id
+          : deviceIdParam
+        : '';
       const nextFrom = overrides.from !== undefined ? overrides.from : fromParam;
       const nextTo = overrides.to !== undefined ? overrides.to : toParam;
       const nextPage = overrides.page !== undefined ? overrides.page : pageParam;
@@ -114,6 +121,7 @@ export function ActivityScreen() {
       );
     },
     [
+      devicesEnabled,
       qParam,
       actorParam,
       actionParam,
@@ -130,104 +138,49 @@ export function ActivityScreen() {
   useEffect(() => {
     const tQ = qInput.trim();
     const tAct = actionInput.trim();
-    const tDev = deviceIdInput.trim();
+    const tDev = devicesEnabled ? deviceIdInput.trim() : '';
     if (tQ === qParam && tAct === actionParam && tDev === deviceIdParam) return;
     const handle = window.setTimeout(() => {
       updateUrl({ q: tQ, action: tAct, device_id: tDev, page: 1 }, true);
     }, 240);
     return () => window.clearTimeout(handle);
-  }, [qInput, actionInput, deviceIdInput, qParam, actionParam, deviceIdParam, updateUrl]);
-
-  const fetchActivity = useCallback(
-    async (silent = false, signal?: AbortSignal) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await apiClient.getActivity(
-          {
-            q: qParam || undefined,
-            actor_type: actorParam || undefined,
-            action: actionParam || undefined,
-            device_id: deviceIdParam || undefined,
-            from: fromParam || undefined,
-            to: toParam || undefined,
-            page: pageParam,
-            page_size: pageSizeParam,
-          },
-          signal,
-        );
-        setItems(res.items);
-        setTotal(res.total);
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        if (err instanceof ApiError && err.status === 401) return;
-        setError({
-          msg: tError(err),
-          reqId: err instanceof ApiError ? err.requestId : null,
-        });
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [
-      qParam,
-      actorParam,
-      actionParam,
-      deviceIdParam,
-      fromParam,
-      toParam,
-      pageParam,
-      pageSizeParam,
-      tError,
-    ],
-  );
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    void fetchActivity(false, ctrl.signal);
-    return () => ctrl.abort();
-  }, [fetchActivity]);
-
-  useEffect(() => {
-    return subscribeSseReconnect(() => {
-      void fetchActivity(true);
-    });
-  }, [subscribeSseReconnect, fetchActivity]);
-
-  useEffect(() => {
-    return subscribeSseBatch((patch) => {
-      if (patch.activities.length === 0 || pageParam !== 1) return;
-      const matching = patch.activities.filter((act) => {
-        if (actorParam && act.actor_type !== actorParam) return false;
-        if (actionParam && !act.action.toLowerCase().includes(actionParam.toLowerCase())) {
-          return false;
-        }
-        if (deviceIdParam && act.device_id !== deviceIdParam) return false;
-        if (qParam) {
-          const needle = qParam.toLowerCase();
-          const hay = `${act.actor_name} ${act.action} ${act.target_id ?? ''}`.toLowerCase();
-          if (!hay.includes(needle)) return false;
-        }
-        return true;
-      });
-      if (matching.length === 0) return;
-      setItems((prev) => {
-        const seen = new Set(prev.map((x) => x.id));
-        const fresh = matching.filter((x) => !seen.has(x.id));
-        if (fresh.length === 0) return prev;
-        setTotal((tot) => tot + fresh.length);
-        return [...fresh.reverse(), ...prev].slice(0, pageSizeParam);
-      });
-    });
   }, [
-    subscribeSseBatch,
-    pageParam,
-    pageSizeParam,
-    actorParam,
+    devicesEnabled,
+    qInput,
+    actionInput,
+    deviceIdInput,
+    qParam,
     actionParam,
     deviceIdParam,
-    qParam,
+    updateUrl,
   ]);
+
+  const fetchPage = useCallback(
+    (signal: AbortSignal) =>
+      apiClient.getActivity(
+        {
+          q: qParam || undefined,
+          actor_type: actorParam || undefined,
+          action: actionParam || undefined,
+          device_id: deviceIdParam || undefined,
+          from: fromParam || undefined,
+          to: toParam || undefined,
+          page: pageParam,
+          page_size: pageSizeParam,
+        },
+        signal,
+      ),
+    [qParam, actorParam, actionParam, deviceIdParam, fromParam, toParam, pageParam, pageSizeParam],
+  );
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
+    true,
+    fetchPage,
+    (res) => {
+      setItems(res.items);
+      setTotal(res.total);
+    },
+    (patch) => (patch.activities.length > 0 ? 1000 : null),
+  );
 
   const handleExport = async () => {
     setExporting(true);
@@ -253,24 +206,33 @@ export function ActivityScreen() {
   };
 
   const allowExport = canExportActivity(session?.user.role);
-  const hasFilters =
-    Boolean(qParam) ||
-    Boolean(actorParam) ||
-    Boolean(actionParam) ||
-    Boolean(deviceIdParam) ||
-    Boolean(fromParam) ||
-    Boolean(toParam);
+  const activeFilterCount = [
+    qParam,
+    actorParam,
+    actionParam,
+    deviceIdParam,
+    fromParam,
+    toParam,
+  ].filter(Boolean).length;
+
+  const resetAllFilters = () => {
+    setQInput('');
+    setActionInput('');
+    setDeviceIdInput('');
+    navigate('/activity');
+  };
 
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
   const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
+  usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('activity.title')}</h1>
-          <p className="text-xs text-[var(--fg-muted)]">{t('activity.subtitle')}</p>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('activity.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {allowExport ? (
@@ -279,144 +241,197 @@ export function ActivityScreen() {
               <span>{exporting ? t('common.exporting') : t('common.exportCsv')}</span>
             </Button>
           ) : null}
-          <Button onClick={() => void fetchActivity(false)} aria-label={t('common.refresh')}>
+          <Button onClick={() => reload()} aria-label={t('common.refresh')}>
             <IconRefresh width={14} height={14} />
           </Button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className={`p-3 space-y-2.5 ${PANEL_CLS}`}>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="relative sm:col-span-2">
-            <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-[var(--fg-muted)]">
-              <IconSearch width={14} height={14} />
-            </span>
-            <input
-              type="search"
-              maxLength={100}
-              aria-label={t('activity.searchPlaceholder')}
-              placeholder={t('activity.searchPlaceholder')}
-              value={qInput}
-              onChange={(e) => setQInput(e.target.value)}
-              className={`${INPUT_CLS} pl-8`}
-            />
-          </div>
+      {/* Collapsible Filters */}
+      <CollapsibleFilterBar
+        activeCount={activeFilterCount}
+        toggleLabel={t('common.filters')}
+        resetLabel={t('common.resetFilters')}
+        onReset={resetAllFilters}
+      >
+        <div className="space-y-2.5">
+          <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center">
+            <div className="relative md:min-w-60 md:flex-1">
+              <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[var(--fg-muted)]">
+                <IconSearch width={15} height={15} />
+              </span>
+              <input
+                type="search"
+                maxLength={100}
+                aria-label={t('activity.searchPlaceholder')}
+                placeholder={t('activity.searchPlaceholder')}
+                value={qInput}
+                onChange={(e) => setQInput(e.target.value)}
+                className={`${INPUT_CLS} pl-9`}
+              />
+            </div>
 
-          <select
-            aria-label={t('activity.filterActorType')}
-            value={actorParam}
-            onChange={(e) =>
-              updateUrl({ actor_type: e.target.value as ActorType | '', page: 1 })
-            }
-            className={SELECT_CLS}
-          >
-            <option value="">
-              {t('activity.filterActorType')}: {t('common.all')}
-            </option>
-            <option value="user">{t('activity.actor.user')}</option>
-            <option value="device">{t('activity.actor.device')}</option>
-            <option value="system">{t('activity.actor.system')}</option>
-          </select>
+            <select
+              aria-label={t('activity.filterActorType')}
+              value={actorParam}
+              onChange={(e) =>
+                updateUrl({ actor_type: e.target.value as ActorType | '', page: 1 })
+              }
+              className={`${SELECT_CLS} w-full md:w-auto`}
+            >
+              <option value="">
+                {t('activity.filterActorType')}: {t('common.all')}
+              </option>
+              <option value="user">{t('activity.actor.user')}</option>
+              {devicesEnabled ? (
+                <option value="device">{t('activity.actor.device')}</option>
+              ) : null}
+              <option value="system">{t('activity.actor.system')}</option>
+            </select>
 
-          <input
-            type="text"
-            maxLength={64}
-            aria-label={t('activity.filterAction')}
-            placeholder={t('activity.actionPlaceholder')}
-            value={actionInput}
-            onChange={(e) => setActionInput(e.target.value)}
-            className={INPUT_CLS}
-          />
+            <div className="md:w-48">
+              <input
+                type="text"
+                maxLength={64}
+                aria-label={t('activity.filterAction')}
+                placeholder={t('activity.actionPlaceholder')}
+                value={actionInput}
+                onChange={(e) => setActionInput(e.target.value)}
+                className={INPUT_CLS}
+              />
+            </div>
 
-          <input
-            type="text"
-            aria-label={t('activity.filterDeviceId')}
-            placeholder={t('activity.deviceIdPlaceholder')}
-            value={deviceIdInput}
-            onChange={(e) => setDeviceIdInput(e.target.value)}
-            className={INPUT_CLS}
-          />
-
-          <div className="flex items-center gap-1.5 sm:col-span-2 lg:col-span-1">
-            {hasFilters ? (
-              <Button
-                compact
-                variant="ghost"
-                className="w-full"
-                onClick={() => {
-                  setQInput('');
-                  setActionInput('');
-                  setDeviceIdInput('');
-                  navigate('/activity');
-                }}
-              >
-                {t('common.resetFilters')}
-              </Button>
+            {devicesEnabled ? (
+              <div className="md:w-44">
+                <input
+                  type="text"
+                  aria-label={t('activity.filterDeviceId')}
+                  placeholder={t('activity.deviceIdPlaceholder')}
+                  value={deviceIdInput}
+                  onChange={(e) => setDeviceIdInput(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </div>
             ) : null}
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:w-1/2">
-          <div>
-            <label
-              htmlFor="activity-from"
-              className="mb-1 block text-[11px] font-medium text-[var(--fg-muted)]"
-            >
-              {t('activity.filterFrom')}
-            </label>
-            <input
-              id="activity-from"
-              type="datetime-local"
-              value={isoToLocalInput(fromParam)}
-              onChange={(e) =>
-                updateUrl({ from: localInputToUtcIso(e.target.value), page: 1 })
-              }
-              className={INPUT_CLS}
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="activity-to"
-              className="mb-1 block text-[11px] font-medium text-[var(--fg-muted)]"
-            >
-              {t('activity.filterTo')}
-            </label>
-            <input
-              id="activity-to"
-              type="datetime-local"
-              value={isoToLocalInput(toParam)}
-              onChange={(e) =>
-                updateUrl({ to: localInputToUtcIso(e.target.value), page: 1 })
-              }
-              className={INPUT_CLS}
-            />
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:max-w-xl">
+            <div>
+              <label
+                htmlFor="activity-from"
+                className="mb-1 block text-xs font-medium text-[var(--fg-muted)]"
+              >
+                {t('activity.filterFrom')}
+              </label>
+              <input
+                id="activity-from"
+                type="datetime-local"
+                value={isoToLocalInput(fromParam)}
+                onChange={(e) =>
+                  updateUrl({ from: localInputToUtcIso(e.target.value), page: 1 })
+                }
+                className={INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="activity-to"
+                className="mb-1 block text-xs font-medium text-[var(--fg-muted)]"
+              >
+                {t('activity.filterTo')}
+              </label>
+              <input
+                id="activity-to"
+                type="datetime-local"
+                value={isoToLocalInput(toParam)}
+                onChange={(e) =>
+                  updateUrl({ to: localInputToUtcIso(e.target.value), page: 1 })
+                }
+                className={INPUT_CLS}
+              />
+            </div>
           </div>
         </div>
-      </div>
+      </CollapsibleFilterBar>
 
-      {error ? (
+      {loadErr ? (
         <ErrorState
-          message={error.msg}
-          requestId={error.reqId}
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
           retryLabel={t('common.retry')}
           requestIdLabel={t('common.requestId')}
-          onRetry={() => void fetchActivity(false)}
+          onRetry={() => reload()}
         />
       ) : null}
 
-      <div className={PANEL_CLS}>
+      <div className={PANEL_CLS} {...view}>
         {loading && items.length === 0 ? (
-          <TableSkeleton rows={6} cols={5} />
+          <TableSkeleton rows={6} cols={isMobile ? 2 : 5} />
         ) : items.length === 0 ? (
           <EmptyState
             title={t('activity.emptyTitle')}
             description={t('activity.emptyDesc')}
           />
+        ) : isMobile ? (
+          /* Mobile List of Rows (< 768px) */
+          <div className="divide-y divide-[var(--border-subtle)]" data-testid="activity-mobile-list">
+            {items.map((act) => (
+              <div key={act.id} className="p-3.5 space-y-2 hover:bg-[var(--bg-hover)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone="neutral">{t(`activity.actor.${act.actor_type}`)}</Badge>
+                    <span className="text-[13px] font-semibold text-[var(--fg-primary)]">
+                      {act.actor_name}
+                    </span>
+                  </div>
+                  <span className="text-xs text-[var(--fg-muted)] tabular-nums">
+                    {fmtDateTime(act.at)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <code className="font-mono font-medium text-[var(--fg-primary)]">
+                    {act.action}
+                  </code>
+                  {act.device_id && devicesEnabled ? (
+                    <a
+                      href={`#/devices/${encodeURIComponent(act.device_id)}`}
+                      onClick={(ev) => {
+                        ev.preventDefault();
+                        navigate(`/devices/${encodeURIComponent(act.device_id!)}`);
+                      }}
+                      className="font-mono text-xs text-[var(--accent)] hover:underline"
+                    >
+                      {act.device_id}
+                    </a>
+                  ) : act.device_id || act.target_id ? (
+                    <span className="font-mono text-xs text-[var(--fg-secondary)]">
+                      {act.device_id ??
+                        `${act.target_type ? `${act.target_type}:` : ''}${act.target_id}`}
+                    </span>
+                  ) : null}
+                </div>
+
+                {Object.keys(act.details ?? {}).length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(act.details ?? {}).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
+                      >
+                        {k}={String(v)}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
         ) : (
+          /* Desktop Dense 13px Table (>= 768px) */
           <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11px] uppercase tracking-wider text-[var(--fg-muted)]">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
                     {t('activity.col.at')}
@@ -454,7 +469,7 @@ export function ActivityScreen() {
                       {act.action}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      {act.device_id ? (
+                      {act.device_id && devicesEnabled ? (
                         <a
                           href={`#/devices/${encodeURIComponent(act.device_id)}`}
                           onClick={(ev) => {
@@ -465,28 +480,28 @@ export function ActivityScreen() {
                         >
                           {act.device_id}
                         </a>
-                      ) : act.target_id ? (
+                      ) : act.device_id || act.target_id ? (
                         <span className="font-mono text-[var(--fg-secondary)]">
-                          {act.target_type ? `${act.target_type}:` : ''}
-                          {act.target_id}
+                          {act.device_id ??
+                            `${act.target_type ? `${act.target_type}:` : ''}${act.target_id}`}
                         </span>
                       ) : (
                         <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
                       )}
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1.5">
                         {Object.entries(act.details ?? {}).map(([k, v]) => (
                           <span
                             key={k}
-                            className="inline-block rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)]"
+                            className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
                           >
                             {k}={String(v)}
                           </span>
                         ))}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] text-[var(--fg-muted)]">
+                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-muted)]">
                       {act.request_id ?? t('common.none')}
                     </td>
                   </tr>
