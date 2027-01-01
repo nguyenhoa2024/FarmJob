@@ -9,7 +9,6 @@
 # FARMJOB_HOME overrides the data root for staging tests (must be a .farmjob-style directory you own).
 set -euo pipefail
 umask 077
-repo=$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)
 main=/home/hoanguyen/QuanLyPort/FarmJob
 home=${FARMJOB_HOME:-$main/.farmjob}
 fail() { printf 'farmjobctl: %s\n' "$*" >&2; exit 1; }
@@ -62,6 +61,7 @@ backup() {
 
 case ${1:-} in
 release)
+  repo=$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)
   sha=$(git -C "$repo" rev-parse --verify "${2:-HEAD}^{commit}"); name=${sha:0:12}
   [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
   mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")

@@ -1,9 +1,22 @@
-# Điểm chưa xác minh
+# Vấn đề đã biết
 
-Đây là câu hỏi khảo sát, chưa phải lỗi tái hiện được.
+Chỉ ghi những điểm còn ảnh hưởng. Lỗi đã sửa nằm trong lịch sử Git cùng test hồi quy.
 
-- FJ-01 cần đối chiếu source trên Ubuntu với GitHub và xác nhận phiên bản cài thực tế.
-- Cần xác minh khả năng chia sẻ checkpoint, khóa liên phiên, phạm vi CI và công cụ test iPhone thật.
-- Chưa có số đo để chốt ngân sách tài nguyên và ngưỡng hiệu năng.
+| Mức | Vấn đề | Ảnh hưởng | Xử lý |
+|---|---|---|---|
+| P2 | `npm audit` báo 2 cảnh báo moderate của `glob`, đi theo `@fastify/static` 11.0.0 | Backend đăng ký plugin với `serve: false`, nên đoạn mã bị cảnh báo không nhận dữ liệu từ bên ngoài | Chưa có bản vá tương thích. Không dùng `--force`. Kiểm tra lại khi `@fastify/static` ra bản mới |
+| P2 | Mỗi tài khoản mở được tối đa 4 luồng realtime cùng lúc | Tab thứ năm của cùng tài khoản không cập nhật tức thời | Giới hạn có chủ đích để bảo vệ máy chủ. Trang vẫn dùng được và thử lại chậm |
+| P2 | Khi build hỏng, `farmjobctl release` xóa thư mục build tạm của chính nó mà không đối chiếu từng tệp | Chỉ đáng kể nếu chương trình khác ghi vào thư mục tên ngẫu nhiên, quyền 0700, vừa được tạo | Chấp nhận. Công cụ vẫn kiểm tra inode, chủ sở hữu, mount và không đi theo symlink |
 
-Khi phát hiện lỗi, dùng một ticket ghi mức độ, SHA, ca tái hiện đã lọc, kỳ vọng, thực tế, người xử lý và bằng chứng regression. Trang này chỉ giữ liên kết tới lỗi còn ảnh hưởng nhiều mốc.
+## Môi trường máy Ubuntu
+
+Đo ngày 02/01/2027. FarmJob không thay đổi cấu hình hệ thống nào.
+
+- Swap 4 GB đã đầy, nhưng không có hoạt động đọc ghi swap và áp lực bộ nhớ bằng 0. Chưa cần xử lý.
+- Giới hạn inotify là 128 instance cho mỗi user, phần lớn do trình soạn thảo và công cụ AI sử dụng. Không chạy chế độ watch khi không cần.
+
+## Chưa kiểm tra
+
+- Điện thoại thật: NOT_RUN. Không thuộc điều kiện hoàn thành của phạm vi hiện tại, xem [SCOPE](SCOPE.md).
+- Reverse proxy HTTPS và tên miền thật: NOT_RUN. Chủ máy tự cấu hình.
+- Cài systemd unit và khởi động lại máy thật: NOT_RUN. Chủ máy thực hiện theo [DEPLOYMENT](DEPLOYMENT.md).
