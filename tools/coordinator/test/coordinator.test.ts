@@ -7,9 +7,11 @@ import { join } from "node:path";
 import { Store, pidStart } from "../store.ts";
 import { Gate, readUsage } from "../resources.ts";
 import { cleanTmp, createTmp, recordTmp } from "../tmpdir.ts";
-import { command, looksLimited, runHeavy, runWorker } from "../runner.ts";
+import { canIsolate, command, looksLimited, runHeavy, runWorker } from "../runner.ts";
 
 const MIN = 60_000;
+// Sandboxes without a user systemd bus skip the tests that start workers; they never pass silently.
+const scoped = { skip: canIsolate() ? false : "no user systemd bus" };
 function scratch(t: { after(f: () => void): void }) { const d = mkdtempSync(join(tmpdir(), "fjcoord-")); t.after(() => rmSync(d, { recursive: true })); return d; }
 function setup() {
   const c = { t: Date.parse("2027-01-02T00:00:00Z") };
@@ -116,6 +118,8 @@ test("quota: fallback order, known reset reopens, unknown reset stays closed", (
 test("handoff keeps the checkpoint for the next owner", () => {
   const { s } = setup();
   s.handoff(s.claim("A", "s1"), { done: "half", next: "finish", commit: "abc" });
+  assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_UNKNOWN"));
+  s.endSession("s1");
   assert.equal(s.claim("A", "s2").generation, 2);
   assert.equal(s.checkpoints("A")[0]!.next, "finish");
 });
@@ -164,7 +168,7 @@ test("tmp cleanup removes only this session's files", (t) => {
   assert.equal(cleanTmp(b, "s2").status, "CLEANUP_BLOCKED");
 });
 
-test("runner: quota exit hands off with a checkpoint, lost lease stops the worker", async (t) => {
+test("runner: quota exit hands off with a checkpoint, lost lease stops the worker", scoped, async (t) => {
   const d = scratch(t), s = new Store(join(d, "c.db"));
   execFileSync("git", ["init", "-q", d]);
   s.add({ id: "A", title: "a", scope: ["x"] }); s.ready("A");
@@ -192,18 +196,18 @@ test("each CLI gets its prompt the way it accepts it", () => {
 });
 
 test("quota detection reads only the CLI's closing message", () => {
-  for (const x of ["You've hit your usage limit. Try again later.", "ERROR: You've hit your usage limit", "HTTP 429 Too Many Requests", "Error: RESOURCE_EXHAUSTED: quota", "Individual quota reached", "\x1b[31mClaude usage limit reached\x1b[0m"]) assert.equal(looksLimited(x), true, x);
-  for (const x of ["test failed: usage limit label missing", "added a rate limiter and tests pass", "assert response 429 Too Many Requests in login test", "You've hit your usage limit\n1\n2\n3\n4"]) assert.equal(looksLimited(x), false, x);
+  for (const x of ["You've hit your usage limit. Try again later.", "ERROR: You've hit your usage limit", "HTTP 429 Too Many Requests", "Error: RESOURCE_EXHAUSTED: quota", "Individual quota reached", "out of credits", "You're out of credits.", '{"status": "RESOURCE_EXHAUSTED"}', "\x1b[31mClaude usage limit reached\x1b[0m"]) assert.equal(looksLimited(x), true, x);
+  for (const x of ["test failed: usage limit label missing", "test failed: RESOURCE_EXHAUSTED label missing", "missing RESOURCE_EXHAUSTED label", "added a rate limiter and tests pass", "assert response 429 Too Many Requests in login test", "You've hit your usage limit\n1\n2\n3\n4"]) assert.equal(looksLimited(x), false, x);
 });
 
-test("handoff waits for the old worker; its orphaned children are stopped first", async (t) => {
+test("handoff waits for the old worker; its orphaned children are stopped first", scoped, async (t) => {
   const d = scratch(t), { s } = setup();
   execFileSync("git", ["init", "-q", d]);
   const l = s.claim("A", "s1"); s.setSessionPid("s1", process.pid);
   s.handoff(l, { done: "d", next: "n" });
   assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_ALIVE"));
   s.endSession("s1");
-  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l"), argv: ["sh", "-c", "setsid sleep 30 & echo $! ; exit 1"] });
+  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l"), argv: ["sh", "-c", "setsid sleep 30 & env -i sleep 30 & echo $! ; sleep 0.1; exit 1"] });
   assert.equal(r.outcome, "handoff");
   const pid = Number(readFileSync(join(d, "l"), "utf8").trim());
   assert.ok(pid > 1); assert.equal(pidStart(pid), null);
@@ -218,7 +222,7 @@ test("a session with surviving children is alive even when its leader is gone", 
   assert.equal(s.sessionStopped("s1"), true);
 });
 
-test("ended session is fenced; lost worker cannot change quota", async (t) => {
+test("ended session is fenced; lost worker cannot change quota", scoped, async (t) => {
   const d = scratch(t), { s } = setup(); execFileSync("git", ["init", "-q", d]);
   const l = s.claim("A", "s1");
   const p = runWorker({ store: s, worktree: d, prompt: "", lease: l, provider: "codex", logPath: join(d, "l"), argv: ["sh", "-c", "sleep 0.2; echo quota exceeded; exit 1"] });
@@ -255,7 +259,7 @@ test("equivalent scopes collide and BLOCKED cannot hide a second implementation"
   assert.throws(() => s.move(a, "RUNNING"), code("OWNER_BUSY"));
 });
 
-test("gate state survives between processes and heavy work holds the lock", async () => {
+test("gate state survives between processes and heavy work holds the lock", scoped, async () => {
   const { s, c } = setup(), u = (mem: number) => ({ mem, disk: 1 });
   s.gate(u(91)); assert.equal(s.gate(u(85)).allowed, false);
   await assert.rejects(runHeavy(s, "s1", ["true"], u(50)), code("RESOURCES"));
@@ -272,4 +276,37 @@ test("CLI rejects malformed values without changing state", (t) => {
   run("quota", "codex", "--limited", "true", "--source", "test");
   assert.throws(() => run("quota", "codex", "--limited", "tru", "--source", "test"));
   assert.match(run("quotas"), /"limited": 1/);
+});
+
+test("heavy lock is not released while a clean-environment child lives", scoped, async () => {
+  const { s } = setup();
+  await runHeavy(s, "s1", ["sh", "-c", "env -i sleep 31 & sleep 0.1"], { mem: 1, disk: 1 });
+  assert.equal(execFileSync("sh", ["-c", "pgrep -fx 'sleep 31' || true"], { encoding: "utf8" }), "");
+});
+
+test("a database from the first release is upgraded in place", (t) => {
+  const d = scratch(t), db = join(d, "c.db");
+  let s = new Store(db); s.add({ id: "A", title: "a", scope: ["x"] }); s.ready("A"); s.startSession("s1", "codex"); const l = s.claim("A", "s1");
+  s.db.exec("ALTER TABLE tasks DROP COLUMN previous_session"); s.close();
+  s = new Store(db); s.handoff(l, { done: "d", next: "n" });
+  assert.equal(s.get("A").state, "HANDOFF"); s.close();
+});
+
+test("nothing starts without isolation: the task is handed back and the lock stays free", async (t) => {
+  const d = scratch(t), { s } = setup(); execFileSync("git", ["init", "-q", d]);
+  const mark = join(d, "ran");
+  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s1"), provider: "codex", logPath: join(d, "l"), argv: ["touch", mark], isolated: false });
+  assert.equal(r.outcome, "handoff"); assert.match(s.checkpoints("A")[0]!.next, /no user systemd scope/);
+  await assert.rejects(runHeavy(s, "s2", ["touch", mark], { mem: 1, disk: 1 }, false), /no user systemd scope/);
+  assert.equal(existsSync(mark), false);
+  s.lock("heavy-build", "s3", 1);
+});
+
+test("a hand-off made before the upgrade still protects its live session", (t) => {
+  const d = scratch(t), db = join(d, "c.db");
+  let s = new Store(db); s.add({ id: "A", title: "a", scope: ["x"] }); s.ready("A"); s.startSession("s1", "codex", process.pid);
+  s.handoff(s.claim("A", "s1"), { done: "d", next: "n" });
+  s.db.exec("ALTER TABLE tasks DROP COLUMN previous_session"); s.close();
+  s = new Store(db); s.startSession("s2", "gemini");
+  assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_ALIVE")); s.close();
 });
