@@ -85,7 +85,8 @@ export interface AppContextValue {
   sseState: SseConnectionState;
   reconnectSse: () => void;
   subscribeSseBatch: (listener: (patch: SseBatchPatch) => void) => () => void;
-  subscribeSseReconnect: (listener: () => void) => () => void;
+  /** `poll`: no new connection, only the periodic refresh while the stream is down. */
+  subscribeSseReconnect: (listener: (poll: boolean) => void) => () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -118,7 +119,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
   const sseRef = useRef<SseClient | null>(null);
   const batchListenersRef = useRef(new Set<(patch: SseBatchPatch) => void>());
-  const reconnectListenersRef = useRef(new Set<() => void>());
+  const reconnectListenersRef = useRef(new Set<(poll: boolean) => void>());
 
   const devicesEnabled = Boolean(session?.modules?.devices);
 
@@ -235,9 +236,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const triggerActiveRefetch = () => {
+    const triggerActiveRefetch = (poll: boolean) => {
       for (const fn of reconnectListenersRef.current) {
-        fn();
+        fn(poll);
       }
     };
 
@@ -252,8 +253,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           fn(patch);
         }
       },
-      onReconnected: triggerActiveRefetch,
-      onFallbackPoll: triggerActiveRefetch,
+      onReconnected: () => triggerActiveRefetch(false),
+      onFallbackPoll: () => triggerActiveRefetch(true),
       onUnauthorized: handleUnauthorized,
       onStreamError: () => {
         void apiClient
@@ -429,7 +430,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const subscribeSseReconnect = useCallback((listener: () => void) => {
+  const subscribeSseReconnect = useCallback((listener: (poll: boolean) => void) => {
     reconnectListenersRef.current.add(listener);
     return () => {
       reconnectListenersRef.current.delete(listener);

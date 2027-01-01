@@ -70,7 +70,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       ]),
     [deviceId, activityPage],
   );
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload, view } = useLiveLoad(
     devicesEnabled,
     fetchAll,
     ([dev, hb, act]) => {
@@ -423,7 +423,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       </section>
 
       {/* Device Activity Log */}
-      <section className={PANEL_CLS}>
+      <section className={PANEL_CLS} {...view}>
         <div className="border-b border-[var(--border-subtle)] px-4 py-3">
           <h2 className="text-sm font-semibold">{t('deviceDetail.activityTitle')}</h2>
         </div>

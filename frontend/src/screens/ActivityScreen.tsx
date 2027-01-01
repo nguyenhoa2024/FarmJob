@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportActivity } from '../lib/permissions.ts';
@@ -172,7 +172,7 @@ export function ActivityScreen() {
       ),
     [qParam, actorParam, actionParam, deviceIdParam, fromParam, toParam, pageParam, pageSizeParam],
   );
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
     true,
     fetchPage,
     (res) => {
@@ -225,6 +225,7 @@ export function ActivityScreen() {
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
   const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
+  usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
   return (
     <div className="space-y-4">
@@ -363,7 +364,7 @@ export function ActivityScreen() {
         />
       ) : null}
 
-      <div className={PANEL_CLS}>
+      <div className={PANEL_CLS} {...view}>
         {loading && items.length === 0 ? (
           <TableSkeleton rows={6} cols={isMobile ? 2 : 5} />
         ) : items.length === 0 ? (

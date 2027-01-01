@@ -40,7 +40,7 @@ export function SystemScreen() {
     (signal: AbortSignal) => apiClient.getSystemMetrics(rangeParam, signal),
     [rangeParam],
   );
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload, view } = useLiveLoad(
     true,
     fetchRange,
     (res) => {
@@ -159,7 +159,7 @@ export function SystemScreen() {
           <EmptyState title={t('system.empty')} />
         </div>
       ) : (
-        <>
+        <div className="space-y-5" {...view}>
           {/* Current Host Summary Strip */}
           {current ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -261,7 +261,7 @@ export function SystemScreen() {
               />
             </section>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

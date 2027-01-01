@@ -46,7 +46,7 @@ export function EnrollmentCodesScreen() {
     devicesEnabled && allowed,
     fetchCodes,
     (res) => setCodes(res.items),
-    (patch) => (patch.devices.size > 0 || patch.activities.length > 0 ? 1000 : null),
+    (patch) => (patch.activities.some((a) => /^(enrollment\.|device\.enrolled$)/.test(a.action)) ? 300 : null),
   );
   // codes expire while the page is open
   const [nowMs, setNowMs] = useState(() => Date.now());

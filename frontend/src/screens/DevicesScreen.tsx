@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportDevices, canSeeDeviceIp } from '../lib/permissions.ts';
@@ -235,7 +235,7 @@ export function DevicesScreen() {
       ),
     [qParam, approvalParam, statusParam, outdatedParam, sortParam, orderParam, pageParam, pageSizeParam],
   );
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
     devicesEnabled,
     fetchPage,
     (res) => {
@@ -336,6 +336,7 @@ export function DevicesScreen() {
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
   const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
+  usePageInRange(ready, pageParam, totalPages, (p) => updateUrlParams({ page: p }, true));
 
   return (
     <div className="space-y-4">
@@ -547,7 +548,7 @@ export function DevicesScreen() {
       ) : null}
 
       {/* Data Panel */}
-      <div className={PANEL_CLS}>
+      <div className={PANEL_CLS} {...view}>
         {loading && items.length === 0 ? (
           <TableSkeleton rows={6} cols={isMobile ? 2 : 6} />
         ) : items.length === 0 ? (

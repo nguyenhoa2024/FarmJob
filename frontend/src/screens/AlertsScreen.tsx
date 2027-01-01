@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canAckAlerts } from '../lib/permissions.ts';
@@ -62,6 +62,7 @@ export function AlertsScreen() {
         page: number;
         page_size: number;
       }>,
+      replace = false,
     ) => {
       const nextState = overrides.state !== undefined ? overrides.state : stateParam;
       const nextType = overrides.type !== undefined ? overrides.type : typeParam;
@@ -76,6 +77,7 @@ export function AlertsScreen() {
           page: nextPage > 1 ? nextPage : undefined,
           page_size: nextSize !== 25 ? nextSize : undefined,
         }),
+        { replace },
       );
     },
     [stateParam, typeParam, pageParam, pageSizeParam, navigate],
@@ -94,7 +96,7 @@ export function AlertsScreen() {
       ),
     [stateParam, typeParam, pageParam, pageSizeParam],
   );
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
     true,
     fetchPage,
     (res) => {
@@ -127,6 +129,7 @@ export function AlertsScreen() {
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
   const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
+  usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
   return (
     <div className="space-y-4">
@@ -196,7 +199,7 @@ export function AlertsScreen() {
         />
       ) : null}
 
-      <div className={PANEL_CLS}>
+      <div className={PANEL_CLS} {...view}>
         {loading && items.length === 0 ? (
           <TableSkeleton rows={5} cols={isMobile ? 2 : 6} />
         ) : items.length === 0 ? (

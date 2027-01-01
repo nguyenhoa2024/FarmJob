@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
@@ -65,18 +65,22 @@ export function SettingsScreen() {
       memAlert !== settings.memory_alert_percent ||
       diskAlert !== settings.disk_alert_percent ||
       retentionDays !== settings.activity_retention_days);
-  const discardRef = useRef(false);
+  const [incoming, setIncoming] = useState<Settings | null>(null); // newest version from the server
   const fetchSettings = useCallback((signal: AbortSignal) => apiClient.getSettings(signal), []);
-  const { loading, loadErr, reload } = useLiveLoad(
+  const { loadErr, reload } = useLiveLoad(
     true,
     fetchSettings,
-    (res) => {
-      // Never overwrite what someone is typing. Saving an old version is refused with 409 and explained.
-      if (discardRef.current || (!dirty && !saving)) applySettingsToForm(res);
-      discardRef.current = false;
-    },
+    setIncoming,
     (patch) => (patch.activities.some((a) => a.action.startsWith('settings.')) ? 300 : null),
   );
+
+  // Never overwrite what someone is typing. Saving an old version is refused with 409 and explained.
+  // As soon as nothing is unsaved, the newest version is shown.
+  useEffect(() => {
+    if (incoming && !dirty && !saving && (!settings || incoming.version > settings.version)) {
+      applySettingsToForm(incoming);
+    }
+  }, [incoming, dirty, saving, settings, applySettingsToForm]);
 
   const handleSave = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -144,7 +148,7 @@ export function SettingsScreen() {
     }
   };
 
-  if (loading && !settings) {
+  if (!settings && !loadErr) {
     return (
       <div className="space-y-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-44" />
@@ -199,7 +203,7 @@ export function SettingsScreen() {
         <Button
           onClick={() => {
             setConflictReloaded(false);
-            discardRef.current = true; // asked for: the server's values replace unsaved edits
+            applySettingsToForm(incoming && incoming.version > settings.version ? incoming : settings); // drops unsaved edits
             reload();
           }}
           className="self-start sm:self-auto"
@@ -208,6 +212,16 @@ export function SettingsScreen() {
           <span>{t('common.refresh')}</span>
         </Button>
       </div>
+
+      {loadErr ? (
+        <ErrorState
+          message={tError(loadErr)}
+          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
+          retryLabel={t('common.retry')}
+          requestIdLabel={t('common.requestId')}
+          onRetry={() => reload(true)}
+        />
+      ) : null}
 
       {!editable ? (
         <div

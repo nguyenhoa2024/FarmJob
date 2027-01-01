@@ -54,6 +54,17 @@ describe('LiveLoader', () => {
     expect(s.timers()).toBe(0);
   });
 
+  it('lets a slow answer arrive while it is polled', async () => {
+    const s = setup();
+    void s.loader.load();
+    for (let i = 0; i < 8; i++) { s.loader.soon(0); s.tick(); }
+    expect(s.waiting).toHaveLength(1);
+    expect(s.waiting[0]!.signal.aborted).toBe(false);
+    s.waiting[0]!.ok('slow');
+    await settle();
+    expect(s.shown).toEqual(['slow']);
+  });
+
   it('writes nothing after stop', async () => {
     const s = setup();
     void s.loader.load();
