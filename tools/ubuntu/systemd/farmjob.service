@@ -1,0 +1,22 @@
+# User unit. Not installed automatically; see docs/DEPLOYMENT.md.
+[Unit]
+Description=FarmJob web console
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=%h/QuanLyPort/FarmJob/.farmjob/build/current/backend
+EnvironmentFile=%h/QuanLyPort/FarmJob/.farmjob/config/backend.env
+ExecStart=%h/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/main.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=yes
+CPUQuota=100%
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=default.target

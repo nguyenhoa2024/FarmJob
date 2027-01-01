@@ -1,0 +1,8 @@
+[Unit]
+Description=FarmJob verified database backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/QuanLyPort/FarmJob/tools/ubuntu/farmjobctl backup
+UMask=0077
+Nice=10
