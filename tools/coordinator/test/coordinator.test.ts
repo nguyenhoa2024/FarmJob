@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, pidStart } from "../store.ts";
 import { Gate, readUsage } from "../resources.ts";
-import { cleanTmp, createTmp } from "../tmpdir.ts";
-import { command, looksLimited, runWorker } from "../runner.ts";
+import { cleanTmp, createTmp, recordTmp } from "../tmpdir.ts";
+import { command, looksLimited, runHeavy, runWorker } from "../runner.ts";
 
 const MIN = 60_000;
 function scratch(t: { after(f: () => void): void }) { const d = mkdtempSync(join(tmpdir(), "fjcoord-")); t.after(() => rmSync(d, { recursive: true })); return d; }
@@ -124,7 +124,7 @@ test("build lock: one holder, tokens grow, stale holder cannot unlock", () => {
   const { s, c } = setup();
   const t1 = s.lock("heavy-build", "s1", 10);
   assert.throws(() => s.lock("heavy-build", "s2", 10), code("LOCKED"));
-  c.t += 11 * MIN;
+  c.t += 11 * MIN; // expiry alone is not proof that the holder stopped
   assert.throws(() => s.lock("heavy-build", "s2", 10), code("LOCKED"));
   s.endSession("s1");
   const t2 = s.lock("heavy-build", "s2", 10);
@@ -151,6 +151,13 @@ test("tmp cleanup removes only this session's files", (t) => {
   mkdirSync(join(a, "n")); writeFileSync(join(a, "n/f"), "12345"); symlinkSync(join(d, "keep.txt"), join(a, "l")); symlinkSync(join(d, "keepdir"), join(a, "ld"));
   assert.equal(cleanTmp(a, "s2").status, "CLEANUP_BLOCKED");
   assert.equal(cleanTmp(d, "s1").status, "CLEANUP_BLOCKED");
+  assert.deepEqual(cleanTmp(a, "s1").unknown!.sort(), ["l", "ld", "n", "n/f"]);
+  recordTmp(a, "s1"); writeFileSync(join(a, "foreign"), "not mine");
+  assert.deepEqual(cleanTmp(a, "s1").unknown, ["foreign"]);
+  assert.ok(existsSync(join(a, "n/f")) && existsSync(join(a, "foreign")));
+  renameSync(join(a, "foreign"), join(d, "foreign")); renameSync(join(a, "n/f"), join(a, "n/old")); writeFileSync(join(a, "n/f"), "replaced"); renameSync(join(a, "n/old"), join(d, "old"));
+  assert.deepEqual(cleanTmp(a, "s1").unknown, ["n/f"]);
+  writeFileSync(join(a, "n/f"), "12345"); recordTmp(a, "s1");
   assert.deepEqual(cleanTmp(a, "s1"), { created: 3, removed: 3, remaining: 0, bytes: 5, status: "CLEAN" });
   assert.ok(existsSync(b) && existsSync(join(d, "keep.txt")) && existsSync(join(d, "keepdir/x")) && !existsSync(a));
   renameSync(b, b + "x"); mkdirSync(b); writeFileSync(join(b, ".owner.json"), readFileSync(join(b + "x", ".owner.json")));
@@ -162,7 +169,7 @@ test("runner: quota exit hands off with a checkpoint, lost lease stops the worke
   execFileSync("git", ["init", "-q", d]);
   s.add({ id: "A", title: "a", scope: ["x"] }); s.ready("A");
   s.startSession("s1", "codex");
-  const base = { store: s, worktree: d, prompt: "hi" };
+  const base = { store: s, worktree: d, prompt: "hi\n" };
   const r = await runWorker({ ...base, lease: s.claim("A", "s1"), provider: "codex", logPath: join(d, "1.log"), argv: ["sh", "-c", "cat; echo \"You've hit your usage limit\"; exit 1"] });
   assert.equal(r.outcome, "handoff");
   assert.equal(s.get("A").state, "HANDOFF");
@@ -175,7 +182,6 @@ test("runner: quota exit hands off with a checkpoint, lost lease stops the worke
   s.db.prepare("UPDATE tasks SET generation=generation+1").run();
   assert.equal((await p).outcome, "lost");
   assert.equal(s.sessionStopped("s2"), true);
-  assert.equal(looksLimited("added a rate limiter and tests pass"), false);
   s.close();
 });
 
@@ -183,4 +189,87 @@ test("each CLI gets its prompt the way it accepts it", () => {
   assert.equal(command("codex", "/w", "P").stdin, "P");
   assert.ok(command("gemini", "/w", "P").argv.includes("--print=P"));
   assert.equal(command("claude", "/w", "P").stdin, "P");
+});
+
+test("quota detection reads only the CLI's closing message", () => {
+  for (const x of ["You've hit your usage limit. Try again later.", "ERROR: You've hit your usage limit", "HTTP 429 Too Many Requests", "Error: RESOURCE_EXHAUSTED: quota", "Individual quota reached", "\x1b[31mClaude usage limit reached\x1b[0m"]) assert.equal(looksLimited(x), true, x);
+  for (const x of ["test failed: usage limit label missing", "added a rate limiter and tests pass", "assert response 429 Too Many Requests in login test", "You've hit your usage limit\n1\n2\n3\n4"]) assert.equal(looksLimited(x), false, x);
+});
+
+test("handoff waits for the old worker; its orphaned children are stopped first", async (t) => {
+  const d = scratch(t), { s } = setup();
+  execFileSync("git", ["init", "-q", d]);
+  const l = s.claim("A", "s1"); s.setSessionPid("s1", process.pid);
+  s.handoff(l, { done: "d", next: "n" });
+  assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_ALIVE"));
+  s.endSession("s1");
+  const r = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l"), argv: ["sh", "-c", "setsid sleep 30 & echo $! ; exit 1"] });
+  assert.equal(r.outcome, "handoff");
+  const pid = Number(readFileSync(join(d, "l"), "utf8").trim());
+  assert.ok(pid > 1); assert.equal(pidStart(pid), null);
+  s.claim("A", "s3");
+});
+
+test("a session with surviving children is alive even when its leader is gone", async () => {
+  const { s } = setup(); const p = spawn("sleep", ["30"], { env: { ...process.env, FARMJOB_SESSION: "s1" } });
+  await new Promise((r) => p.once("spawn", r)); s.endSession("s1");
+  assert.equal(s.sessionStopped("s1"), false);
+  const gone = new Promise((r) => p.once("exit", r)); p.kill("SIGKILL"); await gone;
+  assert.equal(s.sessionStopped("s1"), true);
+});
+
+test("ended session is fenced; lost worker cannot change quota", async (t) => {
+  const d = scratch(t), { s } = setup(); execFileSync("git", ["init", "-q", d]);
+  const l = s.claim("A", "s1");
+  const p = runWorker({ store: s, worktree: d, prompt: "", lease: l, provider: "codex", logPath: join(d, "l"), argv: ["sh", "-c", "sleep 0.2; echo quota exceeded; exit 1"] });
+  s.db.prepare("UPDATE tasks SET generation=generation+1").run();
+  assert.equal((await p).outcome, "lost");
+  assert.equal(s.isLimited("codex"), false);
+  s.db.prepare("UPDATE tasks SET generation=generation-1").run();
+  assert.throws(() => s.renew(l), code("SESSION_ENDED"));
+});
+
+test("worker that cannot start releases the task", async (t) => {
+  const d = scratch(t), { s } = setup(); execFileSync("git", ["init", "-q", d]);
+  const r = await runWorker({ store: s, worktree: d, prompt: "x".repeat(130_000), lease: s.claim("A", "s2"), provider: "gemini", logPath: join(d, "l") });
+  assert.equal(r.outcome, "handoff"); assert.equal(s.get("A").state, "HANDOFF");
+  const q = await runWorker({ store: s, worktree: d, prompt: "", lease: s.claim("A", "s1"), provider: "codex", logPath: join(d, "no/such/log") });
+  assert.equal(q.outcome, "handoff"); s.claim("A", "s3");
+});
+
+test("test evidence belongs to one commit", () => {
+  const { s } = setup(); const l = s.claim("A", "s1");
+  s.checkpoint(l, { done: "a", next: "n", commit: "aaa", tests: "pass A" });
+  s.checkpoint(l, { done: "a2", next: "n" }); assert.equal(s.get("A").tests, "pass A");
+  s.checkpoint(l, { done: "b", next: "n", commit: "bbb" }); s.move(l, "REVIEW");
+  s.review("A", "claude", "bbb", { p0: 0, p1: 0, p2: 0 }, "ok");
+  assert.throws(() => s.done(l, "CLEAN"), code("NO_TESTS"));
+});
+
+test("equivalent scopes collide and BLOCKED cannot hide a second implementation", () => {
+  const { s } = setup(); const a = s.claim("A", "s1");
+  s.add({ id: "B", title: "b", scope: ["./backend//src/../src/x"] }); s.ready("B");
+  assert.throws(() => s.claim("B", "s2"), code("SCOPE_CONFLICT"));
+  s.move(a, "BLOCKED", "waiting");
+  s.add({ id: "C", title: "c", scope: ["other"] }); s.ready("C"); s.claim("C", "s1");
+  assert.throws(() => s.move(a, "RUNNING"), code("OWNER_BUSY"));
+});
+
+test("gate state survives between processes and heavy work holds the lock", async () => {
+  const { s, c } = setup(), u = (mem: number) => ({ mem, disk: 1 });
+  s.gate(u(91)); assert.equal(s.gate(u(85)).allowed, false);
+  await assert.rejects(runHeavy(s, "s1", ["true"], u(50)), code("RESOURCES"));
+  c.t += MIN; assert.equal(s.gate(u(50)).allowed, true);
+  const p = runHeavy(s, "s1", ["sleep", "0.3"], u(50));
+  assert.throws(() => s.lock("heavy-build", "s2", 1), code("LOCKED"));
+  assert.equal(await p, 0);
+  s.lock("heavy-build", "s2", 1);
+});
+
+test("CLI rejects malformed values without changing state", (t) => {
+  const d = scratch(t), env = { ...process.env, COORDINATOR_DB_PATH: join(d, "c.db") };
+  const run = (...a: string[]) => execFileSync(process.execPath, [new URL("../cli.ts", import.meta.url).pathname, ...a], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  run("quota", "codex", "--limited", "true", "--source", "test");
+  assert.throws(() => run("quota", "codex", "--limited", "tru", "--source", "test"));
+  assert.match(run("quotas"), /"limited": 1/);
 });

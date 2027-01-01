@@ -1,7 +1,8 @@
 // Runs one AI CLI under a task lease: renews the lease, stops it when ownership is lost, and hands off on quota limits.
 import { spawn, execFileSync } from "node:child_process";
 import { closeSync, openSync, readSync, fstatSync } from "node:fs";
-import { CoordError, type Lease, type Provider, type Store } from "./store.ts";
+import { CoordError, MARK, sessionPids, type Lease, type Provider, type Store } from "./store.ts";
+import type { Usage } from "./resources.ts";
 
 export function command(p: Provider, worktree: string, prompt: string): { argv: string[]; stdin: string } {
   if (p === "codex") return { argv: ["codex", "exec", "-C", worktree, "--sandbox", "workspace-write", "-"], stdin: prompt };
@@ -12,7 +13,21 @@ export function command(p: Provider, worktree: string, prompt: string): { argv: 
   }
   return { argv: ["claude", "--print", "--permission-mode", "acceptEdits"], stdin: prompt };
 }
-export const looksLimited = (tail: string) => /usage limit|rate.?limit(ed| reached| exceeded)|quota (exceeded|exhausted|reached)|RESOURCE_EXHAUSTED|out of (credits|quota)|hit your .*limit/i.test(tail);
+// Only the CLI's own closing lines count; the same words inside test output or code must not disable a provider.
+const LIMIT = /^(\W*error:?\s*)?(you('|’)ve (hit|reached) your .{0,30}limit|you have (hit|reached) your .{0,30}limit|(claude )?usage limit reached|(individual )?quota (has been )?(exceeded|exhausted|reached)|.{0,60}\bRESOURCE_EXHAUSTED\b|(.{0,60}\bstatus:? |http(\/[\d.]+)? )?429 too many requests|rate limit (reached|exceeded))/i;
+export const looksLimited = (tail: string) => tail.replace(/\x1b\[[\d;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-4).some((l) => LIMIT.test(l));
+const RETRY_MS = 15 * 60_000;
+
+/** Stop everything that carries the session marker. Each pid is matched by marker, so nothing else can be signalled. */
+export async function stopSession(id: string, graceMs = 5000): Promise<boolean> {
+  const signal = (s: NodeJS.Signals) => { for (const p of sessionPids(id)) try { process.kill(p, s); } catch { /* gone */ } };
+  for (const [sig, wait] of [["SIGTERM", graceMs], ["SIGKILL", 2000]] as const) {
+    if (!sessionPids(id).length) return true;
+    signal(sig);
+    for (const end = Date.now() + wait; Date.now() < end && sessionPids(id).length; ) await new Promise((r) => setTimeout(r, 50));
+  }
+  return !sessionPids(id).length;
+}
 
 function tailOf(path: string, max = 4000) {
   const fd = openSync(path, "r");
@@ -23,48 +38,65 @@ const git = (cwd: string, ...a: string[]) => { try { return execFileSync("git", 
 export type RunOpts = { store: Store; lease: Lease; provider: Provider; worktree: string; prompt: string; logPath: string; argv?: string[]; heartbeatMs?: number; checkpointMs?: number; leaseMinutes?: number };
 export type RunResult = { outcome: "exited" | "handoff" | "lost"; code: number | null };
 
+/** Every outcome except "lost" leaves the task in HANDOFF with a checkpoint and no process of this session alive. */
 export async function runWorker(o: RunOpts): Promise<RunResult> {
   const { store, lease, worktree } = o;
-  store.verify(lease);
-  const run = o.argv ? { argv: o.argv, stdin: o.prompt } : command(o.provider, worktree, o.prompt);
-  const [cmd, ...args] = run.argv;
-  const log = openSync(o.logPath, "a", 0o600);
-  const child = spawn(cmd!, args, { cwd: worktree, stdio: ["pipe", log, log], detached: true });
-  closeSync(log);
-  const exited = new Promise<number | null>((res) => { child.once("exit", (c) => res(c)); child.once("error", () => res(127)); });
-  if (child.pid) store.setSessionPid(lease.session, child.pid);
-  child.stdin!.on("error", () => {});
-  child.stdin!.end(run.stdin);
-  // detached gives the child its own process group, so this signal reaches only what we started
-  const stop = (sig: NodeJS.Signals) => { try { if (child.pid && child.exitCode === null) process.kill(-child.pid, sig); } catch { /* already gone */ } };
-  let lost = false, lastCp = Date.now();
   const snapshot = (next: string) => ({ done: "automatic checkpoint", next, commit: git(worktree, "rev-parse", "HEAD") || undefined, files: git(worktree, "status", "--porcelain").slice(0, 4000) });
-  const beat = setInterval(() => {
-    try {
-      store.renew(lease, o.leaseMinutes ?? 60);
-      if (Date.now() - lastCp >= (o.checkpointMs ?? 15 * 60_000)) { store.checkpoint(lease, snapshot("continue the running session")); lastCp = Date.now(); }
-    } catch (e) {
-      if (e instanceof CoordError) { lost = true; stop("SIGTERM"); setTimeout(() => stop("SIGKILL"), 10_000).unref(); }
-      // a busy database is retried on the next beat; the lease is far longer than one beat
-    }
-  }, o.heartbeatMs ?? 60_000);
-  const onSignal = () => stop("SIGTERM");
-  process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
-  const code = await exited;
-  clearInterval(beat);
-  process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal);
+  let code: number | null = null, lost = false, problem = "";
+  try {
+    store.verify(lease);
+    const run = o.argv ? { argv: o.argv, stdin: o.prompt } : command(o.provider, worktree, o.prompt);
+    const [cmd, ...args] = run.argv;
+    const log = openSync(o.logPath, "a", 0o600);
+    const child = spawn(cmd!, args, { cwd: worktree, stdio: ["pipe", log, log], detached: true, env: { ...process.env, [MARK]: lease.session } });
+    closeSync(log);
+    const exited = new Promise<number | null>((res) => { child.once("exit", (c) => res(c)); child.once("error", () => res(127)); });
+    if (child.pid) store.setSessionPid(lease.session, child.pid);
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(run.stdin);
+    let lastCp = Date.now();
+    const beat = setInterval(() => {
+      try {
+        store.renew(lease, o.leaseMinutes ?? 60);
+        if (Date.now() - lastCp >= (o.checkpointMs ?? 15 * 60_000)) { store.checkpoint(lease, snapshot("continue the running session")); lastCp = Date.now(); }
+      } catch (e) {
+        if (e instanceof CoordError && !lost) { lost = true; void stopSession(lease.session); }
+        // a busy database is retried on the next beat; the lease is far longer than one beat
+      }
+    }, o.heartbeatMs ?? 60_000);
+    const onSignal = () => void stopSession(lease.session);
+    process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
+    code = await exited;
+    clearInterval(beat);
+    process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal);
+  } catch (e) {
+    if (e instanceof CoordError) lost = true; else problem = (e as Error).message;
+  }
+  const stopped = await stopSession(lease.session);
   try {
     if (lost) return { outcome: "lost", code };
-    if (code !== 0) {
-      const limited = looksLimited(tailOf(o.logPath));
-      if (limited) store.setQuota(o.provider, true, null, "cli output");
-      store.handoff(lease, snapshot(limited ? "provider limit reached: another AI continues from this diff" : `worker exited with code ${code}: read the log, then continue`));
-      return { outcome: "handoff", code };
-    }
-    store.checkpoint(lease, snapshot("coordinator verifies the result"));
-    return { outcome: "exited", code };
+    const limited = !problem && code !== 0 && looksLimited(tailOf(o.logPath));
+    const next = problem ? `worker could not start: ${problem}` : code === 0 ? "worker finished: verify, test and commit its work"
+      : limited ? "provider limit reached: another AI continues from this diff" : `worker exited with code ${code}: read the log, then continue`;
+    store.handoff(lease, snapshot(next), limited ? new Date(store.now() + RETRY_MS).toISOString() : undefined);
+    return { outcome: !problem && code === 0 ? "exited" : "handoff", code };
   } catch (e) {
     if (e instanceof CoordError) return { outcome: "lost", code };
     throw e;
-  } finally { store.endSession(lease.session); }
+  } finally { if (stopped) store.endSession(lease.session); }
+}
+
+/** Run one heavy command (build, browser suite) while holding the machine-wide lock. */
+export async function runHeavy(store: Store, session: string, argv: string[], usage: Usage): Promise<number> {
+  if (!store.gate(usage).allowed) throw new CoordError("RESOURCES", "RAM or disk reached 90%; needs two samples under 80% taken 60 s apart");
+  const token = store.lock("heavy-build", session, 60);
+  const onSignal = () => void stopSession(session);
+  process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
+  try {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: "inherit", env: { ...process.env, [MARK]: session } });
+    return await new Promise<number>((res) => { child.once("exit", (c) => res(c ?? 1)); child.once("error", () => res(127)); });
+  } finally {
+    process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal);
+    if (await stopSession(session)) store.unlock("heavy-build", session, token);
+  }
 }

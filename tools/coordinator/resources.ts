@@ -9,8 +9,9 @@ export function readUsage(path: string): Usage {
   return { mem: 100 * (1 - m.MemAvailable! / m.MemTotal!), disk: (100 * used) / (used + d.bavail) };
 }
 export class Gate {
-  private held = false;
-  private good: number | null = null;
+  held: boolean;
+  good: number | null;
+  constructor(held = false, good: number | null = null) { this.held = held; this.good = good; }
   /** Feed one sample; returns whether a new heavy build may start and whether to warn. */
   sample(u: Usage, now: number): { allowed: boolean; warn: boolean } {
     const top = Math.max(u.mem, u.disk);
