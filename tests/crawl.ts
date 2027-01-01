@@ -167,6 +167,7 @@ try {
     try {
       const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 800, permissions: ["clipboard-read", "clipboard-write"] });
       await ctx.addInitScript(() => { window.setInterval = (() => 0) as any; }); // no clocks, no polling
+      await ctx.route("**/api/v1/stream", () => {}); // never answered: pushed data cannot pass for the effect of a click
       await signIn(ctx, stack.url, role, stack.password);
       const page = await ctx.newPage(); let here = tag; watch(page, () => here); await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
       const all = await menu(page), list = all.find((x) => /devices$/.test(x)); if (list) all.push(`${list}/${stack.devices[2]!.id}`, `${list}/${stack.devices[0]!.id}`);

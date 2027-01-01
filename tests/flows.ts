@@ -49,6 +49,11 @@ const flows: Flow[] = [
     await live(v.page); await button(v.page, /^Sign out$/).click(); await v.page.locator("#login-username").waitFor();
     assert.equal((await v.ctx.request.get(s.url + "/api/v1/auth/me")).status(), 401); v.check(); await v.ctx.close();
   }],
+  ["sign-out without network says so and keeps the session", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); await v.page.route("**/auth/logout", (r) => r.abort());
+    await button(v.page, /^Sign out$/).click(); await v.page.getByText(/Unable to reach/).first().waitFor(); assert.equal((await v.ctx.request.get(s.url + "/api/v1/auth/me")).status(), 200); assert.ok(await v.page.locator("main h1").count());
+    await v.page.unroute("**/auth/logout"); await button(v.page, /^Sign out$/).click(); await v.page.locator("#login-username").waitFor(); v.check(); await v.ctx.close();
+  }],
   ["language and theme survive a reload", "core", async (s) => {
     const v = await visitor(s); await v.login("admin0"); await live(v.page);
     await v.page.getByRole("button", { name: "vi", exact: true }).first().click(); await v.page.getByRole("button", { name: /^Tối$/ }).first().click();
@@ -99,7 +104,7 @@ const flows: Flow[] = [
     const before = (await s.admin("GET", "/system/backups")).items.length;
     await button(v.page.locator("main"), /(create|new|back ?up now).*/i).click(); if (await dialog(v.page).count()) await dialog(v.page).locator("button").last().click();
     let items: any[] = []; await until("backup listed by the API", async () => (items = (await s.admin("GET", "/system/backups")).items).length === before + 1);
-    await v.page.locator("main").getByText(items[0].name).first().waitFor(); assert.ok(items[0].size_bytes > 0); v.check(); await v.ctx.close();
+    await v.page.locator("main").getByText(items[0].name).filter({ visible: true }).first().waitFor(); assert.ok(items[0].size_bytes > 0); v.check(); await v.ctx.close();
   }],
   ["API document page lists real operations", "core", async (s) => {
     const v = await visitor(s); await v.login("viewer"); await live(v.page);
