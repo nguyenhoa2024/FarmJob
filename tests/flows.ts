@@ -76,7 +76,7 @@ const flows: Flow[] = [
   }],
   ["users: create, duplicate, change role, disable, reset password", "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^409 POST .*\/users$/); await v.login("admin2"); await live(v.page); await v.go("/users");
-    const find = async (n: string) => (await s.admin("GET", "/users")).items.find((u: any) => u.username === n);
+    const find = async (n: string) => (await s.admin("GET", "/users?page_size=100")).items.find((u: any) => u.username === n);
     const create = async (n: string) => { await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-username").fill(n); await v.page.locator("#new-user-password").fill("first-password-1"); await v.page.locator("#new-user-role").selectOption("viewer"); await dialog(v.page).locator('button[type="submit"]').click(); };
     await create("flow.user"); await until("user created", async () => (await find("flow.user"))?.role === "viewer"); await dialog(v.page).waitFor({ state: "detached" });
     await create("flow.user"); await dialog(v.page).getByText(/already taken/).waitFor(); await v.page.keyboard.press("Escape");
@@ -228,6 +228,35 @@ const flows: Flow[] = [
     await v.go("/enrollment-codes"); const { code } = await s.admin("POST", "/enrollment-codes", { label: "watched code" }); const row = main.locator("tr").filter({ hasText: "watched code" }); await row.getByText("Active", { exact: true }).waitFor();
     await fetch(s.api + "/device/enroll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, install_id: randomUUID(), name: "Other client", model: "iPhone15,2", os_version: "18.1", app_version: "1.2.0", app_build: "12" }) }); await row.getByText("Used", { exact: true }).waitFor({ timeout: 5000 });
     v.check(); await v.ctx.close();
+  }],
+  ["eight tabs share one live stream, which outlives the tab that owns it", "restart2" as "core", async (s) => {
+    const v = await visitor(s); await v.login("admin2"); await live(v.page); let opened = 0; v.ctx.on("request", (r) => { if (r.url().endsWith("/api/v1/stream")) opened++; });
+    const open = async () => { const p = await v.ctx.newPage(); await p.goto(s.url + "/#/users"); await live(p); return p; };
+    const tabs = await Promise.all(Array.from({ length: 7 }, open)); assert.equal(opened, 0, "another tab opened a stream of its own");
+    const arrives = async (name: string, pages: Page[]) => { await s.admin("POST", "/users", { username: name, password: "first-password-1", role: "viewer" }); const t = Date.now(); await Promise.all(pages.map((p) => p.locator("main").getByText(name, { exact: true }).first().waitFor({ timeout: 5000 }))); return Date.now() - t; };
+    await v.page.goto(s.url + "/#/users"); await live(v.page); console.log(`     new user visible in all 8 tabs after ${await arrives("tab.first", [v.page, ...tabs])} ms`);
+    opened = 0; await v.page.close(); await until("another tab takes over", () => opened === 1); await Promise.all(tabs.map(live)); await arrives("tab.second", tabs); assert.equal(opened, 1);
+    // signing out in one place ends every tab
+    const csrf = (await (await v.ctx.request.get(s.url + "/api/v1/auth/me")).json()).csrf_token; await v.ctx.request.post(s.url + "/api/v1/auth/logout", { headers: { "x-csrf-token": csrf } });
+    await Promise.all(tabs.map((p) => p.locator("#login-username").waitFor({ timeout: 10_000 }))); await v.ctx.close();
+  }],
+  ["live: a suspended tab loses the stream to a visible one", "restart2" as "core", async (s) => {
+    const v = await visitor(s); await v.login("admin3"); await live(v.page); await v.go("/users"); const other = await v.ctx.newPage(); await other.goto(s.url + "/#/users"); await live(other);
+    const cdp = await v.ctx.newCDPSession(v.page); await cdp.send("Debugger.enable"); await cdp.send("Debugger.pause"); // runs no more code but keeps its lock, like a tab on a locked phone
+    const taken = other.waitForRequest((r) => r.url().endsWith("/api/v1/stream"), { timeout: 10_000 }); await other.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await taken; await live(other);
+    await s.admin("POST", "/users", { username: "while.frozen", password: "first-password-1", role: "viewer" }); await other.locator("main").getByText("while.frozen", { exact: true }).first().waitFor({ timeout: 5000 });
+    await cdp.send("Debugger.resume"); await cdp.send("Debugger.disable"); await live(v.page); await v.page.locator("main").getByText("while.frozen", { exact: true }).first().waitFor({ timeout: 10_000 }); v.check(); await v.ctx.close();
+  }],
+  ["users and enrollment codes: pages come from the server", "devices2" as "devices", async (s) => {
+    const v = await visitor(s), main = v.page.locator("main"); await v.login("admin4"); await live(v.page); const asked: string[] = []; v.page.on("request", (r) => { const u = new URL(r.url()); if (/\/(users|enrollment-codes)$/.test(u.pathname) && r.method() === "GET") asked.push(u.search); });
+    const have = (await s.admin("GET", "/users")).total; for (let i = have; i < 50; i++) await s.admin("POST", "/users", { username: `page.user${i}`, password: "first-password-1", role: "viewer" });
+    const rows = () => main.locator("tbody tr").filter({ visible: true }).count(), names = () => main.locator("tbody tr td:first-child").allInnerTexts(), next = () => button(main, /^Next/).click();
+    await v.go("/users"); await until("25 rows", async () => (await rows()) === 25); const one = await names(); await next(); await until("other rows", async () => (await rows()) === 25 && (await names())[0] !== one[0]); assert.equal((await names()).filter((n) => one.includes(n)).length, 0);
+    // the new user opens page 3, where it is the only row
+    await button(v.page, /^New user$/).click(); await v.page.locator("#new-user-username").fill("page.last"); await v.page.locator("#new-user-password").fill("first-password-1"); await dialog(v.page).locator('button[type="submit"]').click(); await until("page 3", async () => (await names()).join().includes("page.last") && (await rows()) === 1);
+    await v.go("/enrollment-codes"); await until("25 codes", async () => (await rows()) === 25); const before = (await names())[0]; await next(); await until("the rest", async () => (await names())[0] !== before && (await rows()) === Math.min(25, (await s.admin("GET", "/enrollment-codes")).total - 25));
+    await v.page.locator("#enroll-label").fill("made on page two"); await main.locator('form button[type="submit"]').click(); await until("back on page 1", async () => (await names()).includes("made on page two") && (await rows()) === 25);
+    assert.ok(asked.length && asked.every((q) => /page=\d+&page_size=25/.test(q)), asked.join()); v.check(); await v.ctx.close();
   }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/activity");

@@ -26,6 +26,9 @@ export interface SseClientOptions {
   onFallbackPoll?: () => void;
   onStreamError?: () => void;
   onUnauthorized?: () => void;
+  /** Every event as received, and every sign of life in between. */
+  onFrame?: (event: string, data: string) => void;
+  onAlive?: () => void;
 }
 
 const STREAM_EVENT_NAMES = [
@@ -79,11 +82,15 @@ export class SseClient {
   private readonly onFallbackPoll?: () => void;
   private readonly onStreamError?: () => void;
   private readonly onUnauthorized?: () => void;
+  private readonly onFrame?: (event: string, data: string) => void;
+  private readonly onAlive?: () => void;
 
   private abortCtrl: AbortController | null = null;
   private connectionGeneration = 0;
   private active = false;
   private hasConnectedOnce = false;
+  /** Events may have passed unseen, so the next connection must reload what is shown. */
+  private missed = false;
   private attempt = 0;
   private rateLimitAttempt = 0;
   private state: SseConnectionState = 'disconnected';
@@ -118,6 +125,8 @@ export class SseClient {
     this.onFallbackPoll = opts.onFallbackPoll;
     this.onStreamError = opts.onStreamError;
     this.onUnauthorized = opts.onUnauthorized;
+    this.onFrame = opts.onFrame;
+    this.onAlive = opts.onAlive;
   }
 
   getState(): SseConnectionState {
@@ -140,6 +149,43 @@ export class SseClient {
     this.abortCurrent();
     this.clearPending();
     this.setState('disconnected');
+  }
+
+  /** Stays ready without a connection of its own. Another tab passes events on through `relay` and `relayState`. */
+  follow(missed: boolean): void {
+    this.active = true;
+    this.connectionGeneration += 1;
+    this.clearTimers();
+    this.abortCurrent();
+    this.missed = missed;
+    this.flushPending();
+    this.setState(missed ? 'reconnecting' : 'connecting');
+  }
+
+  /** Takes over the connection. */
+  lead(): void {
+    this.active = true;
+    void this.connect();
+  }
+
+  relay(event: string, data: string): void {
+    if (this.active) this.processFrame(event, data);
+  }
+
+  relayState(next: SseConnectionState): void {
+    if (!this.active || next === this.state) return;
+    const dropped = this.state === 'connected';
+    this.setState(next);
+    if (next !== 'connected') {
+      this.missed = true;
+      if (dropped) this.onStreamError?.();
+      return;
+    }
+    this.hasConnectedOnce = true;
+    if (this.missed) {
+      this.missed = false;
+      this.onReconnected?.();
+    }
   }
 
   reconnectNow(): void {
@@ -248,7 +294,8 @@ export class SseClient {
     }
 
     // also after failed first attempts: changes since the page loaded were missed
-    const isReconnect = this.hasConnectedOnce || this.attempt > 0 || this.rateLimitAttempt > 0;
+    const isReconnect = this.hasConnectedOnce || this.missed || this.attempt > 0 || this.rateLimitAttempt > 0;
+    this.missed = false;
     this.hasConnectedOnce = true;
     this.attempt = 0;
     this.rateLimitAttempt = 0;
@@ -286,6 +333,7 @@ export class SseClient {
       const evtType = currentEvent || 'message';
       currentEvent = '';
       dataLines = [];
+      this.onFrame?.(evtType, rawData);
       this.processFrame(evtType, rawData);
     };
 
@@ -305,7 +353,9 @@ export class SseClient {
 
           if (line === '') {
             dispatchFrame();
-          } else if (!line.startsWith(':')) {
+          } else if (line.startsWith(':')) {
+            this.onAlive?.();
+          } else {
             const colonIdx = line.indexOf(':');
             const field = colonIdx >= 0 ? line.slice(0, colonIdx) : line;
             let val = colonIdx >= 0 ? line.slice(colonIdx + 1) : '';

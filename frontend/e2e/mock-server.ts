@@ -89,6 +89,12 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return JSON.parse(raw) as unknown;
 }
 
+function pageOf<T>(all: T[], sp: URLSearchParams) {
+  const page = Number(sp.get('page') ?? 1);
+  const page_size = Number(sp.get('page_size') ?? 25);
+  return { items: all.slice((page - 1) * page_size, page * page_size), page, page_size, total: all.length };
+}
+
 function hasUnknownKeys(obj: Record<string, unknown>, allowed: readonly string[]): boolean {
   const allowedSet = new Set(allowed);
   return Object.keys(obj).some((k) => !allowedSet.has(k));
@@ -1069,7 +1075,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           return;
         }
         if (method === 'GET') {
-          sendJson(res, 200, { items: enrollmentCodes }, reqId);
+          sendJson(res, 200, pageOf(enrollmentCodes, sp), reqId);
           return;
         }
         if (method === 'POST') {
@@ -1416,7 +1422,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           return;
         }
         if (method === 'GET') {
-          sendJson(res, 200, { items: users.map(toPublicUser) }, reqId);
+          sendJson(res, 200, pageOf(users.map(toPublicUser), sp), reqId);
           return;
         }
         if (method === 'POST') {

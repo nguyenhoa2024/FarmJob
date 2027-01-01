@@ -45,5 +45,41 @@ for ms in 0.02 0.05 0.1 0.2 0.25 0.3 0.35 0.4 0.5 3; do
 done; [[ $(pair) == "$after" && $killed -gt 0 ]] || bad "activation after kills"; ok "killed activation leaves the old or the new pair, never a mix ($killed kills)"
 ln -s /etc "$home/build/releases/$C/backend/src/link"; if "$ctl" activate $C >/dev/null 2>&1; then bad "nested symlink accepted"; fi; ok "rejects a release with a nested symlink"
 echo 'touch "$FARMJOB_HOME/ran"' >"$home/evil"; ln -s "$home/evil" "$home/config/backend.env"; if "$ctl" status >/dev/null 2>&1; then bad "symlinked backend.env accepted"; fi; [[ ! -e $home/ran ]] || bad "ran a redirected backend.env"; ok "never runs a redirected backend.env"
-[[ $n == 12 ]] || bad "only $n checks ran"
+# a failed, stopped or successful build removes what it made, and nothing else
+rm "$home/config/backend.env"; export RAN=$home/build-ran
+repo=$home/repo; mkdir -p "$repo"/{backend/src,frontend,docs,tools}; cp -r "$root/tools/ubuntu" "$repo/tools/"; cp "$root/docs/openapi.yaml" "$repo/docs/"; echo 1 >"$repo/backend/src/a.ts"
+for p in backend frontend; do
+  printf '{"name":"%s","version":"1.0.0","scripts":{"build":"sh build.sh"}}\n' $p >"$repo/$p/package.json"
+  printf '{"name":"%s","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"%s","version":"1.0.0"}}}\n' $p $p >"$repo/$p/package-lock.json"
+done
+cat >"$repo/frontend/build.sh" <<'E'
+echo "$MODE" >>"$RAN"; mkdir -p dist node_modules/x; echo built >dist/index.html; ln -s ../x node_modules/x/link
+case $MODE in
+  fail) exit 1 ;;
+  stray) echo mine >../notes.txt; exit 1 ;;
+  inside) echo mine >src.local; exit 1 ;;
+  moved) mv "$OLD" dist/old.txt; exit 1 ;;
+  slow) : >"$READY"; sleep 20 ;;
+esac
+E
+git -C "$repo" init -q; git -C "$repo" add -A; git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm t
+rel=$repo/tools/ubuntu/farmjobctl
+left() { find "$home/build/releases" -maxdepth 1 -name '.build-*' | wc -l; }
+if MODE=fail "$rel" release >/dev/null 2>&1; then bad "broken build published"; fi; [[ $(cat "$RAN") == fail && $(left) == 0 && $(active) == "$A" ]] || bad "failed build leaves files"; ok "failed build publishes nothing and removes its files"
+export READY=$home/ready; MODE=slow setsid "$rel" release >"$home/slow.log" 2>&1 & pid=$!
+for _ in {1..100}; do [[ -e $READY ]] && break; sleep 0.1; done; [[ -e $READY ]] || bad "slow build did not start: $(cat "$home/slow.log")"
+kill -TERM -- "-$pid"; if wait "$pid"; then bad "stopped build succeeded"; fi; [[ $(left) == 0 ]] || bad "stopped build leaves files"; ok "stopped build removes its files"
+export OLD=$home/old.txt; echo older >"$OLD"; sleep 1.1; seen=0
+for m in stray inside moved; do
+  if err=$(MODE=$m "$rel" release 2>&1 >/dev/null); then bad "$m build published"; fi
+  seen=$((seen+1)); [[ $err == *CLEANUP_BLOCKED* && $(left) == "$seen" ]] || bad "$m: $err"
+done
+b=("$home"/build/releases/.build-*)
+[[ $(cat "${b[@]/%//notes.txt}" 2>/dev/null) == mine && $(cat "${b[@]/%//frontend/src.local}" 2>/dev/null) == mine && $(cat "${b[@]/%//frontend/dist/old.txt}" 2>/dev/null) == older ]] || bad "foreign file lost"
+ok "keeps the directory and names the file when something else wrote there"
+name=$(MODE=ok "$rel" release); [[ $(left) == 3 && -s $home/build/releases/$name/web/index.html ]] || bad "good build"; ok "good build publishes and removes its work directory"
+printf 'PORT=1\nSTATIC_DIR=web\nCOORDINATOR_DB_PATH=/x\n' >"$home/config/backend.env"; chmod 644 "$home/config/backend.env"; sum() { find "$home" -xdev -printf '%p %s %T@\n' | sort | sha256sum; }; was=$(sum)
+if out=$("$ctl" check); then bad "check passed a bad setup"; fi; [[ $out == *"FAIL  backend.env must have mode 600"* && $out == *"FAIL  STATIC_DIR"* && $out == *"ok    port 1 is free"* && $out == *"ok    active release"* && $(sum) == "$was" ]] || bad "check: $out"
+sed -i 's|^STATIC_DIR=.*|STATIC_DIR=/web|' "$home/config/backend.env"; chmod 600 "$home/config/backend.env"; "$ctl" check >/dev/null || bad "check refuses a good setup"; ok "check reports what is missing and changes nothing"
+[[ $n == 17 ]] || bad "only $n checks ran"
 echo "$n checks passed"

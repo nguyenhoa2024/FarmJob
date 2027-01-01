@@ -69,11 +69,11 @@ export function open(path: string, slow: (name: string) => void = name => consol
     namedRun('addUser', 'insert into users(id,username,password,role,created_at) values(?,?,?,?,?)', id, username, digest, role, at)
     return id
   }
-  const fields = 'select id,label,(select username from users where id=codes.created_by) as created_by,created_at,expires_at,used_at,device_id from codes'
-  function page(table: string, clauses: string[], args: Value[], order: string, q: Row, limit?: number) {
+  const codeFields = 'id,label,(select username from users where id=codes.created_by) as created_by,created_at,expires_at,used_at,device_id'
+  function page(table: string, clauses: string[], args: Value[], order: string, q: Row, limit?: number, fields = '*') {
     const from = ' from ' + table + (clauses.length ? ' where ' + clauses.join(' and ') : '')
     const page = q.page ?? 1, page_size = q.page_size ?? 25
-    const items = namedAll(table + 'Page', 'select *' + from + ' order by ' + order + ' limit ? offset ?', ...args, limit ?? page_size, limit ? 0 : (page - 1) * page_size)
+    const items = namedAll(table + 'Page', 'select ' + fields + from + ' order by ' + order + ' limit ? offset ?', ...args, limit ?? page_size, limit ? 0 : (page - 1) * page_size)
     return { items, page, page_size, total: limit ? items.length : namedOne(table + 'Count', 'select count(*) n' + from, ...args)!.n }
   }
   db.function('versionKey', { deterministic: true }, version => {
@@ -90,8 +90,8 @@ export function open(path: string, slow: (name: string) => void = name => consol
     saveSettings(next: Row) {
       namedRun('saveSettings', 'update settings set ' + Object.keys(next).map(k => k + '=?').join(','), ...Object.values(next))
     },
-    codes: () => all(fields + ' order by rowid desc'),
-    code: (id: string) => one(fields + ' where id=?', id),
+    codes: (q: Row) => page('codes', [], [], 'rowid desc', q, undefined, codeFields),
+    code: (id: string) => one('select ' + codeFields + ' from codes where id=?', id),
     buckets(start: number, span: number) {
       const fields = ['cpu_percent', 'load1', 'mem_used_mb', 'mem_total_mb', 'swap_used_mb', 'disk_used_gb', 'disk_total_gb']
       const avg = fields.map(k => (k.endsWith('_mb') ? 'round(avg(' + k + '))' : 'avg(' + k + ')') + ' as ' + k)
@@ -134,7 +134,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     logout: (sid: Value) => namedRun('logout', 'delete from sessions where hash=?', sid),
     changePassword: (digest: Value, id: Value) => namedRun('changePassword', 'update users set password=? where id=?', digest, id),
     expireOthers: (id: Value, sid: Value) => namedRun('expireOthers', 'delete from sessions where user_id=? and hash<>?', id, sid),
-    users: () => namedAll('users', 'select * from users'),
+    users: (q: Row) => page('users', [], [], 'rowid', q),
     usernameExists: (username: Value) => namedOne('usernameExists', 'select id from users where username=?', username),
     user: (id: Value) => namedOne('user', 'select * from users where id=?', id),
     editUser: (role: Value, disabled: Value, digest: Value, id: Value) => namedRun('editUser', 'update users set role=?,disabled=?,password=? where id=?', role, disabled, digest, id),

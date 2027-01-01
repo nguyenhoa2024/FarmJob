@@ -143,7 +143,9 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             fail(503, 'NOT_READY')
           }
           if (path === '/stream') {
-            if ([...streams].filter(s => s.id === auth.id).length >= 4) { res.header('Retry-After', 15); fail(429, 'RATE_LIMITED') }
+            // A session is one browser, which allows 6 connections per host. More streams would leave none for requests.
+            const own = [...streams].filter(s => s.id === auth.id)
+            if (own.length >= 16 || own.filter(s => s.sid === sid).length >= 4) { res.header('Retry-After', 15); fail(429, 'RATE_LIMITED') }
             res.hijack()
             const client = { reply: res, sid, id: auth.id, role: auth.role }
             streams.add(client)

@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canManageUsers } from '../lib/permissions.ts';
@@ -35,6 +35,8 @@ export function UsersScreen() {
   const allowed = canManageUsers(session?.user.role);
 
   const [users, setUsers] = useState<User[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   // Create user modal
@@ -57,18 +59,22 @@ export function UsersScreen() {
   // Disable user confirmation modal
   const [disableTarget, setDisableTarget] = useState<User | null>(null);
 
-  const fetchUsers = useCallback((signal: AbortSignal) => apiClient.getUsers(signal), []);
-  const { loading, loadErr, reload } = useLiveLoad(
+  const fetchUsers = useCallback(
+    (signal: AbortSignal) => apiClient.getUsers({ page, page_size: PAGE_SIZE }, signal),
+    [page],
+  );
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
     allowed,
     fetchUsers,
-    (res) => setUsers(res.items),
+    (res) => {
+      setUsers(res.items);
+      setTotal(res.total);
+    },
     (patch) => (patch.activities.some((a) => /^(user|auth)\./.test(a.action)) ? 1000 : null),
   );
 
-  const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const visible = users.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  usePageInRange(ready, page, totalPages, setPage);
 
   // passwords must not outlive their dialog
   const closeCreate = () => {
@@ -107,12 +113,15 @@ export function UsersScreen() {
     setCreateErr(null);
     setCreating(true);
     try {
-      const created = await apiClient.createUser({
+      await apiClient.createUser({
         username: newUsername.trim(),
         password: newPassword,
         role: newRole,
       });
-      setUsers((prev) => [...prev, created]);
+      // the newest user is last: go there, or reload when already there
+      const last = Math.ceil((total + 1) / PAGE_SIZE);
+      if (last === page) reload(true);
+      else setPage(last);
       setCreateOpen(false);
       setNewUsername('');
       setNewPassword('');
@@ -227,13 +236,13 @@ export function UsersScreen() {
         />
       ) : null}
 
-      <div className={PANEL_CLS}>
+      <div className={PANEL_CLS} {...view}>
         {loading && users.length === 0 ? (
           <TableSkeleton rows={4} cols={isMobile ? 2 : 5} />
         ) : isMobile ? (
           /* Mobile List of Rows (< 768px) */
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="users-mobile-list">
-            {visible.map((u) => {
+            {users.map((u) => {
               const isSelf = session?.user.id === u.id;
               const busy = busyUserId === u.id;
               return (
@@ -337,7 +346,7 @@ export function UsersScreen() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {visible.map((u) => {
+                {users.map((u) => {
                   const isSelf = session?.user.id === u.id;
                   const busy = busyUserId === u.id;
                   return (
@@ -421,17 +430,17 @@ export function UsersScreen() {
             </table>
           </div>
         )}
-        {users.length > PAGE_SIZE ? (
+        {total > PAGE_SIZE ? (
           <Pagination
-            page={safePage}
+            page={page}
             pageSize={PAGE_SIZE}
-            total={users.length}
+            total={total}
             summaryText={t('pagination.summary', {
-              from: (safePage - 1) * PAGE_SIZE + 1,
-              to: Math.min(users.length, safePage * PAGE_SIZE),
-              total: users.length,
+              from: (page - 1) * PAGE_SIZE + 1,
+              to: Math.min(total, page * PAGE_SIZE),
+              total,
             })}
-            pageOfText={t('pagination.pageOf', { page: safePage, totalPages })}
+            pageOfText={t('pagination.pageOf', { page: page, totalPages })}
             prevLabel={t('pagination.prev')}
             nextLabel={t('pagination.next')}
             onPageChange={setPage}

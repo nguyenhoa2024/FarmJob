@@ -53,6 +53,6 @@ export async function startStack(o: { devices: boolean; synthetic?: number; quie
     }
     // quiet: nothing may change on its own while buttons are tried
     if (o.quiet) await admin("PATCH", "/settings", { version: (await admin("GET", "/settings")).version, offline_after_seconds: 86400 });
-    return { url, api, password, admin, devices, beat, start, stop, close, log };
+    return { url, api, password, admin, devices, beat, start, stop, close, log, pid: () => proc!.pid! };
   } catch (e) { await close(); throw e; }
 }

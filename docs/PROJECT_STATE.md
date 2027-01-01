@@ -3,7 +3,7 @@
 Cập nhật 02/01/2027. FarmJob là website và server quản trị độc lập, phạm vi trong [SCOPE](SCOPE.md).
 
 - Mã nằm trên nhánh tích hợp `feat/device-console`. `main` chưa thay đổi.
-- Đã có: giao diện VI/EN, API theo [contract 1.1](openapi.yaml), SQLite, backup và phục hồi, bộ điều phối AI, công cụ release và rollback.
+- Đã có: giao diện VI/EN, API theo [contract 1.2](openapi.yaml), SQLite, backup và phục hồi, bộ điều phối AI, công cụ release và rollback.
 - Kết quả kiểm thử: [TEST_REPORT](TEST_REPORT.md). Vấn đề còn lại: [KNOWN_ISSUES](KNOWN_ISSUES.md). Cách triển khai: [DEPLOYMENT](DEPLOYMENT.md).
 - Trạng thái từng ticket nằm trong kho của bộ điều phối: `node tools/coordinator/cli.ts list`.
 

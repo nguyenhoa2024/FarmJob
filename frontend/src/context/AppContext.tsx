@@ -15,7 +15,7 @@ import {
   sanitizeNextRoute,
   type ParsedRoute,
 } from '../lib/router.ts';
-import { SseClient } from '../lib/sse.ts';
+import { SharedSse } from '../lib/sharedSse.ts';
 import {
   applyThemeToDocument,
   getStoredThemeMode,
@@ -117,7 +117,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toastSeqRef = useRef(1);
 
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
-  const sseRef = useRef<SseClient | null>(null);
+  const sseRef = useRef<SharedSse | null>(null);
   const batchListenersRef = useRef(new Set<(patch: SseBatchPatch) => void>());
   const reconnectListenersRef = useRef(new Set<(poll: boolean) => void>());
 
@@ -242,7 +242,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    const client = new SseClient({
+    const client = new SharedSse(session.csrf_token, {
       url: '/api/v1/stream',
       throttleMs: 150,
       onStateChange: (nextState) => {
@@ -284,7 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sseRef.current = null;
       }
     };
-  }, [session?.user.id, handleUnauthorized]);
+  }, [session?.user.id, session?.csrf_token, handleUnauthorized]);
 
   // Language & Theme effects
   const setLang = useCallback((next: Language) => {

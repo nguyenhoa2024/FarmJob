@@ -40,6 +40,12 @@ export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
 read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin; unset P
 ```
 
+Kiểm tra trước khi chạy. Lệnh này chỉ đọc, `FAIL` là thứ phải sửa:
+
+```bash
+tools/ubuntu/farmjobctl check
+```
+
 Chạy nền bằng systemd của user. Bước này do chủ máy thực hiện:
 
 ```bash
@@ -59,6 +65,8 @@ tools/ubuntu/farmjobctl release && tools/ubuntu/farmjobctl activate <tên-bản-
 systemctl --user restart farmjob.service
 tools/ubuntu/farmjobctl status
 ```
+
+Nếu build hỏng, bản đang chạy không đổi. Công cụ chỉ xóa thư mục build của chính nó khi mọi tệp bên trong được xác minh là do lần build đó tạo ra. Nếu có tệp lạ, nó giữ nguyên cả thư mục và in `CLEANUP_BLOCKED` kèm tên tệp.
 
 `activate` tự backup trước khi chuyển bản. Nếu bản mới lỗi:
 

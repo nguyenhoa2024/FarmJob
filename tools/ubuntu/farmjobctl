@@ -6,6 +6,7 @@
 #   farmjobctl backup              verified online backup into .farmjob/backups
 #   farmjobctl restore <file>      verify a backup and write it next to the live database as a new file
 #   farmjobctl status              releases, active release and health
+#   farmjobctl check               read-only look at everything a start needs; exit 1 when something is missing
 # FARMJOB_HOME overrides the data root for staging tests (must be a .farmjob-style directory you own).
 set -euo pipefail
 umask 077
@@ -35,12 +36,10 @@ release_dir() { # prints the release path after checking that it is a real direc
   [[ -z $(find "$p" -xdev -name node_modules -prune -o -type l -print -quit) ]] || fail "release $1 contains a symlink"; printf '%s' "$p"
 }
 linked() { [[ -L $1 ]] || return 0; basename "$(readlink "$1")"; }
-# Deletes a build directory made by this process: same inode, same filesystem, only our files, links not followed.
+# Deletes a build directory made by this process. clean-build.mjs checks every entry first and keeps all of it when one is not ours.
 remove_build() {
-  local p=$1 ino=$2
-  [[ $p == "$releases"/.build-* && -d $p && ! -L $p && $(stat -c %i -- "$p") == "$ino" ]] || { echo "CLEANUP_BLOCKED $p" >&2; return 1; }
-  [[ -z $(find "$p" -xdev ! -user "$(id -un)" -print -quit) ]] && ! grep -qF " $p/" /proc/self/mounts || { echo "CLEANUP_BLOCKED $p" >&2; return 1; }
-  find "$p" -xdev -depth -delete
+  [[ $1 == "$releases"/.build-* && -d $1 && ! -L $1 ]] || { echo "CLEANUP_BLOCKED $1" >&2; return 1; }
+  git -C "$repo" ls-tree -rz --name-only "$sha" backend frontend docs/openapi.yaml tools/ubuntu | node "$tools/clean-build.mjs" "$1" "$2" "$started"
 }
 migrations_of() { (cd "$1/backend/migrations" && sha256sum -- *.sql); }
 switch() { # switch <current> [previous]: one atomic rename changes both
@@ -61,12 +60,13 @@ backup() {
 
 case ${1:-} in
 release)
-  repo=$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)
+  tools=$(dirname "$(realpath "$0")"); repo=$(git -C "$tools" rev-parse --show-toplevel)
   sha=$(git -C "$repo" rev-parse --verify "${2:-HEAD}^{commit}"); name=${sha:0:12}
   [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
   mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")
-  ino=$(stat -c %i -- "$work") out='' out_ino=''
-  trap 'remove_build "$work" "$ino"; [[ ! -d $out ]] || remove_build "$out" "$out_ino"' EXIT
+  ino=$(stat -c %i -- "$work") started=$(stat -c %W -- "$work") out='' out_ino=''
+  (( started > 0 )) || fail "this disk does not record creation times, which cleanup needs. Empty directory left: $work"
+  trap 'remove_build "$work" "$ino" || true; [[ ! -d $out ]] || remove_build "$out" "$out_ino" || true' EXIT
   git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml tools/ubuntu | tar -x -C "$work"
   (cd "$work/backend" && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >/dev/null)
   (cd "$work/frontend" && npm ci --no-audit --no-fund >/dev/null && npm run -s build >/dev/null)
@@ -101,5 +101,24 @@ status)
   echo "active:   $([[ -L $current ]] && basename "$(readlink "$current")" || echo none)"
   echo "previous: $([[ -L $previous ]] && basename "$(readlink "$previous")" || echo none)"
   curl -fsS -m 3 "http://${HOST:-127.0.0.1}:${PORT:-8870}/api/v1/health/ready" 2>/dev/null || echo "not running on ${HOST:-127.0.0.1}:${PORT:-8870}" ;;
-*) sed -n '2,10p' "$0"; exit 2 ;;
+check) # read-only
+  bad=0; say() { printf '%-5s %s\n' "$1" "$2"; [[ $1 != FAIL ]] || bad=1; }
+  node=$main/.farmjob/cache/node/bin/node; [[ -x $node ]] && say ok "node $("$node" --version)" || say FAIL "no node in .farmjob/cache/node: run tools/ubuntu/install-node.sh"
+  if [[ ! -e $conf ]]; then say FAIL "no config/backend.env"; else
+    [[ $(stat -c %a "$conf") == 600 ]] && say ok "backend.env is private" || say FAIL "backend.env must have mode 600"
+    for v in DB_PATH BACKUP_DIR STATIC_DIR COORDINATOR_DB_PATH; do [[ ${!v:-} == /* ]] && say ok "$v=${!v}" || say FAIL "$v must be an absolute path"; done
+    [[ ${COOKIE_SECURE:-true} == true ]] && say ok "sign-in needs HTTPS" || say warn "COOKIE_SECURE=false: only for plain HTTP"
+  fi
+  [[ ${HOST:-127.0.0.1} == 127.0.0.1 ]] && say ok "listens on this machine only" || say warn "HOST=$HOST is reachable from other machines"
+  p=${PORT:-8870}; if [[ -z $(ss -Hltn "sport = :$p") ]]; then say ok "port $p is free"
+  elif curl -fsS -m 3 "http://${HOST:-127.0.0.1}:$p/api/v1/health/ready" 2>/dev/null | grep -q '"ok"'; then say ok "port $p answers as FarmJob"; else say FAIL "port $p is used by another program"; fi
+  a=$(linked "$current"); if [[ -n $a ]]; then (release_dir "$a" >/dev/null) && say ok "active release $a" || say FAIL "active release $a is not valid"; else say FAIL "no active release"; fi
+  b=$(linked "$previous"); [[ -n $b ]] && say ok "rollback goes to $b" || say warn "no previous release to roll back to"
+  free=$(df -Pm "$home" | awk 'NR==2{print $4}'); (( free > 2048 )) && say ok "$((free / 1024)) GB free" || say FAIL "only $free MB free"
+  for u in farmjob.service farmjob-backup.service farmjob-backup.timer; do
+    f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$u; if [[ ! -e $f ]]; then say warn "$u is not installed"; elif cmp -s "$f" "$(dirname "$(realpath "$0")")/systemd/$u"; then say ok "$u is installed"; else say warn "$u differs from the one of this version"; fi
+  done
+  [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) == yes ]] && say ok "services start after a reboot (Linger)" || say warn "Linger is off: services stop at sign-out and do not start after a reboot"
+  exit $bad ;;
+*) sed -n '2,11p' "$0"; exit 2 ;;
 esac

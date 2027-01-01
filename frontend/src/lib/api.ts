@@ -17,6 +17,7 @@ import type {
   ItemsResponse,
   MetricRange,
   Overview,
+  PageQuery,
   PaginatedResponse,
   Role,
   Session,
@@ -366,8 +367,11 @@ export class ApiClient {
   }
 
   // Enrollment codes
-  async getEnrollmentCodes(signal?: AbortSignal): Promise<ItemsResponse<EnrollmentCode>> {
-    return this.request<ItemsResponse<EnrollmentCode>>('GET', '/enrollment-codes', {
+  async getEnrollmentCodes(
+    query: PageQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<EnrollmentCode>> {
+    return this.request<PaginatedResponse<EnrollmentCode>>('GET', `/enrollment-codes${buildQueryString({ ...query })}`, {
       signal,
     });
   }
@@ -459,8 +463,8 @@ export class ApiClient {
   }
 
   // Users
-  async getUsers(signal?: AbortSignal): Promise<ItemsResponse<User>> {
-    return this.request<ItemsResponse<User>>('GET', '/users', { signal });
+  async getUsers(query: PageQuery, signal?: AbortSignal): Promise<PaginatedResponse<User>> {
+    return this.request<PaginatedResponse<User>>('GET', `/users${buildQueryString({ ...query })}`, { signal });
   }
 
   async createUser(body: {

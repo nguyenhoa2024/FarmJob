@@ -2,7 +2,7 @@ import { equal, secret, hash, iso } from '../db.ts'
 import { publicUser, required, fail, type Context } from './context.ts'
 
 export function users(ctx: Context) {
-  const { actor, auth, method, sid, raw, digest, verified, session, cookieOpts, at, clock, audit, b, req, res, repo, id, path } = ctx
+  const { actor, auth, method, sid, raw, digest, verified, session, cookieOpts, at, clock, audit, b, q, req, res, repo, id, path } = ctx
   const empty = () => { res.code(204); return null }
   const { activity } = ctx.service
   switch (path) {
@@ -31,7 +31,7 @@ export function users(ctx: Context) {
       repo.expireOthers(actor.id, sid)
       audit('auth.password'); return empty()
     case '/users':
-      if (method === 'get') return { items: repo.users().map(publicUser) }
+      if (method === 'get') { const r = repo.users(q); return { ...r, items: r.items.map(publicUser) } }
       if (repo.usernameExists(b.username)) fail(409, 'USERNAME_TAKEN')
       const uid = repo.addUser(b.username, digest!, b.role, at())
       audit('user.created', 'user', uid); res.code(201)

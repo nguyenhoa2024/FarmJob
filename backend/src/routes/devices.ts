@@ -10,7 +10,7 @@ export function devices(ctx: Context) {
   const loadDevice = (key: string) => device(required(repo.deviceById(key)), s)
   switch (path) {
     case '/enrollment-codes': {
-      if (method === 'get') return { items: repo.codes() }
+      if (method === 'get') return repo.codes(q)
       const code = secret(), key = randomUUID()
       repo.issueCode(key, hash(code), b.label, actor.id, at(), iso(clock() + (b.ttl_minutes ?? 60) * 60000))
       audit('enrollment.created', 'enrollment', key); res.code(201)

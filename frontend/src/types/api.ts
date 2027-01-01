@@ -210,6 +210,11 @@ export interface AiTask {
   updated_at: string;
 }
 
+export interface PageQuery {
+  page: number;
+  page_size: number;
+}
+
 export interface PaginatedResponse<T> {
   items: T[];
   total: number;

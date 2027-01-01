@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canManageEnrollmentCodes } from '../lib/permissions.ts';
@@ -35,17 +35,25 @@ export function EnrollmentCodesScreen() {
   const allowed = canManageEnrollmentCodes(session?.user.role);
 
   const [codes, setCodes] = useState<EnrollmentCode[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
 
   const [label, setLabel] = useState('');
   const [ttlMinutes, setTtlMinutes] = useState(60);
   const [creating, setCreating] = useState(false);
   const [revealedCode, setRevealedCode] = useState<EnrollmentCodeCreated | null>(null);
 
-  const fetchCodes = useCallback((signal: AbortSignal) => apiClient.getEnrollmentCodes(signal), []);
-  const { loading, loadErr, reload } = useLiveLoad(
+  const fetchCodes = useCallback(
+    (signal: AbortSignal) => apiClient.getEnrollmentCodes({ page, page_size: PAGE_SIZE }, signal),
+    [page],
+  );
+  const { loading, loadErr, reload, ready, view } = useLiveLoad(
     devicesEnabled && allowed,
     fetchCodes,
-    (res) => setCodes(res.items),
+    (res) => {
+      setCodes(res.items);
+      setTotal(res.total);
+    },
     (patch) => (patch.activities.some((a) => /^(enrollment\.|device\.enrolled$)/.test(a.action)) ? 300 : null),
   );
   // codes expire while the page is open
@@ -55,10 +63,8 @@ export function EnrollmentCodesScreen() {
     return () => window.clearInterval(id);
   }, []);
 
-  const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(codes.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const visible = codes.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  usePageInRange(ready, page, totalPages, setPage);
 
   if (!devicesEnabled) {
     return null;
@@ -92,9 +98,9 @@ export function EnrollmentCodesScreen() {
       const created = await apiClient.createEnrollmentCode(trimmed, ttlMinutes);
       setRevealedCode(created);
       setLabel('');
-      const { code: _plainCode, ...meta } = created;
-      void _plainCode;
-      setCodes((prev) => [meta, ...prev]);
+      // the newest code is first
+      if (page === 1) reload(true);
+      else setPage(1);
       pushToast({ kind: 'success', message: t('enrollment.createdToast') });
     } catch (err) {
       pushToast({
@@ -253,7 +259,7 @@ export function EnrollmentCodesScreen() {
       ) : null}
 
       {/* Issued Codes List */}
-      <section className={PANEL_CLS}>
+      <section className={PANEL_CLS} {...view}>
         <div className="border-b border-[var(--border-subtle)] px-4 py-3">
           <h2 className="text-sm font-semibold">{t('enrollment.listTitle')}</h2>
         </div>
@@ -264,7 +270,7 @@ export function EnrollmentCodesScreen() {
           <EmptyState title={t('enrollment.empty')} />
         ) : isMobile ? (
           <div className="divide-y divide-[var(--border-subtle)]">
-            {visible.map((c) => {
+            {codes.map((c) => {
               const isUsed = Boolean(c.used_at);
               const isExpired = !isUsed && new Date(c.expires_at).getTime() <= nowMs;
               let badgeTone: 'success' | 'neutral' | 'warning' = 'success';
@@ -330,7 +336,7 @@ export function EnrollmentCodesScreen() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {visible.map((c) => {
+                {codes.map((c) => {
                   const isUsed = Boolean(c.used_at);
                   const isExpired = !isUsed && new Date(c.expires_at).getTime() <= nowMs;
                   let badgeTone: 'success' | 'neutral' | 'warning' = 'success';
@@ -383,17 +389,17 @@ export function EnrollmentCodesScreen() {
             </table>
           </div>
         )}
-        {codes.length > PAGE_SIZE ? (
+        {total > PAGE_SIZE ? (
           <Pagination
-            page={safePage}
+            page={page}
             pageSize={PAGE_SIZE}
-            total={codes.length}
+            total={total}
             summaryText={t('pagination.summary', {
-              from: (safePage - 1) * PAGE_SIZE + 1,
-              to: Math.min(codes.length, safePage * PAGE_SIZE),
-              total: codes.length,
+              from: (page - 1) * PAGE_SIZE + 1,
+              to: Math.min(total, page * PAGE_SIZE),
+              total,
             })}
-            pageOfText={t('pagination.pageOf', { page: safePage, totalPages })}
+            pageOfText={t('pagination.pageOf', { page: page, totalPages })}
             prevLabel={t('pagination.prev')}
             nextLabel={t('pagination.next')}
             onPageChange={setPage}
