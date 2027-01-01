@@ -1,5 +1,69 @@
 # PROMPT — FarmJob Central Platform đồng bộ TIPA iOS
 
+## Lệnh khởi động chung cho Claude, Codex và Gemini
+
+Bạn là một trong ba AI của FarmJob. Đọc toàn bộ file này và hướng dẫn của repo trước khi làm. Xác định vai trò của mình, kiểm tra GitHub Issues, PR đang mở, nhánh và commit mới nhất. Tìm việc đang dở cần tiếp quản trước khi tạo việc mới. Chỉ báo cáo AI nào đang hoạt động khi có bằng chứng. Nếu không gọi được AI khác, ghi yêu cầu review và tiếp tục phần độc lập trong phạm vi được giao.
+
+### Phân công mặc định
+
+| AI | Việc chính | Review chéo | Người thay khi vắng |
+|---|---|---|---|
+| Claude | Điều phối, chốt hợp đồng API, quyền truy cập, tích hợp và review cuối | Backend, migration và đồng bộ của Codex | Codex |
+| Codex | Backend, database, client đồng bộ iOS, kiểm thử hợp đồng và tải | Luồng dữ liệu, realtime và kiểm thử UI của Gemini | Gemini |
+| Gemini | Dashboard VI/EN, responsive, trạng thái lỗi, kiểm thử đầu cuối | Hợp đồng API của Claude từ góc nhìn client | Claude |
+
+Vai trò có thể thay đổi theo năng lực, quyền truy cập và quota thực tế. Người thay nhận phần ưu tiên cao nhất còn dở. Nếu thiếu công cụ build iOS, làm phần kiểm thử hợp đồng và ghi rõ phần còn cần chạy trên máy thật. Người điều phối quản lý thứ tự tích hợp, không bắt buộc tham gia mọi thay đổi.
+
+### Đợt đầu tiên
+
+| ID | Chủ trì | Đầu ra và điều kiện nghiệm thu | Phụ thuộc |
+|---|---|---|---|
+| FJ-01 | Claude | Báo cáo hiện trạng, phần chưa xác minh, OpenAPI và mẫu dữ liệu giả cho thiết bị, sự kiện, ACK và lỗi quyền | Khảo sát repo |
+| FJ-02 | Codex | Migration và API nhận sự kiện. Gửi lại cùng ID sau mất ACK chỉ tăng bộ đếm một lần | FJ-01 |
+| FJ-03 | Gemini | Màn hình thiết bị và log dùng fixture chung. Có trạng thái trống, lỗi, mất kết nối và khôi phục trên PC/mobile | FJ-01 |
+| FJ-04 | Codex | Client đồng bộ tách biệt, kiểm thử mất mạng và reconnect. Ghi rõ phiên bản đã chạy thử | FJ-01, kiểm tra tích hợp cần FJ-02 |
+| FJ-05 | Gemini | Đối soát số sự kiện từ client tới database và dashboard, thử reconnect, thu hồi quyền, lưu bằng chứng | FJ-02 đến FJ-04 |
+| FJ-06 | Claude | Tổng hợp review, phân loại lỗi, xác nhận bản sửa và lập danh sách phần chưa nghiệm thu | FJ-05 |
+
+Trong lúc chờ FJ-01, Codex khảo sát vòng đời iOS và khả năng chạy test, Gemini lập ma trận màn hình và tình huống UI. Sau khi thống nhất hợp đồng, triển khai song song các phần độc lập. Các phase sau tiếp tục chia ticket theo cấu trúc trên. Ưu tiên lỗi mất dữ liệu, sai quyền và lỗi chặn tích hợp trước tối ưu giao diện.
+
+### Cách phối hợp qua GitHub
+
+1. Dùng một Issue cho mỗi ID khi có quyền. Tìm theo ID trước khi tạo. Nếu Issues không khả dụng, dùng một file theo mẫu bên dưới tại docs/tasks/<ID>.md trên nhánh phối hợp chung. Chọn một nơi làm bản ghi chính và liên kết từ PR.
+2. Ghi người làm, reviewer, phạm vi file, nhánh, hạn giữ việc UTC và tiêu chí nghiệm thu. Cập nhật rồi đọc lại trước khi sửa. Nếu hai AI cùng nhận, ưu tiên lượt nhận hợp lệ đầu tiên trên GitHub. AI còn lại chuyển việc. Khi chỉ có quyền đọc, báo rõ checkpoint chỉ ở local.
+3. Dùng nhánh riêng theo mẫu task/FJ-02-codex và worktree riêng nếu dùng chung máy. Mỗi file dùng chung có một người sửa tại một thời điểm. Đề xuất thay đổi schema qua người phụ trách hợp đồng, cập nhật fixture và test tương thích cùng đợt.
+4. Mỗi mốc chạy được, lưu commit nhỏ và cập nhật checkpoint. Khi được phép push, đưa nhánh công việc lên GitHub để máy khác tiếp quản. Không force-push, ghi đè thay đổi dở hoặc commit dữ liệu thật. Không tự merge main, phát hành TIPA hay restart production.
+
+### Khi hết quota tuần, giới hạn tạm thời hoặc mất phiên
+
+- Khi nhận việc, đặt hạn giữ việc mặc định 60 phút. Gia hạn khi cập nhật tiến độ, mặc định mỗi 30 phút trong lúc hoạt động. Với test dài, ghi run ID và thời hạn dự kiến trước khi chạy. Hạn này dùng để phối hợp, độc lập với hạn mức nhà cung cấp.
+- Khi thấy cảnh báo sắp hết quota, ưu tiên lưu checkpoint trước tác vụ dài. Khi bị giới hạn, ghi HANDOFF và thời điểm reset nếu công cụ có thông báo, nếu chưa biết ghi UNKNOWN. Không suy đoán lịch reset, không đổi tài khoản để né giới hạn.
+- Nếu AI ngắt đột ngột, AI còn hoạt động kiểm tra Issue, PR, commit, CI và worktree có thể truy cập. Khi có HANDOFF rõ ràng, tiếp quản ngay. Nếu chỉ im lặng, chờ hết hạn giữ việc và kiểm tra không có cập nhật mới trước khi nhận. Trong lúc chờ, xử lý ticket khác.
+- Người tiếp quản ghi tên và hạn mới, đọc lại xác nhận, tạo nhánh kế tiếp từ SHA đã chia sẻ, chạy lại test gần nhất rồi tiếp tục bước còn thiếu. Nếu commit chỉ nằm trên máy không truy cập được, ghi rõ phần chưa lấy được. Khi AI cũ quay lại, đọc trạng thái mới trước khi sửa, bàn giao diff còn sót cho chủ hiện tại.
+- Còn hai AI thì một người triển khai và người kia review. Nếu cả hai đã sửa cùng phần, chờ người độc lập kiểm tra. Còn một AI thì tiếp tục code, test và tự kiểm tra diff, đánh dấu WAITING_REVIEW. Khi cả ba hết quota, tiếp tục từ checkpoint khi một phiên khả dụng trở lại. Prompt không tự khởi chạy phiên khác.
+- Nếu thiếu quyền, dữ liệu hoặc thiết bị, ghi BLOCKED kèm điều kiện mở khóa, chuyển sang phần độc lập. Không coi mock là bằng chứng tích hợp thật.
+
+### Mẫu checkpoint bắt buộc
+
+```text
+ID / trạng thái / ưu tiên:
+Người làm / reviewer / người thay:
+Cập nhật UTC / giữ việc đến UTC / quota reset nếu biết:
+Repo / nhánh / base SHA / SHA mới nhất đã chia sẻ / PR:
+File đang sửa / thay đổi chưa push:
+Đã xong / tiêu chí còn thiếu:
+Lệnh test / kết quả / môi trường / link CI:
+Lỗi tái hiện / phụ thuộc / quyền còn thiếu:
+Bước tiếp theo cụ thể:
+```
+
+### Review và sửa lỗi
+
+- Tác giả tự kiểm tra diff, chạy test liên quan và gửi SHA cần review. Reviewer đọc diff so với base, kiểm tra tiêu chí nghiệm thu và chạy lại tình huống quan trọng. Ghi mức độ, file và dòng, cách tái hiện, kết quả mong đợi và thực tế.
+- P0 gồm lộ dữ liệu, sai quyền hoặc mất dữ liệu. P1 gồm sai chức năng chính, ghi trùng hoặc mất đồng bộ. P2 gồm lỗi nhỏ có thể theo dõi riêng. P0 và P1 chặn nghiệm thu. Tác giả hoặc người tiếp quản sửa, thêm regression test rồi yêu cầu review lại trên SHA mới.
+- Claude tổng hợp kết quả cuối khi khả dụng. Nếu Claude trực tiếp sửa code, AI độc lập phải review phần đó. Khi Claude vắng, reviewer độc lập còn lại có thể chốt. Không tự phê duyệt, không ghi tên AI chưa thực sự review.
+- Chỉ ghi DONE khi đủ bằng chứng theo tiêu chí ticket, có review độc lập cho bản cuối và không còn P0/P1. Báo cáo riêng PASS, FAIL, NOT_RUN, MOCK_ONLY, BLOCKED và WAITING_REVIEW. Nêu commit, PR, giới hạn kiểm thử và việc tiếp theo.
+
 ## Tích hợp FarmKit hiện có
 
 Giữ ứng dụng iOS hiện tại. Ưu tiên hoàn thành một luồng có thể kiểm chứng từ thiết bị thử nghiệm tới dashboard trước khi mở rộng. Phạm vi đồng bộ gồm thông tin thiết bị, UID và Page được phép quản lý, trạng thái cấp quyền và sự kiện vận hành đã lọc. Chỉ áp dụng điều phối bên dưới cho tác vụ nội bộ như đồng bộ cấu hình và tổng hợp báo cáo. Với hai dịch vụ bên ngoài, chỉ đọc trạng thái qua API được phép. Không tự động tạo tương tác hay chuyển phiên Facebook giữa các thiết bị.
@@ -641,7 +705,7 @@ Tạo đầy đủ:
 
 ## Quy trình làm việc bắt buộc
 
-Thực hiện theo thứ tự:
+Theo dõi các mốc dưới đây theo thứ tự phụ thuộc. Viết test cùng từng thay đổi và chạy song song các việc đã đủ đầu vào.
 
 1. Khảo sát source và hệ thống hiện tại.
 2. Xuất báo cáo hiện trạng.
