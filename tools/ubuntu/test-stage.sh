@@ -39,9 +39,10 @@ console.log(l.items.length)})().catch(e=>{console.error(e.message);process.exit(
 [[ $(login) == 1 ]] || bad login; ok "website, sign-in and backup from the website"
 pid=$(systemctl --user show -p MainPID --value "$unit"); kill -KILL "$pid"; sleep 1.5; ready || bad "restart after crash"; [[ $(systemctl --user show -p MainPID --value "$unit") != "$pid" && $(login) == 2 ]] || bad "after crash"; ok "systemd restarts it after a crash and the data is there"
 file=$("$ctl" backup); [[ -s $file && $(login) == 4 ]] || bad "backups listed together"; ok "command-line backup of the running server appears on the website"
-mem=$(( $(systemctl --user show -p MemoryPeak --value "$unit") / 1048576 )); systemctl --user stop "$unit"; [[ $(systemctl --user is-active "$unit") != active ]] || bad stop
+cg=/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value "$unit"); mem=$(cat "$cg/memory.peak" 2>/dev/null || cat "$cg/memory.current"); mem=$((mem / 1048576)); systemctl --user stop "$unit"; [[ $(systemctl --user is-active "$unit") != active ]] || bad stop
 new=$("$ctl" restore "$file"); new=${new%%$'\n'*}; sed -i "s|^DB_PATH=.*|DB_PATH=$new|" "$home/config/backend.env"
 systemctl --user reset-failed "$unit" 2>/dev/null || true
+for _ in $(seq 50); do [[ $(systemctl --user show -p LoadState --value "$unit") == not-found ]] && break; sleep 0.1; done
 systemd-run --user --quiet --unit="$unit" "${props[@]}" -p WorkingDirectory="$home/build/state/current/backend" -p EnvironmentFile="$home/config/backend.env" "$(command -v node)" src/main.ts
 ready || bad "start on the restored database"; login >/dev/null || bad "restored account"; ok "runs on the restored database with the same account"
 [[ -z $(find "$home" -xdev -type f -path '*/data/*' -perm /077) && -z $(find "$home/backups" -type f -perm /077) && $(stat -c %a "$home/config/backend.env") == 600 ]] || bad permissions; ok "database, backups and settings are private"
