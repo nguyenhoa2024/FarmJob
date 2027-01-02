@@ -59,9 +59,9 @@ paths:
   /devices/scan:
     post:
       summary: 'operator+. Scan LAN for xxtouch/dcinject engine devices on port 46960. Returns device info with already_added flag.'
-      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, properties: {timeout: {type: integer, minimum: 2000, maximum: 15000, default: 5000}}}}}}
+      requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, properties: {timeout: {type: integer, minimum: 2000, maximum: 15000, default: 5000}, ip_range: {type: string, description: 'IP range: 192.168.5.*, 192.168.5.1-254, 192.168.5.0/24, multi-line'}}}}}}
       responses:
-        '200': {description: ScanResult, content: {application/json: {schema: {type: object, additionalProperties: false, required: [items, scanned_at], properties: {items: {type: array, items: {type: object, properties: {name: {type: string}, ip: {type: string}, port: {type: integer}, service: {type: string}, model: {type: string}, os_version: {type: string}, battery: {type: number}, engine_version: {type: string}, already_added: {type: boolean}}}}, scanned_at: {type: string, format: date-time}}}}}}
+        '200': {description: ScanResult, content: {application/json: {schema: {type: object, additionalProperties: false, required: [items, scanned_at, total_probed, subnets], properties: {items: {type: array, items: {type: object, properties: {name: {type: string}, ip: {type: string}, port: {type: integer}, service: {type: string}, model: {type: string}, os_version: {type: string}, battery: {type: number}, engine_version: {type: string}, already_added: {type: boolean}}}}, scanned_at: {type: string, format: date-time}, total_probed: {type: integer}, subnets: {type: array, items: {type: string}}}}}}}
         '4XX': {$ref: '#/components/responses/Error'}
         '5XX': {$ref: '#/components/responses/Error'}
   /devices/{id}:
