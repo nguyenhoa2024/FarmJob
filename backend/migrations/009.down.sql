@@ -1,1 +1,3 @@
--- SQLite does not support DROP COLUMN before 3.35; columns remain harmless
+DROP TRIGGER IF EXISTS pages_search_au;
+ALTER TABLE pages DROP COLUMN note2;
+ALTER TABLE pages DROP COLUMN note3;

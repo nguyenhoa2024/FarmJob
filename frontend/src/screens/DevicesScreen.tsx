@@ -23,7 +23,6 @@ import type {
 import type { TranslationKey } from '../i18n/index.ts';
 import { Dialog } from '../components/Dialog.tsx';
 
-const ENGINE_SCAN_PORT = 46960;
 import { FilterChips, type FilterChip } from '../components/FilterChips.tsx';
 import {
   Badge,
@@ -48,6 +47,8 @@ import {
   IconSearch,
   IconTrash,
 } from '../components/icons.tsx';
+
+const ENGINE_SCAN_PORT = 46960;
 
 type OptionalColumnKey =
   | 'deviceId'

@@ -31,7 +31,7 @@ export function phone(ctx: Context) {
       const token = secret()
       const now = at()
       if (existing) {
-        repo.restoreDevice(now, id)
+        repo.restoreDevice(id, now)
         repo.run('update devices set name=?,model=?,os_version=?,app_version=?,source=?,last_ip=?,token=?,updated_at=? where id=?',
           name, model || null, iosVersion || null, appVersion || null, 'lua', ctx.req.ip ?? null, hash(token), now, id)
       } else {
@@ -348,12 +348,8 @@ export function phone(ctx: Context) {
 
       if (resultStatus === 'FAILED' && attempt < (job.max_retries ?? 3)) {
         repo.run(
-          "update jobs set status='RETRYING',retry_count=?,error_code=?,updated_at=? where id=?",
+          "update jobs set status='QUEUED',retry_count=?,error_code=?,updated_at=?,lease_token=null,lease_expires_at=null where id=?",
           attempt, errorCode, now, jobId
-        )
-        const backoff = Math.min(attempt * 60_000, 300_000)
-        repo.run(
-          "update jobs set status='QUEUED',lease_token=null,lease_expires_at=null where id=?", jobId
         )
       } else {
         const finalStatus = resultStatus === 'SUCCESS' ? 'SUCCESS' : resultStatus === 'SKIPPED' ? 'SKIPPED' : 'FAILED'
