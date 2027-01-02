@@ -1,3 +1,5 @@
+import { largeImport } from './large-import.ts'
+import { meta } from "./meta.ts"
 import { listBackups } from './store/backup.ts'
 import { randomUUID } from 'node:crypto'
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify'
@@ -17,11 +19,10 @@ import { sampler } from './metrics.ts'
 import { spec, validation } from './contract.ts'
 import { env } from './config.ts'
 
-function access(path: string, method: string) {
-  if (path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && method === 'patch') return 'admin'
-  if (path === '/enrollment-codes' || path === '/devices/export.csv' || method !== 'get' && /^\/(devices|alerts)/.test(path)) return 'operator'
-  return 'viewer'
-}
+import { access, permissions } from './routes/permissions.ts'
+import { metadata } from './routes/metadata.ts'
+import { reports } from './routes/reports.ts'
+import { guard } from './import.ts'
 type Options = { config?: Partial<ReturnType<typeof env>>, clock?: () => number, loops?: boolean, readMetrics?: () => Row, logStream?: { write: (line: string) => void } }
 export function buildApp({ config, clock = Date.now, loops = true, readMetrics, logStream }: Options = {}) {
   const c = { ...env(), ...config }
@@ -33,6 +34,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   const { repo, transaction } = store
   if (!Number.isFinite(c.metricsIntervalSeconds) || c.metricsIntervalSeconds <= 0) throw Error('Invalid metrics interval')
   const at = () => iso(clock())
+  if (c.devicesEnabled) transaction(() => repo.closePeriods(iso(clock() - repo.settings()!.offline_after_seconds * 1000)))
   const streams = new Set<{ reply: FastifyReply, sid: string, role: string, id: string }>()
   const active = (sid: string) => repo.session(sid, clock() - 43200000, clock() - 604800000)
   function checkStreams(close = false) {
@@ -50,6 +52,14 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
       }
     }
   }
+  let importing: Promise<Row> | undefined
+  const kinds = new Set<string>()
+  function invalidate(...keys: string[]) {
+    dirty = true
+    for (const key of keys) kinds.add(key)
+  }
+  const integration = meta(c, store, clock, () => invalidate('integrations', 'sync', 'pages', 'accounts'),
+    async () => { while (importing) await importing.catch(() => { }) })
   let pending: [string, Row][] = []
   const service = engine(repo, clock, (name, data) => pending.push([name, data]), c.devicesEnabled)
   const { settings, overview } = service
@@ -102,6 +112,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
       const valid = validation(path, method), security = ops[method].security ?? spec.security
       const role = access(path, method)
       app.route({
+        ...(path === '/imports' ? { bodyLimit: 6000000 } : {}),
         method: method.toUpperCase() as 'GET' | 'POST' | 'PATCH', url: '/api/v1' + path.replace('{id}', ':id'), handler: async (req: FastifyRequest, res: FastifyReply) => {
           const b = req.body as Row, q = req.query as Row, id = (req.params as Row).id
           const raw = req.cookies[sessionCookie] ?? '', sid = hash(raw)
@@ -119,14 +130,34 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             if (!equal(u.hash, sid)) fail(401, 'UNAUTHORIZED')
             if (role !== 'viewer' && u.role !== 'admin' && u.role !== role) fail(403, 'FORBIDDEN')
             if (method !== 'get' && !equal(String(req.headers['x-csrf-token'] ?? ''), hash('csrf:' + raw))) fail(403, 'CSRF')
-            if (clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
+            if (!importing && clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
             return u
           }
           const deviceRoute = path.startsWith('/device') || path === '/enrollment-codes'
           if (!c.devicesEnabled && security[0]?.device) fail(404, 'MODULE_DISABLED')
+          while (importing && !path.startsWith('/health/') && (c.dbPath === ':memory:' || method !== 'get' || path.endsWith('.csv') || path.endsWith('/callback'))) await importing.catch(() => { })
           const auth = authorize()
           if (!c.devicesEnabled && deviceRoute) fail(404, 'MODULE_DISABLED')
-          if (!valid(b, q)) fail(400, 'VALIDATION')
+          if (!valid(b, q)) {
+            if (path.endsWith('/callback')) return res.redirect('/#/integrations?result=failed')
+            fail(400, 'VALIDATION')
+          }
+          if (q.ids !== undefined && (!q.ids || q.ids.split(',').length > 100)) fail(400, 'VALIDATION')
+          guard(b?.name); guard(b?.note)
+          if (path === '/imports' && b.content.length > 10000) {
+            const task = largeImport(store, { path: c.dbPath, b, at: at(), sid, request: req.id }, authorize)
+            importing = task
+            try {
+              const { result, activity } = await task
+              if (activity) {
+                broadcast('activity.created', { ...activity, details: {} })
+                invalidate('accounts', 'pages', 'sync', 'groups')
+              }
+              return result
+            } finally { if (importing === task) importing = undefined }
+          }
+          if (path.startsWith("/integrations")) return integration.route(path, id, b, q, req, res, auth)
+          if (path === '/permissions') return permissions()
           if (path === '/system/backups') {
             if (method === 'get') return listBackups(c.backupDir)
             if (backupRunning) fail(409, 'BACKUP_RUNNING')
@@ -171,7 +202,8 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
           } else if (path.startsWith('/users') && b?.password) digest = await password(b.password)
           // Exports append an audit row separately. Keep list reads outside the writer lock.
           const execute = method === 'get' ? <T>(fn: () => T) => fn() : write
-          return execute(() => {
+          if (digest) while (importing) await importing.catch(() => { })
+          const answer = execute(() => {
             // Recheck under BEGIN IMMEDIATE so revocation and ingestion serialize.
             if (security[0]?.device && !repo.authorized(auth.id, hash(bearer!))) fail(401, "DEVICE_UNAUTHORIZED")
             const actor = digest && security.length ? authorize() : auth
@@ -187,22 +219,37 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
               raw, sid, digest, verified, session, sessionCookie, cookieOpts, coordinatorDbPath: c.coordinatorDbPath,
               changed: () => { dirty = true }, notify: (name, row) => pending.push([name, row])
             }
+            if (path === '/stats' || path.startsWith('/sync/')) return reports(ctx)
+            if (/^\/(accounts|pages|groups|imports)/.test(path)) return metadata(ctx)
             if (path.startsWith('/auth/') || path.startsWith('/users')) return users(ctx)
             if (path.startsWith('/device') || path === '/enrollment-codes') return devices(ctx)
             if (path.startsWith('/alerts') || path.startsWith('/activity')) return alerts(ctx)
             return dashboard(ctx)
           })
+          if (method !== 'get' && !b?.dry_run) {
+            const kind = path.split('/')[1]
+            switch (kind) {
+              case 'imports': invalidate('sync', 'groups', 'accounts', 'pages'); break
+              case 'groups': invalidate('groups', 'devices', 'accounts'); break
+              case 'devices': case 'device': invalidate('devices', 'groups'); break
+              case 'accounts': case 'pages': invalidate('accounts', 'pages', 'groups', 'integrations'); break
+            }
+          }
+          return answer
         }
       })
     }
   }
   const intervals: NodeJS.Timeout[] = []
   function every(ms: number, fn: () => void) {
-    intervals.push(setInterval(() => { try { fn() } catch { app.log.error('Background task failed') } }, ms).unref())
+    intervals.push(setInterval(() => { try { if (!importing) fn() } catch { app.log.error('Background task failed') } }, ms).unref())
   }
   const detect = () => { if (c.devicesEnabled) write(service.detect) }
   const sample = (m: Row) => write(() => service.sample(m))
   if (loops) {
+    integration.recover()
+    integration.daily()
+    every(60000, integration.daily)
     const read = readMetrics ?? sampler(c.diskPath)
     every(c.metricsIntervalSeconds * 1000, () => sample(read()))
     if (c.devicesEnabled) every(5000, detect)
@@ -214,6 +261,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   })
   every(1000, () => {
     checkStreams()
+    if (kinds.size) { broadcast('data.changed', { kinds: [...kinds] }); kinds.clear() }
     if (dirty && streams.size) { broadcast('overview.changed', overview()); dirty = false }
   })
   let draining = false
@@ -222,6 +270,6 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
     return payload
   })
   app.addHook('preClose', async () => { draining = true; intervals.forEach(clearInterval); checkStreams(true) })
-  app.addHook('onClose', async () => store.db.close())
-  return Object.assign(app, { store, detect, sample, streamCount: () => streams.size })
+  app.addHook('onClose', async () => { await integration.drain(); store.db.close() })
+  return Object.assign(app, { store, detect, sample, syncDue: integration.daily, waitForSync: integration.drain, streamCount: () => streams.size })
 }

@@ -1,3 +1,4 @@
+import { graphFixture } from './graph.ts'
 import { request } from 'node:http'
 import { once } from 'node:events'
 import { Ajv } from 'ajv'
@@ -27,7 +28,8 @@ function server(config: Row) {
   return { app, admin: client('admin'), viewer: client('viewer') }
 }
 test('default server, auth precedence and signed-in API document', async t => {
-  const { app, admin, viewer } = server({ devicesEnabled: env({}).devicesEnabled })
+  assert.equal(env({}).devicesEnabled, true)
+  const { app, admin, viewer } = server({ devicesEnabled: false })
   t.after(() => app.close())
   assert.equal((await admin('/auth/me')).json().modules.devices, false)
   assert.equal((await app.inject('/api/v1/devices')).statusCode, 401)
@@ -165,20 +167,30 @@ test('APP_ENV is closed', () => {
 for (const devicesEnabled of [true, false]) test('response contract devices=' + devicesEnabled, async t => {
   const { dir, track } = workspace(t)
   const coordinatorDbPath = taskFixture(dir, track)
+  const graph = await graphFixture()
+  t.after(() => { graph.close() })
   const environment = devicesEnabled ? 'staging' : 'production'
-  const app = buildApp({ loops: false, config: { devicesEnabled, environment, backupDir: dir,
-    coordinatorDbPath, dbPath: ':memory:', logLevel: 'silent' } })
+  const app = buildApp({
+    loops: false, config: {
+      ...graph.config, devicesEnabled, environment, backupDir: dir,
+      coordinatorDbPath, dbPath: ':memory:', logLevel: 'silent'
+    }
+  })
   const base = await app.listen({ host: '127.0.0.1', port: 0 }) + '/api/v1'
   const ajv = new Ajv({ strict: false })
   const pending = new Set<string>()
-  const headers: Record<string,string> = {}
+  const headers: Record<string, string> = {}
+  let browser = ''
   let id = 'none'
   async function call(path: string, method = 'get', payload?: Row, error?: number): Promise<Row> {
     const key = method + ' ' + path
     const responses = spec.paths[path][method].responses
-    const r = await fetch(base + path.replace('{id}', id), { method: method.toUpperCase(), headers: {
-      ...headers, ...(payload && { 'content-type': 'application/json' })
-    }, body: JSON.stringify(payload) })
+    const r = await fetch(base + path.replace('{id}', id), {
+      method: method.toUpperCase(), headers: {
+        ...headers, ...(payload && { 'content-type': 'application/json' })
+      }, body: JSON.stringify(payload)
+    })
+    if (path.endsWith('/authorize') && !error) browser = r.headers.get('set-cookie')!.split(';')[0]
     const status = error ?? Number(Object.keys(responses).find(k => /^2\d\d$/.test(k)))
     assert.equal(r.status, status, key + ' got ' + r.status)
     const response = expand(responses[status] ?? responses[Math.floor(status / 100) + 'XX'])
@@ -218,8 +230,10 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
   }
   try {
     const pass = randomUUID()
-    app.sample({cpu_percent: 1, load1: 1, mem_used_mb: 1, mem_total_mb: 100,
-      swap_used_mb: 0, disk_used_gb: 1, disk_total_gb: 10})
+    app.sample({
+      cpu_percent: 1, load1: 1, mem_used_mb: 1, mem_total_mb: 100,
+      swap_used_mb: 0, disk_used_gb: 1, disk_total_gb: 10
+    })
     app.store.addUser('admin', await password(pass), 'admin', iso(Date.now()))
     for (const [path, ops] of Object.entries(spec.paths as Record<string, Row>)) {
       for (const [method, op] of Object.entries(ops)) {
@@ -246,6 +260,8 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
       await call('/devices/{id}/approve', 'post')
       await call('/device/heartbeat', 'post', version)
       await call('/device/events/batch', 'post', { schema_version: 1, events: [{}, { event_id: randomUUID(), type: 'app.launched', occurred_at: iso(Date.now()) }] })
+      await call('/devices/{id}/connections')
+      await call('/devices/bulk', 'post', { ids: [id], action: 'set_group', group_id: null })
       await call('/devices/{id}/heartbeats')
       await call('/devices/{id}', 'patch', { note: 'note' })
       for (const path of ['/devices/{id}', '/devices', '/devices/export.csv', '/enrollment-codes']) await call(path)
@@ -263,7 +279,34 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
     await call('/stream', 'get', undefined, 403)
     headers['x-csrf-token'] = csrf
     await call('/system/backups', 'post')
-    for (const path of ['/system/backups','/users','/alerts','/overview','/system/metrics','/activity','/activity/export.csv','/stream','/ai/tasks','/openapi.json']) await call(path)
+    for (const path of ['/system/backups', '/users', '/alerts', '/overview', '/system/metrics', '/activity', '/activity/export.csv', '/stream', '/ai/tasks', '/openapi.json']) await call(path)
+    for (const path of ['/permissions', '/sync/status', '/sync/runs', '/stats', '/groups']) await call(path)
+    id = (await call('/groups', 'post', { kind: 'account', name: 'Mẫu' })).id
+    await call('/groups/{id}', 'patch', { note: 'Đổi' })
+    await call('/groups/{id}', 'delete')
+    for (const kind of ['accounts', 'pages']) {
+      const path = '/' + kind
+      id = (await call(path, 'post', { uid: '00234', name: 'Mẫu' })).id
+      await call(path + '/bulk', 'post', { ids: [id], action: 'set_status', status: 'AUTHORIZED' })
+      await call(path + '/{id}', 'patch', { note: 'Mới' })
+      for (const suffix of ['', '/{id}', '/{id}/history', '/export.csv']) await call(path + suffix)
+      await call(path + '/{id}', 'delete')
+    }
+    id = (await call('/imports', 'post', { kind: 'accounts', format: 'txt', file_name: 'a', content: '00123|Tên', on_duplicate: 'skip', dry_run: false })).run_id
+    await call('/sync/runs/{id}/errors')
+    const login = await call('/integrations/meta/authorize', 'post')
+    const state = new URL(login.url).searchParams.get('state')
+    const cb = '/integrations/meta/callback'
+    const redirect = await fetch(base + cb + '?state=' + state + '&code=test', { redirect: 'manual', headers: { cookie: browser } })
+    assert.equal(redirect.status, 302)
+    assert.equal(redirect.headers.get('location'), '/#/integrations?result=connected')
+    pending.delete('get ' + cb)
+    id = (await call('/integrations')).items[0].id
+    await call('/integrations/{id}', 'patch', { account_id: null })
+    const job = await call('/integrations/{id}/sync', 'post')
+    await app.waitForSync()
+    assert.equal(app.store.one('select state from runs where id=?', job.id)?.state, 'SUCCESS')
+    await call('/integrations/{id}/disconnect', 'post')
     await call('/auth/password', 'post', { current_password: pass, new_password: randomUUID() })
     await call('/auth/logout', 'post')
     assert.deepEqual([...pending], [])
@@ -287,10 +330,14 @@ test('SIGTERM drains streams and an in-flight write', { timeout: 9000 }, async t
   try {
     const url = (await Promise.race([once(child, 'message'), exit]))[0] + '/api/v1'
     const headers = { cookie: 'fj_session=session', 'x-csrf-token': hash('csrf:session') }
-    const streams = await Promise.all([1,2].map(() => fetch(url + '/stream', { headers })))
+    const streams = await Promise.all([1, 2].map(() => fetch(url + '/stream', { headers })))
     for (const stream of streams) assert.equal(stream.status, 200)
-    const req = request(url + '/settings', { method: 'PATCH', headers: { ...headers,
-      expect: '100-continue', 'content-type': 'application/json' } })
+    const req = request(url + '/settings', {
+      method: 'PATCH', headers: {
+        ...headers,
+        expect: '100-continue', 'content-type': 'application/json'
+      }
+    })
     const response = once(req, 'response')
     req.flushHeaders()
     await once(req, 'continue')

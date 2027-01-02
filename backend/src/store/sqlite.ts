@@ -17,8 +17,18 @@ export function open(path: string, slow: (name: string) => void = name => consol
     const start = performance.now()
     try { return fn() } finally { if (performance.now() - start > 100) slow(name) }
   }
-  const namedRun = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).run(...args))
-  const namedOne = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).get(...args) as Row | undefined)
+  const cached = new Map<string, ReturnType<typeof db.prepare>>()
+  function statement(sql: string) {
+    let stmt = cached.get(sql)
+    if (!stmt) {
+      if (cached.size >= 128) cached.clear()
+      stmt = db.prepare(sql)
+      cached.set(sql, stmt)
+    }
+    return stmt
+  }
+  const namedRun = (name: string, sql: string, ...args: Value[]) => timed(name, () => statement(sql).run(...args))
+  const namedOne = (name: string, sql: string, ...args: Value[]) => timed(name, () => statement(sql).get(...args) as Row | undefined)
   const namedAll = (name: string, sql: string, ...args: Value[]) => timed(name, () => db.prepare(sql).all(...args) as Row[])
   const run = namedRun.bind(null, 'run')
   const one = namedOne.bind(null, 'one')
@@ -85,7 +95,28 @@ export function open(path: string, slow: (name: string) => void = name => consol
   })
   db.function('outdated', { deterministic: true }, (a, b) => Number(older(String(a), b ? String(b) : null)))
   db.function('containsText', { deterministic: true }, (value, term) => Number(String(value ?? '').toLowerCase().includes(String(term).toLowerCase())))
+  function counts(table: string) {
+    const result: Row = { total: 0, pending: 0, authorized: 0, expired: 0, revoked: 0 }
+    for (const row of all('select status,count(*) n from ' + table + ' group by status')) {
+      result[row.status.toLowerCase()] = row.n
+      result.total += row.n
+    }
+    return result
+  }
   const repo = {
+    counts,
+    failedDay: (since: string) => one("select count(*) n from runs where state='FAILED' and started_at>=?", since)!.n,
+    groupName: (id: string) => one("select name from groups where id=?", id)?.name ?? null,
+    deviceGroup: (id: string) => one("select id from groups where id=? and kind='device'", id),
+    assignDevice: (id: string, group: string | null) => run("update devices set group_id=? where id=?", group, id),
+    demoDevices: (id: string, at: string) => {
+      run("insert into groups values(?,'device','Mẫu điện thoại','mẫu điện thoại','',?,?)", id, at, at)
+      run('update devices set group_id=?', id)
+      run("insert into periods select id,last_seen_at,null,app_version,network from devices where last_seen_at is not null")
+    },
+    demoGroup: (id: string, at: string) => run("insert into groups values(?,'account','Mẫu tài khoản','mẫu tài khoản','',?,?)", id, at, at),
+    run, one, all,
+    closePeriods: (before: string) => run("update periods set ended_at=(select last_seen_at from devices where id=device_id) where ended_at is null and device_id in (select id from devices where last_seen_at<?)", before),
     addUser, tasks: (file: string) => timed('tasks', () => tasks(file)),
     saveSettings(next: Row) {
       namedRun('saveSettings', 'update settings set ' + Object.keys(next).map(k => k + '=?').join(','), ...Object.values(next))
@@ -99,11 +130,13 @@ export function open(path: string, slow: (name: string) => void = name => consol
     },
     devices(q: Row, since: string, min: string | null, exporting: boolean) {
       const clauses: string[] = [], args: Value[] = []
+      if ('group_id' in q) { clauses.push('group_id is ?'); args.push(q.group_id === 'none' ? null : q.group_id) }
+      if ('ids' in q) { clauses.push('id in (select value from json_each(?))'); args.push(JSON.stringify(q.ids.split(','))) }
       if (q.approval) { clauses.push('approval=?'); args.push(q.approval) }
       if (q.status) { clauses.push("case when approval='APPROVED' and last_seen_at>=? then 'ONLINE' else 'OFFLINE' end=?"); args.push(since, q.status) }
       if (q.outdated !== undefined) { clauses.push('outdated(app_version,?)=?'); args.push(min, +q.outdated) }
       if (q.q) { clauses.push('(containsText(name,?) or containsText(model,?) or containsText(install_id,?))'); args.push(q.q, q.q, q.q) }
-      const sort = q.sort === 'app_version' ? 'versionKey(app_version)' : ['name', 'last_seen_at', 'battery_level'].includes(q.sort) ? q.sort : 'created_at'
+      const sort = q.sort === 'app_version' ? 'versionKey(app_version)' : ['name', 'last_seen_at', 'battery_level', 'model', 'os_version'].includes(q.sort) ? q.sort : 'created_at'
       return page('devices', clauses, args, sort + (q.order === 'asc' ? ' asc' : ' desc') + ',rowid desc', q, exporting ? -1 : undefined)
     },
     alerts(q: Row, enabled: boolean) {
@@ -115,6 +148,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     activities(q: Row, exporting: boolean) {
       const keys = ['actor_type', 'action', 'device_id'].filter(k => q[k] !== undefined)
       const clauses = keys.map(k => k + '=?'), args = keys.map(k => q[k])
+      if (q.category) { clauses.push("(substr(action,1,instr(action,'.')) IN ('auth.','user.','settings.','backup.','integration.') OR substr(action,-9)='.exported' OR substr(action,-8)='.deleted')=?"); args.push(Number(q.category === "audit")) }
       if (q.from) { clauses.push('at>=?'); args.push(iso(Date.parse(q.from))) }
       if (q.to) { clauses.push('at<=?'); args.push(iso(Date.parse(q.to))) }
       if (q.q) { clauses.push("instr(lower(actor_name||' '||action||' '||ifnull(target_id,'')),lower(?))"); args.push(q.q) }

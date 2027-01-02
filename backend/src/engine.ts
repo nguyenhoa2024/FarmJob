@@ -4,7 +4,7 @@ import { iso, type open, type Row } from './db.ts'
 export const hour = (ms: number) => iso(Math.floor(ms / 3600000) * 3600000)
 export const visible = (d: Row, role: string) => ({ ...d, last_ip: role === 'viewer' ? null : d.last_ip })
 type EngineStore = Pick<ReturnType<typeof open>['repo'],
-  'alert' | 'approved' | 'audit' | 'buckets' | 'currentDevices' | 'deviceAlert' | 'hourly' | 'latest'
+  'counts' | 'failedDay' | 'groupName' | 'closePeriods' | 'alert' | 'approved' | 'audit' | 'buckets' | 'currentDevices' | 'deviceAlert' | 'hourly' | 'latest'
   | 'openAlert' | 'openCount' | 'recent' | 'resolveAlert' | 'sample' | 'settings' | 'unresolved'>
 
 export function engine(repo: EngineStore, clock: () => number, emit: (name: string, row: Row) => void, enabled: boolean) {
@@ -13,7 +13,7 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
   const deadlines = new WeakMap<Row, number>()
   function device({ token, approved_at, ...d }: Row, s = settings()) {
     const online = d.approval === 'APPROVED' && d.last_seen_at && Date.parse(d.last_seen_at) >= clock() - s.offline_after_seconds * 1000
-    const result = { ...d, outdated: older(d.app_version, s.min_app_version), status: online ? 'ONLINE' : 'OFFLINE' } as Row
+    const result = { ...d, group_name: d.group_id ? repo.groupName(d.group_id) : null, outdated: older(d.app_version, s.min_app_version), status: online ? 'ONLINE' : 'OFFLINE' } as Row
     deadlines.set(result, Math.max(Date.parse(d.last_seen_at) || 0, Date.parse(approved_at) || 0) + s.offline_after_seconds * 1000)
     return result
   }
@@ -39,6 +39,7 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
   }
   function detect() {
     const s = settings()
+    repo.closePeriods(iso(clock() - s.offline_after_seconds * 1000))
     for (const d of repo.approved()) sync(device(d, s), false)
   }
   function sample(m: Row) {
@@ -68,6 +69,8 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
     return {
       devices: enabled ? devices : null,
       versions: Array.from(versions, ([app_version, count]) => ({ app_version, count })),
+      accounts: repo.counts('accounts'), pages: repo.counts('pages'),
+      sync_failed_24h: repo.failedDay(iso(clock() - 86400000)),
       alerts_open: repo.openCount(enabled)!.n, metrics: latest(),
       events_24h: Array.from({ length: 24 }, (_, i) => {
         const h = hour(now - (23 - i) * 3600000)
