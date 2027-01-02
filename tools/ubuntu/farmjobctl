@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Build, activate and roll back FarmJob releases inside .farmjob. Never touches system services.
+#   farmjobctl release [git-ref]   build an immutable release from a commit
+#   farmjobctl activate <release>  back up the database, then point "current" at the release
+#   farmjobctl rollback            point "current" back at the previous release; refuses when migrations differ
+#   farmjobctl backup              verified online backup into .farmjob/backups
+#   farmjobctl copy-backups [dest] copy new backups to another disk or machine (/path or user@host:/path; default OFFSITE_DEST), compare them
+#                                  first use of a local disk: add --first-time, which marks the disk so that a missing one is noticed
+#   farmjobctl restore <file>      verify a backup and write it next to the live database as a new file
+#   farmjobctl status              releases, active release and health
+#   farmjobctl check               read-only look at everything a start needs; exit 1 when something is missing
+# FARMJOB_HOME overrides the data root for staging tests (must be a .farmjob-style directory you own).
+set -euo pipefail
+umask 077
+main=/home/hoanguyen/QuanLyPort/FarmJob
+home=${FARMJOB_HOME:-$main/.farmjob}
+fail() { printf 'farmjobctl: %s\n' "$*" >&2; exit 1; }
+[[ $EUID != 0 ]] || fail "run without sudo"
+[[ $home == "$main"/* && $(realpath -e -- "$home") == "$home" && -O $home ]] || fail "data root must be a real directory inside $main"
+export PATH=$main/.farmjob/cache/node/bin:$PATH npm_config_cache=$main/.farmjob/cache/npm npm_config_update_notifier=false
+releases=$home/build/releases
+# "state" is the only thing that is switched. It names a directory holding both links, so current and previous always change together.
+state=$home/build/state current=$home/build/state/current previous=$home/build/state/previous
+
+# Every directory below the data root must be real, ours and inside it. The only symlinks are the release pointers.
+for d in build build/releases config data backups; do
+  p=$home/$d; [[ ! -L $p ]] || fail "$d is a symlink"
+  [[ ! -e $p || ( -d $p && -O $p ) ]] || fail "check ownership of $d"
+done
+conf=$home/config/backend.env
+if [[ -e $conf || -L $conf ]]; then
+  [[ -f $conf && ! -L $conf && -O $conf ]] || fail "backend.env must be a regular file you own"
+  # Read like systemd reads it: plain NAME=value lines, never run as shell code.
+  while IFS= read -r l || [[ -n $l ]]; do
+    l=${l%"${l##*[![:space:]]}"} # trailing blanks and carriage returns do not count, as in systemd
+    [[ -n $l && $l != \#* ]] || continue
+    [[ $l =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || fail "backend.env: not a NAME=value line: ${l%%=*}"
+    k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}; [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]] && v=${BASH_REMATCH[1]}
+    [[ $k != PATH && $k != LD_* && $k != BASH_* ]] || fail "backend.env must not set $k"; export "$k=$v"
+  done <"$conf"
+fi
+export DB_PATH=${DB_PATH:-$home/data/devices.db} BACKUP_DIR=${BACKUP_DIR:-$home/backups}
+release_dir() { # prints the release path after checking that it is a real directory in releases/
+  local p=$releases/$1; [[ $1 =~ ^[0-9a-f]{12}$ && -d $p && ! -L $p && -O $p && -f $p/COMMIT ]] || fail "no valid release $1"
+  [[ -z $(find "$p" -xdev -name node_modules -prune -o -type l -print -quit) ]] || fail "release $1 contains a symlink"; printf '%s' "$p"
+}
+linked() { [[ -L $1 ]] || return 0; basename "$(readlink "$1")"; }
+# Deletes a build directory made by this process. clean-build.mjs checks every entry first and keeps all of it when one is not ours.
+remove_build() {
+  [[ $1 == "$releases"/.build-* && -d $1 && ! -L $1 ]] || { echo "CLEANUP_BLOCKED $1" >&2; return 1; }
+  git -C "$repo" ls-tree -rz --name-only "$sha" backend frontend docs/openapi.yaml tools/ubuntu | node "$tools/clean-build.mjs" "$1" "$2" "$started"
+}
+migrations_of() { (cd "$1/backend/migrations" && sha256sum -- *.sql); }
+switch() { # switch <current> [previous]: one atomic rename changes both
+  local new old= l; new=$(mktemp -d "$home/build/.state-XXXXXX"); [[ ! -L $state ]] || old=$(readlink "$state")
+  ln -s -- "$releases/$1" "$new/current"; [[ -z ${2:-} ]] || ln -s -- "$releases/$2" "$new/previous"
+  ln -s -- "$(basename "$new")" "$new/.link"; mv -T -- "$new/.link" "$state"
+  if [[ $old =~ ^\.state-[A-Za-z0-9]{6}$ && -d $home/build/$old && ! -L $home/build/$old ]]; then
+    for l in current previous; do [[ ! -L $home/build/$old/$l ]] || rm -- "$home/build/$old/$l"; done
+    rmdir -- "$home/build/$old" || echo "kept $home/build/$old: it holds other files" >&2
+  fi
+}
+cli() { (cd "$current/backend" && node src/cli.ts "$@"); }
+stamp() { date -u +%Y%m%dT%H%M%SZ; }
+backup() {
+  local file; file=$BACKUP_DIR/farmjob-$(date +%s%3N)-$(cat /proc/sys/kernel/random/uuid).db # same name pattern as the website, so it is listed there
+  cli backup "$file" >/dev/null && printf '%s\n' "$file"
+}
+
+case ${1:-} in
+release)
+  tools=$(dirname "$(realpath "$0")"); repo=$(git -C "$tools" rev-parse --show-toplevel)
+  sha=$(git -C "$repo" rev-parse --verify "${2:-HEAD}^{commit}"); name=${sha:0:12}
+  [[ ! -e $releases/$name ]] || { echo "$name already built"; exit 0; }
+  mkdir -p -- "$releases"; work=$(mktemp -d "$releases/.build-XXXXXX")
+  ino=$(stat -c %i -- "$work") started=$(stat -c %W -- "$work") out='' out_ino=''
+  (( started > 0 )) || fail "this disk does not record creation times, which cleanup needs. Empty directory left: $work"
+  trap 'remove_build "$work" "$ino" || true; [[ ! -d $out ]] || remove_build "$out" "$out_ino" || true' EXIT
+  git -C "$repo" archive "$sha" backend frontend docs/openapi.yaml tools/ubuntu | tar -x -C "$work"
+  (cd "$work/backend" && npm ci --omit=dev --no-audit --no-fund --ignore-scripts >/dev/null)
+  (cd "$work/frontend" && npm ci --no-audit --no-fund >/dev/null && npm run -s build >/dev/null)
+  [[ -s $work/frontend/dist/index.html ]] || fail "frontend build produced no index.html"
+  out=$(mktemp -d "$releases/.build-XXXXXX"); out_ino=$(stat -c %i -- "$out"); mv -- "$work/backend" "$work/docs" "$work/tools" "$out/"; mv -- "$work/frontend/dist" "$out/web"
+  echo "$sha" >"$out/COMMIT"; chmod -R go-rwx "$out"
+  mv -T --no-clobber -- "$out" "$releases/$name" || true; [[ ! -d $out ]] || fail "$name was published by another run"; echo "$name" ;;
+activate)
+  to=$(release_dir "${2:?release name}"); old=$(linked "$current")
+  [[ $old != "$2" ]] || { echo "$2 is already active"; exit 0; }
+  if [[ -n $old && ! -s $DB_PATH && ${3:-} != --no-database ]]; then fail "no database at '$DB_PATH', so no backup is possible. Still on $old. Correct DB_PATH, or add --no-database when it was never started"; fi
+  if [[ -n $old && -s $DB_PATH ]]; then
+    saved=$(backup) && [[ -s $saved ]] || fail "backup failed; still on $old"
+    echo "backup: $saved"
+  fi
+  switch "$2" "$old"
+  echo "active: $2. Restart the FarmJob process to use it." ;;
+rollback)
+  from=$(linked "$current") back=$(linked "$previous"); [[ -n $back && $back != "$from" ]] || fail "no previous release"
+  to=$(release_dir "$back")
+  if [[ $(migrations_of "$to") != $(migrations_of "$(release_dir "$from")") && ${2:-} != --database-restored ]]; then
+    fail "$back uses different migrations and would refuse the current database. Nothing was changed. Restore the backup made by activate (farmjobctl restore <file>), set DB_PATH, then run: farmjobctl rollback --database-restored"
+  fi
+  switch "$back" "$from"; echo "active: $back. Restart the FarmJob process." ;;
+backup) backup ;;
+copy-backups) # adds files, never changes or deletes any at the destination
+  same=; first=; dest=; for a in "${@:2}"; do case $a in --same-disk) same=1 ;; --first-time) first=1 ;; *) dest=$a ;; esac; done
+  if [[ $dest == --if-configured ]]; then [[ -n ${OFFSITE_DEST:-} ]] || { echo "OFFSITE_DEST is not set: backups stay on this disk only"; exit 0; }; dest=; fi; dest=${dest:-${OFFSITE_DEST:-}}
+  [[ $dest == /* || $dest =~ ^[A-Za-z0-9._@-]+:/ && $dest != -* ]] || fail "destination must be /path or user@host:/path"
+  if [[ $dest == /* ]]; then # the marker lives on the other disk: no marker, no disk
+    [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"
+    [[ -n $same || $(stat -Lc %d -- "$dest") != $(stat -Lc %d -- "$BACKUP_DIR") ]] || fail "$dest is on the same disk as the backups. Is the other disk mounted? To copy anyway add --same-disk"
+    mark=$dest/.farmjob-offsite; [[ -z $first || -e $mark || -L $mark ]] || (set -C; echo "FarmJob copies its backups here" >"$mark")
+    [[ -f $mark && ! -L $mark ]] || fail "$dest has no .farmjob-offsite file, so the other disk is probably not mounted. First use of this disk: check that it is mounted, then run copy-backups $dest --first-time"
+  fi
+  args=(-rt --chmod=F600 --timeout=300 -e "${RSYNC_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}" --include='/farmjob-*.db' --exclude='*')
+  rsync "${args[@]}" --ignore-existing -- "$BACKUP_DIR/" "$dest/" || fail "copy failed"
+  diff=$(rsync "${args[@]}" --checksum --dry-run --out-format=%n -- "$BACKUP_DIR/" "$dest/") || fail "copied, but the comparison failed: do not rely on this copy"
+  diff=$(grep '\.db$' <<<"$diff" || true); [[ -z $diff ]] || fail "different at the destination: $diff"
+  echo "$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' | wc -l) backups are at $dest and identical" ;;
+restore)
+  src=$(realpath -e -- "${2:?backup file}"); out=$(dirname "$DB_PATH")/restored-$(stamp).db
+  # the release that made the backup must read it: after a migration that is the previous one
+  cli restore "$src" "$out" >/dev/null 2>&1 || { old=$(linked "$previous"); [[ -n $old ]] && (cd "$(release_dir "$old")/backend" && node src/cli.ts restore "$src" "$out" >/dev/null 2>&1); } || fail "backup does not verify with the current or previous release"
+  echo "$out"
+  echo "The live database was not changed. Stop FarmJob, set DB_PATH to this file in backend.env, then start it." ;;
+status)
+  echo "active:   $([[ -L $current ]] && basename "$(readlink "$current")" || echo none)"
+  echo "previous: $([[ -L $previous ]] && basename "$(readlink "$previous")" || echo none)"
+  curl -fsS -m 3 "http://${HOST:-127.0.0.1}:${PORT:-8870}/api/v1/health/ready" 2>/dev/null || echo "not running on ${HOST:-127.0.0.1}:${PORT:-8870}" ;;
+check) # read-only
+  bad=0; say() { printf '%-5s %s\n' "$1" "$2"; [[ $1 != FAIL ]] || bad=1; }
+  node=$main/.farmjob/cache/node/bin/node; [[ -x $node ]] && say ok "node $("$node" --version)" || say FAIL "no node in .farmjob/cache/node: run tools/ubuntu/install-node.sh"
+  if [[ ! -e $conf ]]; then say FAIL "no config/backend.env"; else
+    [[ $(stat -c %a "$conf") == 600 ]] && say ok "backend.env is private" || say FAIL "backend.env must have mode 600"
+    for v in DB_PATH BACKUP_DIR STATIC_DIR COORDINATOR_DB_PATH; do [[ ${!v:-} == /* ]] && say ok "$v=${!v}" || say FAIL "$v must be an absolute path"; done
+    [[ ${COOKIE_SECURE:-false} == true ]] && say ok "sign-in needs HTTPS" || say warn "COOKIE_SECURE is not true: set it when the website is used through HTTPS"
+  fi
+  [[ ${HOST:-127.0.0.1} == 127.0.0.1 ]] && say ok "listens on this machine only" || say warn "HOST=$HOST is reachable from other machines"
+  p=${PORT:-8870}; if [[ -z $(ss -Hltn "sport = :$p") ]]; then say ok "port $p is free"
+  elif curl -fsS -m 3 "http://${HOST:-127.0.0.1}:$p/api/v1/health/ready" 2>/dev/null | grep -q '"ok"'; then say ok "port $p answers as FarmJob"; else say FAIL "port $p is used by another program"; fi
+  a=$(linked "$current"); if [[ -n $a ]]; then (release_dir "$a" >/dev/null) && say ok "active release $a" || say FAIL "active release $a is not valid"; else say FAIL "no active release"; fi
+  b=$(linked "$previous"); [[ -n $b ]] && say ok "rollback goes to $b" || say warn "no previous release to roll back to"
+  free=$(df -Pm "$home" | awk 'NR==2{print $4}'); (( free > 2048 )) && say ok "$((free / 1024)) GB free" || say FAIL "only $free MB free"
+  last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' -printf '%T@\n' 2>/dev/null | sort -n | tail -1); if [[ -z $last ]]; then say warn "no backup yet"; elif (( $(date +%s) - ${last%.*} > 129600 )); then say warn "the newest backup is older than 36 hours"; else say ok "newest backup is $(( ($(date +%s) - ${last%.*}) / 3600 )) hours old"; fi
+  [[ -n ${OFFSITE_DEST:-} ]] && say ok "OFFSITE_DEST is $OFFSITE_DEST (try it with copy-backups)" || say warn "OFFSITE_DEST is not set: a broken disk takes the backups with it"
+  for u in farmjob.service farmjob-backup.service farmjob-backup.timer; do
+    f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$u; if [[ ! -e $f ]]; then say warn "$u is not installed"; elif cmp -s "$f" "$(dirname "$(realpath "$0")")/systemd/$u"; then say ok "$u is installed"; else say warn "$u differs from the one of this version"; fi
+  done
+  [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) == yes ]] && say ok "services start after a reboot (Linger)" || say warn "Linger is off: services stop at sign-out and do not start after a reboot"
+  exit $bad ;;
+*) sed -n '2,12p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,30 @@
+{
+  "account_uid": "100012345678",
+  "account_name": "Nguyễn Văn A",
+  "pages": [
+    {
+      "uid": "111222333444",
+      "name": "Page Bán Hàng 01",
+      "note": "Nhóm A",
+      "note2": "Đang chạy",
+      "note3": "Ưu tiên cao",
+      "status": "LIVE"
+    },
+    {
+      "uid": "555666777888",
+      "name": "Page Review SP",
+      "note": "Nhóm B",
+      "note2": "Chờ duyệt",
+      "note3": "",
+      "status": "UNKNOWN"
+    },
+    {
+      "uid": "999000111222",
+      "name": "Fanpage Chính",
+      "note": "VIP",
+      "note2": "1000 like",
+      "note3": "Cần tăng follow",
+      "status": "LIVE"
+    }
+  ]
+}

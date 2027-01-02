@@ -1,0 +1,10 @@
+[Unit]
+Description=FarmJob verified database backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/QuanLyPort/FarmJob/.farmjob/build/state/current/tools/ubuntu/farmjobctl backup
+ExecStartPost=%h/QuanLyPort/FarmJob/.farmjob/build/state/current/tools/ubuntu/farmjobctl copy-backups --if-configured
+TimeoutStartSec=30min
+UMask=0077
+Nice=10
