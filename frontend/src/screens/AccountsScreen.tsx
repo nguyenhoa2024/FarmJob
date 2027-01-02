@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { onDataChanged, useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
@@ -16,7 +16,6 @@ import type {
   Account,
   AccountSortField,
   Group,
-  ManagedPage,
   SortOrder,
   Source,
 } from '../types/api.ts';
@@ -35,15 +34,11 @@ import {
   INPUT_CLS,
   InlineCopyButton,
   PANEL_CLS,
-  Pagination,
   SELECT_CLS,
   TableSkeleton,
   accessStatusTone,
-  checkStatusTone,
 } from '../components/ui.tsx';
 import {
-  IconChevronDown,
-  IconChevronRight,
   IconDownload,
   IconEdit,
   IconFolder,
@@ -53,6 +48,8 @@ import {
   IconTrash,
   IconUpload,
 } from '../components/icons.tsx';
+import { DataGrid, type DataGridColumn } from '../components/DataGrid.tsx';
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu.tsx';
 
 const VALID_STATUSES = new Set<AccessStatus>([
   'AUTHORIZED',
@@ -111,7 +108,7 @@ export function AccountsScreen() {
   const orderParam: SortOrder = route.query.get('order') === 'asc' ? 'asc' : 'desc';
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
   const sizeRaw = Number.parseInt(route.query.get('page_size') ?? '25', 10) || 25;
-  const pageSizeParam = [10, 25, 50, 100].includes(sizeRaw) ? sizeRaw : 25;
+  const pageSizeParam = [10, 25, 50, 100, 200, 500].includes(sizeRaw) ? sizeRaw : 25;
 
   const [searchInput, setSearchInput] = useState(qParam);
   useEffect(() => setSearchInput(qParam), [qParam]);
@@ -146,9 +143,9 @@ export function AccountsScreen() {
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
-  // Expandable pages per account
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-  const [expandedPages, setExpandedPages] = useState<Map<string, ManagedPage[]>>(() => new Map());
+  // Context menu
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; account: Account } | null>(null);
+
 
   const updateUrl = useCallback(
     (
@@ -263,24 +260,6 @@ export function AccountsScreen() {
     for (const g of groups) m.set(g.id, g.name);
     return m;
   }, [groups]);
-
-  const pageIds = items.map((a) => a.id);
-  const allOnPageSelected =
-    pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
-  const someOnPageSelected =
-    pageIds.some((id) => selectedIds.has(id)) && !allOnPageSelected;
-
-  const toggleSelectAllPage = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allOnPageSelected) {
-        for (const id of pageIds) next.delete(id);
-      } else {
-        for (const id of pageIds) next.add(id);
-      }
-      return next;
-    });
-  };
 
   const toggleSelectRow = (id: string) => {
     setSelectedIds((prev) => {
@@ -435,24 +414,6 @@ export function AccountsScreen() {
     }
   };
 
-  const toggleExpand = async (accId: string) => {
-    const next = new Set(expandedIds);
-    if (next.has(accId)) {
-      next.delete(accId);
-    } else {
-      next.add(accId);
-      if (!expandedPages.has(accId)) {
-        try {
-          const res = await apiClient.getAccountPages(accId);
-          setExpandedPages((prev) => new Map(prev).set(accId, res.items));
-        } catch {
-          /* ignore — row stays empty */
-        }
-      }
-    }
-    setExpandedIds(next);
-  };
-
   const filterChips: FilterChip[] = [];
   if (qParam) {
     filterChips.push({
@@ -511,15 +472,172 @@ export function AccountsScreen() {
     navigate('/accounts');
   };
 
-  const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
-  const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
   usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
+  const handleInlineNoteEdit = useCallback(async (acc: Account, value: string) => {
+    try {
+      await apiClient.patchAccount(acc.id, { note: value });
+      reload(true);
+    } catch (err) {
+      pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
+    }
+  }, [reload, pushToast, tError]);
+
+  const gridColumns = useMemo((): DataGridColumn<Account>[] => [
+    {
+      key: 'uid',
+      header: t('accounts.col.uid'),
+      width: 150,
+      minWidth: 100,
+      sortable: true,
+      render: (acc) => (
+        <div className="inline-flex items-center gap-1">
+          <span className="font-mono text-xs">{acc.uid}</span>
+          <InlineCopyButton value={acc.uid} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
+        </div>
+      ),
+    },
+    {
+      key: 'name',
+      header: t('accounts.col.name'),
+      width: 200,
+      minWidth: 120,
+      sortable: true,
+      render: (acc) => (
+        <a
+          href={`#/accounts/${encodeURIComponent(acc.id)}`}
+          onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); navigate(`/accounts/${encodeURIComponent(acc.id)}`); }}
+          className="font-medium text-[var(--accent)] hover:underline truncate block"
+        >
+          {acc.name}
+        </a>
+      ),
+    },
+    {
+      key: 'group_name',
+      header: t('accounts.col.group'),
+      width: 130,
+      minWidth: 80,
+      render: (acc) => acc.group_name
+        ? <Badge tone="neutral">{acc.group_name}</Badge>
+        : <span className="text-[var(--fg-muted)]">—</span>,
+    },
+    {
+      key: 'pages_count',
+      header: t('accounts.col.pagesCount'),
+      width: 90,
+      minWidth: 60,
+      sortable: true,
+      align: 'center',
+      render: (acc) => (
+        <a
+          href={`#/pages?account_id=${encodeURIComponent(acc.id)}`}
+          onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); navigate(`/pages?account_id=${encodeURIComponent(acc.id)}`); }}
+          className="font-mono font-medium text-[var(--accent)] hover:underline"
+        >
+          {acc.pages_count}
+        </a>
+      ),
+    },
+    {
+      key: 'live_count',
+      header: t('accounts.liveCount'),
+      width: 60,
+      minWidth: 50,
+      align: 'center',
+      render: (acc) => acc.live_count > 0
+        ? <Badge tone="success">{acc.live_count}</Badge>
+        : <span className="text-[var(--fg-muted)]">0</span>,
+    },
+    {
+      key: 'die_count',
+      header: t('accounts.dieCount'),
+      width: 60,
+      minWidth: 50,
+      align: 'center',
+      render: (acc) => acc.die_count > 0
+        ? <Badge tone="danger">{acc.die_count}</Badge>
+        : <span className="text-[var(--fg-muted)]">0</span>,
+    },
+    {
+      key: 'status',
+      header: t('accounts.col.status'),
+      width: 110,
+      minWidth: 80,
+      render: (acc) => <Badge tone={accessStatusTone(acc.status)}>{t(`accessStatus.${acc.status}` as TranslationKey)}</Badge>,
+    },
+    {
+      key: 'note',
+      header: t('accounts.col.note'),
+      width: 160,
+      minWidth: 80,
+      editable: allowEdit,
+      onEdit: (acc, value) => void handleInlineNoteEdit(acc, value),
+      render: (acc) => <span className="text-xs text-[var(--fg-muted)]">{acc.note || '—'}</span>,
+    },
+    {
+      key: 'source',
+      header: t('accounts.col.source'),
+      width: 80,
+      minWidth: 60,
+      render: (acc) => <Badge tone="neutral">{t(`source.${acc.source}` as TranslationKey)}</Badge>,
+    },
+    {
+      key: 'synced_at',
+      header: t('accounts.sort.synced_at'),
+      width: 120,
+      minWidth: 80,
+      sortable: true,
+      render: (acc) => (
+        <span className="tabular-nums text-xs text-[var(--fg-muted)]" title={acc.synced_at ? fmtDateTime(acc.synced_at) : undefined}>
+          {acc.synced_at ? fmtRelative(acc.synced_at) : '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'updated_at',
+      header: t('accounts.col.updatedAt'),
+      width: 120,
+      minWidth: 80,
+      sortable: true,
+      render: (acc) => (
+        <span className="tabular-nums text-xs text-[var(--fg-muted)]" title={fmtDateTime(acc.updated_at)}>
+          {fmtRelative(acc.updated_at)}
+        </span>
+      ),
+    },
+  ], [t, navigate, allowEdit, handleInlineNoteEdit, fmtRelative, fmtDateTime]);
+
+  const ctxMenuItems = useMemo((): ContextMenuItem[] => {
+    if (!ctxMenu) return [];
+    const acc = ctxMenu.account;
+    const list: ContextMenuItem[] = [];
+    if (allowEdit) {
+      list.push({ key: 'edit', label: t('common.edit'), icon: <IconEdit width={14} height={14} />, onClick: () => openEditDialog(acc) });
+    }
+    list.push({ key: 'copy-uid', label: `${t('common.copy')} UID`, onClick: () => void navigator.clipboard.writeText(acc.uid) });
+    list.push({ key: 'view-pages', label: t('accounts.col.pagesCount'), icon: <IconSearch width={14} height={14} />, onClick: () => navigate(`/pages?account_id=${encodeURIComponent(acc.id)}`) });
+    if (allowExport) {
+      list.push({ key: 'export', label: t('common.exportCsv'), icon: <IconDownload width={14} height={14} />, onClick: () => {
+        setSelectedIds(new Set([acc.id]));
+        void handleExport(true);
+      } });
+    }
+    if (allowDelete) {
+      list.push({ key: 'div-del', label: '', divider: true, onClick: () => {} });
+      list.push({ key: 'delete', label: t('common.delete'), icon: <IconTrash width={14} height={14} />, danger: true, onClick: () => setDeleteTarget(acc) });
+    }
+    return list;
+  }, [ctxMenu, allowEdit, allowDelete, allowExport, t]);
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* Context Menu */}
+      {ctxMenu ? <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenuItems} onClose={() => setCtxMenu(null)} /> : null}
+
       {/* Header */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between px-4 py-2 shrink-0">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('accounts.title')}</h1>
           <p className="text-[13px] text-[var(--fg-muted)]">{t('accounts.subtitle')}</p>
@@ -556,6 +674,7 @@ export function AccountsScreen() {
       </div>
 
       {/* Filters Toolbar */}
+      <div className="px-4 shrink-0">
       <CollapsibleFilterBar
         activeCount={activeFilterCount}
         toggleLabel={t('common.filters')}
@@ -693,12 +812,13 @@ export function AccountsScreen() {
         removeAriaFormatter={(label) => t('common.removeFilter', { label })}
         onResetAll={resetAllFilters}
       />
+      </div>
 
       {/* Bulk Bar */}
       {allowEdit && selectedIds.size > 0 ? (
         <div
           data-testid="accounts-bulk-bar"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 mx-4 shrink-0"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold tabular-nums">
@@ -776,19 +896,22 @@ export function AccountsScreen() {
       ) : null}
 
       {loadErr ? (
-        <ErrorState
-          message={tError(loadErr)}
-          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
-          retryLabel={t('common.retry')}
-          requestIdLabel={t('common.requestId')}
-          onRetry={() => reload()}
-        />
+        <div className="px-4 shrink-0">
+          <ErrorState
+            message={tError(loadErr)}
+            requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
+            retryLabel={t('common.retry')}
+            requestIdLabel={t('common.requestId')}
+            onRetry={() => reload()}
+          />
+        </div>
       ) : null}
 
       {/* Data Table / Mobile Rows */}
-      <div className={PANEL_CLS} {...view}>
+      {isMobile ? (
+        <div className={`${PANEL_CLS} mx-4 flex-1 overflow-y-auto`} {...view}>
         {loading && items.length === 0 ? (
-          <TableSkeleton rows={5} cols={isMobile ? 2 : 8} />
+          <TableSkeleton rows={5} cols={2} />
         ) : items.length === 0 ? (
           <EmptyState
             title={t('accounts.emptyTitle')}
@@ -812,7 +935,7 @@ export function AccountsScreen() {
               ) : undefined
             }
           />
-        ) : isMobile ? (
+        ) : (
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="accounts-mobile-list">
             {items.map((acc, idx) => {
               const stt = (pageParam - 1) * pageSizeParam + idx + 1;
@@ -919,302 +1042,32 @@ export function AccountsScreen() {
               );
             })}
           </div>
-        ) : (
-          <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
-                <tr>
-                  {allowEdit ? (
-                    <th className="w-10 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        aria-label={t('common.selectAllPage')}
-                        checked={allOnPageSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = someOnPageSelected;
-                        }}
-                        onChange={toggleSelectAllPage}
-                        className="accent-[var(--accent)]"
-                      />
-                    </th>
-                  ) : null}
-                  <th className="w-12 px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('common.stt')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.uid')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.name')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.deviceName')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.group')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.status')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.pagesCount')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.liveCount')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.dieCount')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.unknownCount')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.source')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.updatedAt')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('accounts.col.note')}
-                  </th>
-                  {allowEdit || allowDelete ? (
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
-                      {t('common.actions')}
-                    </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((acc, idx) => {
-                  const stt = (pageParam - 1) * pageSizeParam + idx + 1;
-                  const checked = selectedIds.has(acc.id);
-                  return (
-                    <Fragment key={acc.id}>
-                    <tr
-                      data-account-row={acc.id}
-                      className={`hover:bg-[var(--bg-hover)] ${
-                        checked ? 'bg-[var(--accent-soft)]' : ''
-                      }`}
-                    >
-                      {allowEdit ? (
-                        <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            aria-label={t('common.selectRow', { name: acc.name })}
-                            onChange={() => toggleSelectRow(acc.id)}
-                            className="accent-[var(--accent)]"
-                          />
-                        </td>
-                      ) : null}
-                      <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-[var(--fg-muted)]">
-                        {stt}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <span className="font-mono text-xs text-[var(--fg-primary)]">
-                            {acc.uid}
-                          </span>
-                          <InlineCopyButton
-                            value={acc.uid}
-                            copyLabel={t('common.copy')}
-                            copiedLabel={t('common.copied')}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 max-w-52">
-                        <button
-                          type="button"
-                          className="mr-1 inline-flex items-center text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                          onClick={() => toggleExpand(acc.id)}
-                          aria-label={expandedIds.has(acc.id) ? t('accounts.collapsePages') : t('accounts.expandPages')}
-                        >
-                          {expandedIds.has(acc.id)
-                            ? <IconChevronDown width={14} height={14} />
-                            : <IconChevronRight width={14} height={14} />}
-                        </button>
-                        <a
-                          href={`#/accounts/${encodeURIComponent(acc.id)}`}
-                          onClick={(ev) => {
-                            ev.preventDefault();
-                            navigate(`/accounts/${encodeURIComponent(acc.id)}`);
-                          }}
-                          className="inline-flex min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
-                        >
-                          <span className="truncate">{acc.name}</span>
-                        </a>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-[var(--fg-muted)]">
-                        {acc.device_name ?? t('common.none')}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        {acc.group_name ? (
-                          <Badge tone="neutral">{acc.group_name}</Badge>
-                        ) : (
-                          <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone={accessStatusTone(acc.status)}>
-                          {t(`accessStatus.${acc.status}` as TranslationKey)}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
-                        <a
-                          href={`#/pages?account_id=${encodeURIComponent(acc.id)}`}
-                          onClick={(ev) => {
-                            ev.preventDefault();
-                            navigate(`/pages?account_id=${encodeURIComponent(acc.id)}`);
-                          }}
-                          className="font-mono font-medium text-[var(--accent)] hover:underline"
-                        >
-                          {acc.pages_count}
-                        </a>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
-                        {acc.live_count > 0 ? (
-                          <Badge tone="success">{acc.live_count}</Badge>
-                        ) : (
-                          <span className="text-[var(--fg-muted)]">0</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
-                        {acc.die_count > 0 ? (
-                          <Badge tone="danger">{acc.die_count}</Badge>
-                        ) : (
-                          <span className="text-[var(--fg-muted)]">0</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
-                        {acc.unknown_count > 0 ? (
-                          <Badge tone="neutral">{acc.unknown_count}</Badge>
-                        ) : (
-                          <span className="text-[var(--fg-muted)]">0</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone="neutral">
-                          {t(`source.${acc.source}` as TranslationKey)}
-                        </Badge>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-muted)]"
-                        title={fmtDateTime(acc.updated_at)}
-                      >
-                        {fmtRelative(acc.updated_at)}
-                      </td>
-                      <td
-                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
-                        title={acc.note || undefined}
-                      >
-                        {acc.note || t('common.none')}
-                      </td>
-                      {allowEdit || allowDelete ? (
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            {allowEdit ? (
-                              <Button
-                                compact
-                                variant="ghost"
-                                aria-label={`${t('common.edit')} ${acc.name}`}
-                                onClick={() => openEditDialog(acc)}
-                              >
-                                <IconEdit width={13} height={13} />
-                              </Button>
-                            ) : null}
-                            {allowDelete ? (
-                              <Button
-                                compact
-                                variant="ghost"
-                                aria-label={`${t('common.delete')} ${acc.name}`}
-                                onClick={() => setDeleteTarget(acc)}
-                                className="hover:text-[var(--status-err)]"
-                              >
-                                <IconTrash width={13} height={13} />
-                              </Button>
-                            ) : null}
-                          </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                    {expandedIds.has(acc.id) ? (
-                      <tr className="bg-[var(--bg-subtle)]">
-                        <td colSpan={99} className="px-6 py-3">
-                          {(() => {
-                            const pgs = expandedPages.get(acc.id);
-                            if (!pgs) return <span className="text-xs text-[var(--fg-muted)]">Loading…</span>;
-                            if (pgs.length === 0)
-                              return <span className="text-xs text-[var(--fg-muted)]">{t('accounts.detail.linkedPagesEmpty')}</span>;
-                            return (
-                              <table className="w-full text-sm">
-                                <thead>
-                                  <tr className="text-xs uppercase text-[var(--fg-muted)]">
-                                    <th className="px-2 py-1 text-left">{t('pages.col.uid')}</th>
-                                    <th className="px-2 py-1 text-left">{t('pages.col.name')}</th>
-                                    <th className="px-2 py-1 text-left">{t('pages.checkStatus')}</th>
-                                    <th className="px-2 py-1 text-left">{t('pages.col.status')}</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {pgs.map((pg) => (
-                                    <tr key={pg.id} className="hover:bg-[var(--bg-hover)]">
-                                      <td className="px-2 py-1 font-mono text-xs">{pg.uid}</td>
-                                      <td className="px-2 py-1">
-                                        <a
-                                          href={`#/pages/${encodeURIComponent(pg.id)}`}
-                                          onClick={(ev) => {
-                                            ev.preventDefault();
-                                            navigate(`/pages/${encodeURIComponent(pg.id)}`);
-                                          }}
-                                          className="text-[var(--accent)] hover:underline"
-                                        >
-                                          {pg.name}
-                                        </a>
-                                      </td>
-                                      <td className="px-2 py-1">
-                                        <Badge tone={checkStatusTone(pg.check_status)}>
-                                          {t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}
-                                        </Badge>
-                                      </td>
-                                      <td className="px-2 py-1">
-                                        <Badge tone={accessStatusTone(pg.status as 'AUTHORIZED' | 'PENDING' | 'EXPIRED' | 'REVOKED')}>
-                                          {t(`accessStatus.${pg.status}` as TranslationKey)}
-                                        </Badge>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            );
-                          })()}
-                        </td>
-                      </tr>
-                    ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         )}
-
-        <Pagination
-          page={pageParam}
-          pageSize={pageSizeParam}
-          total={total}
-          summaryText={
-            total === 0
-              ? t('pagination.empty')
-              : t('pagination.summary', { from: fromIdx, to: toIdx, total })
-          }
-          pageOfText={t('pagination.pageOf', { page: pageParam, totalPages })}
-          prevLabel={t('pagination.prev')}
-          nextLabel={t('pagination.next')}
-          perPageFormatter={(sz) => t('pagination.perPage', { size: sz })}
-          onPageChange={(nextPage) => updateUrl({ page: nextPage })}
-          onPageSizeChange={(nextSize) => updateUrl({ page_size: nextSize, page: 1 })}
-        />
-      </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 border-t border-[var(--border-subtle)]" {...view}>
+          <DataGrid<Account>
+            columns={gridColumns}
+            data={items}
+            rowKey={(acc) => acc.id}
+            total={total}
+            page={pageParam}
+            pageSize={pageSizeParam}
+            onPageChange={(p) => updateUrl({ page: p })}
+            onPageSizeChange={(s) => updateUrl({ page_size: s, page: 1 })}
+            sortField={sortParam}
+            sortOrder={orderParam}
+            onSort={(field, order) => updateUrl({ sort: field as AccountSortField, order, page: 1 })}
+            selectedIds={allowEdit ? selectedIds : undefined}
+            onSelectionChange={allowEdit ? setSelectedIds : undefined}
+            loading={loading}
+            onRowContextMenu={(acc, e) => setCtxMenu({ x: e.clientX, y: e.clientY, account: acc })}
+            emptyMessage={t('accounts.emptyTitle')}
+            pageSizeOptions={[25, 50, 100, 200, 500]}
+            className="h-full"
+          />
+        </div>
+      )}
 
       {/* Create / Edit Account Dialog */}
       <Dialog

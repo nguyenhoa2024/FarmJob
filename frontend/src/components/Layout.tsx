@@ -172,21 +172,22 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const role = session?.user.role;
 
-  const mainNavItems: NavItem[] = [
-    { path: '/accounts', labelKey: 'nav.accounts', icon: (p) => <IconAccount {...p} />, visible: true },
-    { path: '/pages', labelKey: 'nav.pages', icon: (p) => <IconPages {...p} />, visible: true },
-    { path: '/devices', labelKey: 'nav.devices', icon: (p) => <IconDevices {...p} />, visible: devicesEnabled },
-    { path: '/jobs', labelKey: 'nav.jobs', icon: (p) => <IconActivity {...p} />, visible: true },
-    { path: '/activity', labelKey: 'nav.activity', icon: (p) => <IconActivity {...p} />, visible: true },
-    { path: '/overview', labelKey: 'nav.stats', icon: (p) => <IconOverview {...p} />, visible: true },
-    { path: '/settings', labelKey: 'nav.settings', icon: (p) => <IconSettings {...p} />, visible: true },
-  ].filter(i => i.visible);
+  type IconFn = (props: { width?: number; height?: number }) => ReactNode;
+  const mainNavItems: NavItem[] = ([
+    { path: '/accounts', labelKey: 'nav.accounts' as const, icon: ((p: Parameters<IconFn>[0]) => <IconAccount {...p} />) as IconFn, visible: true },
+    { path: '/pages', labelKey: 'nav.pages' as const, icon: ((p: Parameters<IconFn>[0]) => <IconPages {...p} />) as IconFn, visible: true },
+    { path: '/devices', labelKey: 'nav.devices' as const, icon: ((p: Parameters<IconFn>[0]) => <IconDevices {...p} />) as IconFn, visible: devicesEnabled },
+    { path: '/jobs', labelKey: 'nav.jobs' as const, icon: ((p: Parameters<IconFn>[0]) => <IconActivity {...p} />) as IconFn, visible: true },
+    { path: '/activity', labelKey: 'nav.activity' as const, icon: ((p: Parameters<IconFn>[0]) => <IconActivity {...p} />) as IconFn, visible: true },
+    { path: '/overview', labelKey: 'nav.stats' as const, icon: ((p: Parameters<IconFn>[0]) => <IconOverview {...p} />) as IconFn, visible: true },
+    { path: '/settings', labelKey: 'nav.settings' as const, icon: ((p: Parameters<IconFn>[0]) => <IconSettings {...p} />) as IconFn, visible: true },
+  ] satisfies NavItem[]).filter(i => i.visible);
 
-  const adminMenuItems: AdminMenuItem[] = [
-    { path: '/users', labelKey: 'nav.users', icon: (p) => <IconUsers {...p} />, visible: canManageUsers(role) },
-    { path: '/servers', labelKey: 'nav.servers', icon: (p) => <IconServer {...p} />, visible: role === 'admin' },
-    { path: '/alerts', labelKey: 'nav.alerts', icon: (p) => <IconBell {...p} />, visible: true },
-  ].filter(i => i.visible);
+  const adminMenuItems: AdminMenuItem[] = ([
+    { path: '/users', labelKey: 'nav.users' as const, icon: ((p: Parameters<IconFn>[0]) => <IconUsers {...p} />) as IconFn, visible: canManageUsers(role) },
+    { path: '/servers', labelKey: 'nav.servers' as const, icon: ((p: Parameters<IconFn>[0]) => <IconServer {...p} />) as IconFn, visible: role === 'admin' },
+    { path: '/alerts', labelKey: 'nav.alerts' as const, icon: ((p: Parameters<IconFn>[0]) => <IconBell {...p} />) as IconFn, visible: true },
+  ] satisfies AdminMenuItem[]).filter(i => i.visible);
 
   const isActivePath = (itemPath: string) => {
     if (itemPath === '/devices') return route.path === '/devices' || route.path.startsWith('/devices/');
