@@ -25,7 +25,8 @@ start)
   systemctl --user stop "$unit" 2>/dev/null || true; systemctl --user reset-failed "$unit" 2>/dev/null || true
   [[ -z $(ss -Hltn "sport = :$port") ]] || { echo "port $port is used by another program" >&2; exit 1; }
   new=$(mktemp "$home/config/.backend-XXXXXX") # a new file, so no link is followed
-  sed -e "s|^PORT=.*|PORT=$port|; s|^DB_PATH=.*|DB_PATH=$home/data/staging.db|; s|^COORDINATOR_DB_PATH=.*|COORDINATOR_DB_PATH=$home/data/coordinator.db|; s|^BACKUP_DIR=.*|BACKUP_DIR=$home/backups|; s|^STATIC_DIR=.*|STATIC_DIR=$home/build/state/current/web|; s|^DEVICES_ENABLED=.*|DEVICES_ENABLED=true|; s|^COOKIE_SECURE=.*|COOKIE_SECURE=false|; /^APP_ENV=/d" "$dir/../../backend/.env.example" >"$new"; echo APP_ENV=staging >>"$new"; mv -T -- "$new" "$conf"
+  trap 'rm -f -- "$new"' EXIT
+  sed -e "s|^PORT=.*|PORT=$port|; s|^DB_PATH=.*|DB_PATH=$home/data/staging.db|; s|^COORDINATOR_DB_PATH=.*|COORDINATOR_DB_PATH=$home/data/coordinator.db|; s|^BACKUP_DIR=.*|BACKUP_DIR=$home/backups|; s|^STATIC_DIR=.*|STATIC_DIR=$home/build/state/current/web|; s|^DEVICES_ENABLED=.*|DEVICES_ENABLED=true|; s|^COOKIE_SECURE=.*|COOKIE_SECURE=false|; /^APP_ENV=/d" "$dir/../../backend/.env.example" >"$new"; echo APP_ENV=staging >>"$new"; mv -T -- "$new" "$conf"; trap - EXIT
   name=$("$ctl" release "${2:-HEAD}" | tail -1); name=${name%% *}; [[ -s $home/data/staging.db ]] && "$ctl" activate "$name" || "$ctl" activate "$name" --no-database
   cd "$home/build/state/current/backend"
   if [[ ! -s $home/data/staging.db ]]; then
