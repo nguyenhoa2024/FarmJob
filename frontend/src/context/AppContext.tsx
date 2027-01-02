@@ -142,7 +142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const openAlertsCountRef = useRef(0);
   openAlertsCountRef.current = openAlertsCount;
   const knownOpenAlertIdsRef = useRef<Set<string>>(new Set());
-  const alertsSinceRef = useRef<AlertsSince>({ open: new Map(), total: null }); // since the running list request
+  const alertsSinceRef = useRef<AlertsSince | null>(null); // only while a list is on its way
 
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
   const sseRef = useRef<SharedSse | null>(null);
@@ -295,7 +295,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => setToasts([]), [session?.user.id]);
 
   const notifyAlertAcked = useCallback((alertId: string) => {
-    alertsSinceRef.current.open.set(alertId, false);
+    alertsSinceRef.current?.open.set(alertId, false);
     if (knownOpenAlertIdsRef.current.has(alertId)) {
       knownOpenAlertIdsRef.current.delete(alertId);
       const next = Math.max(0, openAlertsCountRef.current - 1);
@@ -323,19 +323,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       alertsAc?.abort();
       const ac = new AbortController();
       alertsAc = ac;
-      const since: AlertsSince = { open: new Map(), total: null };
+      const since: AlertsSince = { open: new Map(), gotTotal: false };
       alertsSinceRef.current = since;
       void apiClient
         .getAlerts({ state: 'OPEN', page: 1, page_size: 100 }, ac.signal)
         .then((res) => {
           if (disposed || ac.signal.aborted) return;
-          const next = applyOpenAlertList(res, since);
+          const next = applyOpenAlertList(res, since, openAlertsCountRef.current);
           knownOpenAlertIdsRef.current = next.ids;
           openAlertsCountRef.current = next.count;
           setOpenAlertsCount(next.count);
         })
         .catch(() => {
           // Ignore aborts/401/transient errors; resynced on SSE reconnect
+        })
+        .finally(() => {
+          if (alertsSinceRef.current === since) alertsSinceRef.current = null;
         });
     };
 
@@ -357,8 +360,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       onBatch: (patch) => {
         if (patch.alerts.size > 0 || patch.overview !== null) {
-          for (const a of patch.alerts.values()) alertsSinceRef.current.open.set(a.id, a.state === 'OPEN');
-          if (patch.overview !== null) alertsSinceRef.current.total = patch.overview.alerts_open;
+          const since = alertsSinceRef.current;
+          if (since) {
+            for (const a of patch.alerts.values()) since.open.set(a.id, a.state === 'OPEN');
+            if (patch.overview !== null) since.gotTotal = true;
+          }
           const reconciled = reconcileAlertBatch(
             knownOpenAlertIdsRef.current,
             openAlertsCountRef.current,

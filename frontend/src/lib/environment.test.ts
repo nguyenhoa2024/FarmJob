@@ -119,15 +119,23 @@ describe('in-app alert notifications reconciliation', () => {
 describe('list of open alerts that was overtaken by live events', () => {
   const list = { items: [{ id: 'a' }, { id: 'b' }], total: 2 };
   it('keeps an alert that opened and drops one that closed meanwhile', () => {
-    const r = applyOpenAlertList(list, { open: new Map([['c', true], ['a', false]]), total: null });
+    const r = applyOpenAlertList(list, { open: new Map([['c', true], ['a', false]]), gotTotal: false }, 0);
     expect([[...r.ids].sort(), r.count]).toEqual([['b', 'c'], 2]);
   });
   it('changes nothing when the list already has them', () => {
-    const r = applyOpenAlertList(list, { open: new Map([['b', true], ['x', false]]), total: null });
+    const r = applyOpenAlertList(list, { open: new Map([['b', true], ['x', false]]), gotTotal: false }, 0);
     expect([[...r.ids].sort(), r.count]).toEqual([['a', 'b'], 2]);
   });
   it('prefers the total that came later', () => {
-    expect(applyOpenAlertList({ items: list.items, total: 140 }, { open: new Map(), total: 141 }).count).toBe(141);
+    expect(applyOpenAlertList({ items: list.items, total: 140 }, { open: new Map(), gotTotal: true }, 141).count).toBe(141);
+  });
+  it('total of 5, then one opens, then the old list: 6', () => {
+    const five = ['a', 'b', 'c', 'd', 'e'];
+    const overview = { alerts_open: 5 } as Overview;
+    const one = reconcileAlertBatch(new Set(), 0, { alerts: new Map(), overview });
+    const two = reconcileAlertBatch(one.nextOpenIds, one.nextCount, { alerts: new Map([['f', makeAlert({ id: 'f' })]]), overview: null });
+    const r = applyOpenAlertList({ items: five.map((id) => ({ id })), total: 5 }, { open: new Map([['f', true]]), gotTotal: true }, two.nextCount);
+    expect([r.ids.size, r.count]).toEqual([6, 6]);
   });
 });
 
