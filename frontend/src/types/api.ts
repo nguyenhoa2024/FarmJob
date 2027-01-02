@@ -284,6 +284,15 @@ export interface AccessStatusCounts {
   revoked: number;
 }
 
+export interface OverviewInteractions {
+  total_jobs: number;
+  success_count: number;
+  failed_count: number;
+  pending_count: number;
+  total_reward: number;
+  unique_pages: number;
+}
+
 export interface Overview {
   devices: OverviewDevicesSummary | null;
   alerts_open: number;
@@ -292,6 +301,7 @@ export interface Overview {
   metrics: MetricSample | null;
   accounts: AccessStatusCounts;
   pages: AccessStatusCounts;
+  interactions: OverviewInteractions;
   sync_failed_24h: number;
 }
 

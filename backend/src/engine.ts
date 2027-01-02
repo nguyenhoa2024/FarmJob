@@ -66,10 +66,20 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
       if (d.app_version) versions.set(d.app_version, (versions.get(d.app_version) ?? 0) + 1)
     }
     const now = clock()
+    const rawStats = repo.interactionStats() as Row | undefined
+    const interactions = {
+      total_jobs: Number(rawStats?.total_jobs) || 0,
+      success_count: Number(rawStats?.success_count) || 0,
+      failed_count: Number(rawStats?.failed_count) || 0,
+      pending_count: Number(rawStats?.pending_count) || 0,
+      total_reward: Number(rawStats?.total_reward) || 0,
+      unique_pages: Number(rawStats?.unique_pages) || 0,
+    }
     return {
       devices: enabled ? devices : null,
       versions: Array.from(versions, ([app_version, count]) => ({ app_version, count })),
       accounts: repo.counts('accounts'), pages: repo.counts('pages'),
+      interactions,
       sync_failed_24h: repo.failedDay(iso(clock() - 86400000)),
       alerts_open: repo.openCount(enabled)!.n, metrics: latest(),
       events_24h: Array.from({ length: 24 }, (_, i) => {
