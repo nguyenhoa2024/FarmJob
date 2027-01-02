@@ -271,6 +271,59 @@ const flows: Flow[] = [
     await v.page.locator("#enroll-label").fill("made on page two"); await main.locator('form button[type="submit"]').click(); await until("back on page 1", async () => (await names()).includes("made on page two") && (await rows()) === 25);
     assert.ok(asked.length && asked.every((q) => /page=\d+&page_size=25/.test(q)), asked.join()); v.check(); await v.ctx.close();
   }],
+  ["accounts: create, search, edit, detail, export", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); await v.go("/accounts");
+    const main = v.page.locator("main");
+    await until("accounts loaded", async () => (await main.locator("tbody tr").count()) >= 10);
+    // search filters by name
+    const search = v.page.getByRole("searchbox").or(v.page.getByRole("textbox", { name: /search/i })).first();
+    await search.fill("tài khoản 05"); await until("search filters", async () => (await main.locator("tbody tr").count()) >= 1 && (await main.locator("tbody tr").count()) <= 5);
+    await search.fill(""); await until("search cleared", async () => (await main.locator("tbody tr").count()) >= 10);
+    // create new account via dialog
+    await v.page.locator('[data-testid="create-account-btn"]').click();
+    await v.page.locator("#acc-form-uid").fill("999888777666555");
+    await v.page.locator("#acc-form-name").fill("Flow Test Account");
+    await dialog(v.page).locator('button[type="submit"]').click();
+    await until("account created", async () => (await s.admin("GET", "/accounts?q=Flow+Test")).items?.some((a: any) => a.name === "Flow Test Account"));
+    // navigate to detail
+    await main.getByText("Flow Test Account").first().click();
+    await main.locator("h1, h2").filter({ hasText: /Flow Test Account/ }).waitFor({ timeout: 5000 });
+    // edit the note in the detail dialog
+    await button(v.page, /Edit/).click(); await v.page.locator("#acc-detail-note").fill("Updated by flow test");
+    await dialog(v.page).locator('button[type="submit"]').click();
+    await until("note saved", async () => (await s.admin("GET", "/accounts?q=Flow+Test")).items?.some((a: any) => a.note === "Updated by flow test"));
+    // go back and export CSV
+    await v.go("/accounts"); await until("accounts loaded", async () => (await main.locator("tbody tr").count()) >= 10);
+    const [file] = await Promise.all([v.page.waitForEvent("download"), button(v.page, /^Export CSV$/).click()]);
+    assert.match(file.suggestedFilename(), /\.csv$/);
+    const lines = readFileSync(await file.path(), "utf8").replace(/^\ufeff/, "").trim().split(/\r?\n/);
+    assert.ok(lines.length >= 10, "CSV header + rows"); assert.ok(lines[0]!.toLowerCase().includes("uid") || lines[0]!.toLowerCase().includes("name"));
+    v.check(); await v.ctx.close();
+  }],
+  ["pages: create, search, detail", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); await v.go("/pages");
+    const main = v.page.locator("main");
+    await until("pages loaded", async () => (await main.locator("tbody tr").count()) >= 10);
+    const search = v.page.getByRole("searchbox").or(v.page.getByRole("textbox", { name: /search/i })).first();
+    await search.fill("Page 03"); await until("search filters", async () => (await main.locator("tbody tr").count()) >= 1 && (await main.locator("tbody tr").count()) <= 5);
+    await search.fill("");
+    // create
+    await button(main, /^(New|Add|Create)/).click();
+    await v.page.locator("#page-form-uid").fill("888777666555444");
+    await v.page.locator("#page-form-name").fill("Flow Test Page");
+    await dialog(v.page).locator('button[type="submit"]').click();
+    await until("page created", async () => (await s.admin("GET", "/pages?q=Flow+Test+Page")).items?.some((p: any) => p.name === "Flow Test Page"));
+    // navigate to detail
+    await main.getByText("Flow Test Page").first().click();
+    await main.locator("h1, h2").filter({ hasText: /Flow Test Page/ }).waitFor({ timeout: 5000 });
+    v.check(); await v.ctx.close();
+  }],
+  ["accounts: import wizard has format tabs", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page); await v.go("/accounts");
+    await button(v.page.locator("main"), /^Import/).click(); await dialog(v.page).waitFor({ timeout: 5000 });
+    for (const fmt of ["csv", "txt", "json"]) assert.ok(await dialog(v.page).getByText(fmt, { exact: true }).count() > 0, `${fmt} tab missing`);
+    await v.page.keyboard.press("Escape"); v.check(); await v.ctx.close();
+  }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/audit");
     const add = async (n: string) => { const u = await s.admin("POST", "/users", { username: n, password: "first-password-1", role: "viewer" }); return v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: new RegExp(`${n.replace(".", "\\.")}|${u.id.slice(0, 8)}`) }).first(); };
