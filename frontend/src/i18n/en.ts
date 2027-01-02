@@ -429,6 +429,7 @@ export const en: Record<TranslationKey, string> = {
   'settings.retentionDays': 'Activity retention (days)',
   'settings.retentionHint': 'Between 7 and 730 days',
   'settings.validationOfflineRatio': 'Offline threshold must be at least 2x the heartbeat interval.',
+  'settings.validationWholeNumber': 'Enter whole numbers within the allowed range, without a point or the letter e.',
   'settings.validationVersionFormat': 'Minimum app version must use dot-separated numbers (e.g. 1.4.2).',
   'settings.savedToast': 'System settings updated.',
   'settings.conflictBanner': 'Settings were modified by another session (409 VERSION_CONFLICT). Latest server values have been reloaded — review and save again if needed.',

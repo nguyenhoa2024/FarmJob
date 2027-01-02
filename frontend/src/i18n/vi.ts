@@ -427,6 +427,7 @@ export const vi = {
   'settings.retentionDays': 'Thời gian lưu nhật ký hoạt động (ngày)',
   'settings.retentionHint': 'Từ 7 đến 730 ngày',
   'settings.validationOfflineRatio': 'Ngưỡng ngoại tuyến phải lớn hơn hoặc bằng 2 lần chu kỳ heartbeat.',
+  'settings.validationWholeNumber': 'Chỉ nhập số nguyên trong khoảng cho phép, không dùng dấu chấm hay chữ e.',
   'settings.validationVersionFormat': 'Phiên bản ứng dụng phải có định dạng số phân cách bởi dấu chấm (ví dụ: 1.4.2).',
   'settings.savedToast': 'Đã lưu cấu hình hệ thống.',
   'settings.conflictBanner': 'Cấu hình vừa được thay đổi từ phiên khác (409 VERSION_CONFLICT). Đã tự động tải lại giá trị mới nhất — vui lòng kiểm tra và lưu lại nếu cần.',

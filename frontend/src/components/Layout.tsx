@@ -5,6 +5,7 @@ import {
   canManageUsers,
   isAdmin,
 } from '../lib/permissions.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { ThemeMode } from '../lib/theme.ts';
 import type { TranslationKey } from '../i18n/index.ts';
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx';
@@ -159,6 +160,12 @@ export function Layout({ children }: { children: ReactNode }) {
   useEffect(() => {
     setDrawerOpen(false);
   }, [route.fullRoute]);
+
+  // The wide layout hides the drawer, so it must not keep the page locked
+  const narrow = useIsMobileLayout();
+  useEffect(() => {
+    if (!narrow) setDrawerOpen(false);
+  }, [narrow]);
 
   // Accessible mobile drawer focus trap & Escape handler
   useEffect(() => {

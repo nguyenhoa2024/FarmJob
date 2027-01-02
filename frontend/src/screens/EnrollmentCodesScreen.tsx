@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
+import { parseWhole } from '../lib/numbers.ts';
 import { canManageEnrollmentCodes } from '../lib/permissions.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { EnrollmentCode, EnrollmentCodeCreated } from '../types/api.ts';
@@ -43,8 +44,7 @@ export function EnrollmentCodesScreen() {
   const [creating, setCreating] = useState(false);
   const [revealedCode, setRevealedCode] = useState<EnrollmentCodeCreated | null>(null);
 
-  const parsedTtl = Number.parseInt(ttlInput, 10);
-  const validTtl = Number.isFinite(parsedTtl) && parsedTtl >= 5 && parsedTtl <= 1440;
+  const parsedTtl = parseWhole(ttlInput, 5, 1440);
 
   const fetchCodes = useCallback(
     (signal: AbortSignal) => apiClient.getEnrollmentCodes({ page, page_size: PAGE_SIZE }, signal),
@@ -95,7 +95,11 @@ export function EnrollmentCodesScreen() {
   const handleCreate = async (ev: FormEvent) => {
     ev.preventDefault();
     const trimmed = label.trim();
-    if (!trimmed || !validTtl) return;
+    if (!trimmed) return;
+    if (parsedTtl === null) {
+      pushToast({ kind: 'error', message: t('settings.validationWholeNumber') });
+      return;
+    }
     setCreating(true);
     try {
       const created = await apiClient.createEnrollmentCode(trimmed, parsedTtl);
@@ -219,7 +223,7 @@ export function EnrollmentCodesScreen() {
             <Button
               type="submit"
               variant="primary"
-              disabled={creating || !label.trim() || !validTtl}
+              disabled={creating || !label.trim()}
               className="w-full"
             >
               <IconPlus width={14} height={14} />

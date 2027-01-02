@@ -6,7 +6,8 @@ import {
   persistEnvironment,
   resolveEnvironment,
 } from './environment.ts';
-import { reconcileAlertBatch } from './alertNotifications.ts';
+import { applyOpenAlertList, reconcileAlertBatch } from './alertNotifications.ts';
+import { parseWhole } from './numbers.ts';
 import type { Alert, Overview } from '../types/api.ts';
 
 function makeAlert(overrides: Partial<Alert> = {}): Alert {
@@ -112,5 +113,28 @@ describe('in-app alert notifications reconciliation', () => {
       overview,
     });
     expect(r3.nextCount).toBe(5);
+  });
+});
+
+describe('list of open alerts that was overtaken by live events', () => {
+  const list = { items: [{ id: 'a' }, { id: 'b' }], total: 2 };
+  it('keeps an alert that opened and drops one that closed meanwhile', () => {
+    const r = applyOpenAlertList(list, { open: new Map([['c', true], ['a', false]]), total: null });
+    expect([[...r.ids].sort(), r.count]).toEqual([['b', 'c'], 2]);
+  });
+  it('changes nothing when the list already has them', () => {
+    const r = applyOpenAlertList(list, { open: new Map([['b', true], ['x', false]]), total: null });
+    expect([[...r.ids].sort(), r.count]).toEqual([['a', 'b'], 2]);
+  });
+  it('prefers the total that came later', () => {
+    expect(applyOpenAlertList({ items: list.items, total: 140 }, { open: new Map(), total: 141 }).count).toBe(141);
+  });
+});
+
+describe('parseWhole', () => {
+  it('never shortens what was typed', () => {
+    expect(['100', ' 7 ', '10e1', '1.5', '-9', '', '12abc', '6', '731'].map((v) => parseWhole(v, 7, 730))).toEqual(
+      [100, 7, null, null, null, null, null, null, null],
+    );
   });
 });

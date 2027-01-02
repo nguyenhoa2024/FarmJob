@@ -35,3 +35,27 @@ export function reconcileAlertBatch(
 
   return { nextOpenIds, nextCount, newlyOpened };
 }
+
+/** What happened while a list of open alerts was on its way: alert id → still open, and the newest total, if one came. */
+export interface AlertsSince {
+  open: Map<string, boolean>;
+  total: number | null;
+}
+
+/** The list may be older than the live events that arrived since it was asked for, so those are applied on top. */
+export function applyOpenAlertList(
+  list: { items: readonly Pick<Alert, 'id'>[]; total: number },
+  since: AlertsSince,
+): { ids: Set<string>; count: number } {
+  const ids = new Set(list.items.map((a) => a.id));
+  let count = list.total;
+  for (const [id, open] of since.open) {
+    if (open && !ids.has(id)) {
+      ids.add(id);
+      count += 1;
+    } else if (!open && ids.delete(id)) {
+      count -= 1;
+    }
+  }
+  return { ids, count: Math.max(0, since.total ?? count) };
+}

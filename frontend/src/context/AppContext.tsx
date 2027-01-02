@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiError, apiClient } from '../lib/api.ts';
-import { reconcileAlertBatch } from '../lib/alertNotifications.ts';
+import { applyOpenAlertList, reconcileAlertBatch, type AlertsSince } from '../lib/alertNotifications.ts';
 import {
   formatDocumentTitle,
   getStoredEnvironment,
@@ -142,6 +142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const openAlertsCountRef = useRef(0);
   openAlertsCountRef.current = openAlertsCount;
   const knownOpenAlertIdsRef = useRef<Set<string>>(new Set());
+  const alertsSinceRef = useRef<AlertsSince>({ open: new Map(), total: null }); // since the running list request
 
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
   const sseRef = useRef<SharedSse | null>(null);
@@ -290,7 +291,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  // What one person was told must not stay on screen for the next one.
+  useEffect(() => () => setToasts([]), [session?.user.id]);
+
   const notifyAlertAcked = useCallback((alertId: string) => {
+    alertsSinceRef.current.open.set(alertId, false);
     if (knownOpenAlertIdsRef.current.has(alertId)) {
       knownOpenAlertIdsRef.current.delete(alertId);
       const next = Math.max(0, openAlertsCountRef.current - 1);
@@ -318,13 +323,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       alertsAc?.abort();
       const ac = new AbortController();
       alertsAc = ac;
+      const since: AlertsSince = { open: new Map(), total: null };
+      alertsSinceRef.current = since;
       void apiClient
         .getAlerts({ state: 'OPEN', page: 1, page_size: 100 }, ac.signal)
         .then((res) => {
           if (disposed || ac.signal.aborted) return;
-          knownOpenAlertIdsRef.current = new Set(res.items.map((a) => a.id));
-          openAlertsCountRef.current = res.total;
-          setOpenAlertsCount(res.total);
+          const next = applyOpenAlertList(res, since);
+          knownOpenAlertIdsRef.current = next.ids;
+          openAlertsCountRef.current = next.count;
+          setOpenAlertsCount(next.count);
         })
         .catch(() => {
           // Ignore aborts/401/transient errors; resynced on SSE reconnect
@@ -349,6 +357,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       onBatch: (patch) => {
         if (patch.alerts.size > 0 || patch.overview !== null) {
+          for (const a of patch.alerts.values()) alertsSinceRef.current.open.set(a.id, a.state === 'OPEN');
+          if (patch.overview !== null) alertsSinceRef.current.total = patch.overview.alerts_open;
           const reconciled = reconcileAlertBatch(
             knownOpenAlertIdsRef.current,
             openAlertsCountRef.current,

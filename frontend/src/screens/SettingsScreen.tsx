@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
+import { parseWhole } from '../lib/numbers.ts';
 import { canEditSettings } from '../lib/permissions.ts';
 import type { Settings, SettingsPatch } from '../types/api.ts';
 import {
@@ -40,7 +41,10 @@ export function SettingsScreen() {
 
   const [saving, setSaving] = useState(false);
   const [validationKey, setValidationKey] = useState<
-    'settings.validationOfflineRatio' | 'settings.validationVersionFormat' | null
+    | 'settings.validationOfflineRatio'
+    | 'settings.validationVersionFormat'
+    | 'settings.validationWholeNumber'
+    | null
   >(null);
   const [saveErr, setSaveErr] = useState<unknown>(null);
   const [conflictReloaded, setConflictReloaded] = useState(false);
@@ -90,12 +94,14 @@ export function SettingsScreen() {
     setSaveErr(null);
     setConflictReloaded(false);
 
-    const cpuNum = Number.parseInt(cpuAlert, 10);
-    const memNum = Number.parseInt(memAlert, 10);
-    const diskNum = Number.parseInt(diskAlert, 10);
-    const retentionNum = Number.parseInt(retentionDays, 10);
-    const hbNum = Number.parseInt(heartbeatSec, 10);
-    const offlineNum = Number.parseInt(offlineSec, 10);
+    const cpuNum = parseWhole(cpuAlert, 10, 100);
+    const memNum = parseWhole(memAlert, 10, 100);
+    const diskNum = parseWhole(diskAlert, 10, 100);
+    const retentionNum = parseWhole(retentionDays, 7, 730);
+    if (cpuNum === null || memNum === null || diskNum === null || retentionNum === null) {
+      setValidationKey('settings.validationWholeNumber');
+      return;
+    }
 
     const patch: SettingsPatch = {
       version: settings.version,
@@ -106,6 +112,12 @@ export function SettingsScreen() {
     };
 
     if (devicesEnabled) {
+      const hbNum = parseWhole(heartbeatSec, 5, 3600);
+      const offlineNum = parseWhole(offlineSec, 30, 86400);
+      if (hbNum === null || offlineNum === null) {
+        setValidationKey('settings.validationWholeNumber');
+        return;
+      }
       if (offlineNum < 2 * hbNum) {
         setValidationKey('settings.validationOfflineRatio');
         return;
@@ -441,7 +453,7 @@ export function SettingsScreen() {
 
         {editable ? (
           <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={saving}>
+            <Button type="submit" variant="primary" disabled={saving || !dirty}>
               {saving ? t('common.saving') : t('common.save')}
             </Button>
           </div>

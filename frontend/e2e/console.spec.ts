@@ -630,4 +630,59 @@ test.describe('FarmJob Device Console E2E', () => {
       await harness.close();
     }
   });
+
+  test('A late alert list, odd numbers, a rotated tablet and the next person at the screen', async ({ page }) => {
+    const harness = await createTestHarness();
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // the first list is answered only after a new alert was announced
+      let release = () => {};
+      const held = new Promise<void>((done) => (release = done));
+      let first = true;
+      await page.route('**/api/v1/alerts?*page_size=100*', async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        const answer = await route.fetch();
+        await held;
+        await route.fulfill({ response: answer });
+      });
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await expect(page.getByTestId('sse-status').first()).toContainText('Trực tuyến');
+      expect(first).toBe(false);
+      harness.mock.openAlertAndBroadcast({ type: 'HOST_CPU', severity: 'critical', value: 97 });
+      await expect(page.getByTestId('alert-toast')).toBeVisible();
+      const answered = page.waitForResponse((r) => r.url().includes('page_size=100'));
+      release();
+      await answered;
+      await page.waitForTimeout(300);
+      await expect(page.getByRole('navigation', { name: 'Menu chính' }).getByTestId('nav-alerts-count')).toHaveText('3');
+
+      // signing out takes the alert away at once
+      await expect(page.getByTestId('alert-toast')).toBeVisible();
+      await page.getByRole('button', { name: 'Đăng xuất' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('alert-toast')).toHaveCount(0, { timeout: 500 });
+
+      // 10e1 is 100 to the browser: it is refused, not saved as 10
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await page.goto(`${harness.baseUrl}/#/settings`);
+      const save = page.getByRole('button', { name: 'Lưu', exact: false }).last();
+      await expect(save).toBeDisabled();
+      let patches = 0;
+      page.on('request', (r) => { if (r.method() === 'PATCH') patches++; });
+      await page.locator('#cfg-retention').fill('10e1');
+      await save.click();
+      await expect(page.getByText('Chỉ nhập số nguyên')).toBeVisible();
+      expect(patches).toBe(0);
+
+      // an open menu does not lock the page when the tablet is turned
+      await page.setViewportSize({ width: 900, height: 1200 });
+      await page.locator('header button').first().click();
+      await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+      await page.setViewportSize({ width: 1200, height: 900 });
+      await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
+    } finally {
+      await harness.close();
+    }
+  });
 });
