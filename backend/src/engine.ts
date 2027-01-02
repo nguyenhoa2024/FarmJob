@@ -63,7 +63,7 @@ export function engine(repo: EngineStore, clock: () => number, emit: (name: stri
       else if (d.status === 'ONLINE') devices.online++
       else devices.offline++
       if (d.outdated) devices.outdated++
-      versions.set(d.app_version, (versions.get(d.app_version) ?? 0) + 1)
+      if (d.app_version) versions.set(d.app_version, (versions.get(d.app_version) ?? 0) + 1)
     }
     const now = clock()
     return {

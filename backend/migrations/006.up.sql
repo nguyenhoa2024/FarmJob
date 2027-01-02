@@ -113,6 +113,9 @@ CREATE TABLE sync_cursors(
 );
 
 -- Add last_sync_at and page_sync_count to devices for quick display
+-- @addcolumn
 ALTER TABLE devices ADD COLUMN last_sync_at TEXT;
+-- @addcolumn
 ALTER TABLE devices ADD COLUMN sync_page_count INTEGER DEFAULT 0;
+-- @addcolumn
 ALTER TABLE devices ADD COLUMN account_uid TEXT;

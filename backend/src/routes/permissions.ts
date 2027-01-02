@@ -1,6 +1,6 @@
 export function access(path: string, method: string) {
   if (path.startsWith('/integrations') || method === 'delete' && path !== '/groups/{id}' || path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && method === 'patch') return 'admin'
-  if (path === '/imports' || path === '/enrollment-codes' || path.endsWith('/export.csv') || method !== 'get' && /^\/(accounts|pages|groups|devices|alerts)/.test(path)) return 'operator'
+  if (path === '/imports' || path === '/enrollment-codes' || path.endsWith('/export.csv') || method !== 'get' && /^\/(accounts|pages|groups|devices|alerts|jobs)/.test(path)) return 'operator'
   return 'viewer'
 }
 export const operations: Record<string, string> = {

@@ -18,7 +18,9 @@ test('migration cycle, backup and restore', async () => {
   const store = open(':memory:')
   const files = new Map<string, number>()
   try {
-    store.migrate(); store.migrate(true); store.migrate(true); store.migrate(true)
+    store.migrate()
+    const applied = store.one("select count(*) n from migrations")!.n
+    for (let i = 0; i < applied; i++) store.migrate(true)
     assert.equal(store.one("select count(*) n from migrations")!.n, 0)
     store.migrate()
     store.addUser('test', 'digest', 'admin', iso(0))

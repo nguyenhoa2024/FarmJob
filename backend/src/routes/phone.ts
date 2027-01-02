@@ -107,8 +107,8 @@ export function phone(ctx: Context) {
       if (!account) {
         const accId = randomUUID()
         repo.run(
-          'insert into accounts(id,uid,name,device_id,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?)',
-          accId, accountUid, accountName, deviceId, 'phone_sync', now, now, now,
+          'insert into accounts(id,uid,name,device_id,status,note,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?,?,?)',
+          accId, accountUid, accountName, deviceId, 'PENDING', '', 'phone_sync', now, now, now,
           (accountUid + ' ' + accountName).toLowerCase()
         )
         account = { id: accId, uid: accountUid }
@@ -178,8 +178,8 @@ export function phone(ctx: Context) {
         } else {
           const pageId = randomUUID()
           repo.run(
-            'insert into pages(id,uid,name,account_id,avatar,check_status,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?,?,?)',
-            pageId, pageUid, pageName, account!.id, avatarUrl, status, source, now, now, now,
+            'insert into pages(id,uid,name,account_id,avatar,status,note,check_status,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            pageId, pageUid, pageName, account!.id, avatarUrl, 'PENDING', '', status, source, now, now, now,
             (pageUid + ' ' + pageName).toLowerCase()
           )
           repo.run('insert into account_pages(page_id,account_id,created_at) values(?,?,?)', pageId, account!.id, now)

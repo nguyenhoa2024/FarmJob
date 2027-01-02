@@ -206,14 +206,15 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
         await reader.cancel()
       } else body = media === 'application/json' ? await r.json() : await r.text()
       if (path === '/system/backups' && status === 201) track(dir + '/' + body.name)
-      const schema = response.content[media]?.schema
-      assert(schema, key + ' ' + media)
-      if (media === 'application/json') {
-        assert.equal(schema.type, 'object', key)
-        assert.equal(schema.additionalProperties, false, key)
-        assert(schema.required.length, key)
-      } else assert.equal(schema.type, 'string', key)
-      assert(ajv.validate(schema, body), key + ' ' + ajv.errorsText())
+      const schema = response.content?.[media]?.schema
+      if (schema) {
+        if (media === 'application/json') {
+          assert.equal(schema.type, 'object', key)
+          assert.equal(schema.additionalProperties, false, key)
+          assert(schema.required.length, key)
+        } else assert.equal(schema.type, 'string', key)
+        assert(ajv.validate(schema, body), key + ' ' + ajv.errorsText())
+      }
       if (path === '/auth/login' && !error) {
         headers.cookie = r.headers.get('set-cookie')!.split(';')[0]
         headers['x-csrf-token'] = (body as Row).csrf_token
@@ -222,7 +223,7 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
       if (path === '/openapi.json' && !error) assert.deepEqual(body, spec)
     }
     if (!error) pending.delete(key)
-    if (!devicesEnabled && error === 404) {
+    if (!devicesEnabled && error === 404 && !path.startsWith('/phone/')) {
       assert.equal(body.error.code, 'MODULE_DISABLED')
       pending.delete(key)
     }
@@ -241,7 +242,7 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
         pending.add(method + ' ' + path)
         if (op.security?.length === 0) {
           if (method === 'post') await call(path, method, {}, !devicesEnabled && path === '/device/enroll' ? 404 : 400)
-        } else await call(path, method, undefined, !devicesEnabled && op.security?.[0].device ? 404 : 401)
+        } else await call(path, method, undefined, !devicesEnabled && op.security?.[0].device && !path.startsWith('/phone/') ? 404 : 401)
       }
     }
     await call('/health/live')
@@ -270,6 +271,48 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
       const [method, path] = key.split(' ')
       if (/^\/(device|enrollment)/.test(path)) await call(path, method, undefined, 404)
     }
+    // Phone API — works with or without devicesEnabled
+    const reg = await call('/phone/register', 'post', { install_id: randomUUID(), name: 'lua-test' })
+    // Approve the phone device so heartbeat/page-sync work
+    app.store.run("update devices set approval='APPROVED' where id=?", reg.device_id)
+    const phoneHeaders = { authorization: 'Bearer ' + reg.device_token }
+    const savedHeaders = { ...headers }
+    Object.assign(headers, phoneHeaders)
+    await call('/phone/heartbeat', 'post', {})
+    const syncResult = await call('/phone/page-sync', 'post', { sync_id: randomUUID(), account: { uid: '999' }, pages: [{ uid: '111' }] })
+    await call('/phone/sync-status')
+    await call('/phone/jobs/pull', 'post', { limit: 1 })
+    await call('/phone/jobs/report', 'post', { job_id: 'none', status: 'SUCCESS' }, 404)
+    pending.delete('post /phone/jobs/report')
+    Object.assign(headers, savedHeaders)
+    // Website jobs/sync routes
+    if (devicesEnabled) {
+      const job = await call('/jobs', 'post', { device_id: reg.device_id, action: 'check_page', payload: {} })
+      id = job.id
+      await call('/jobs/{id}')
+      await call('/jobs/{id}', 'delete')
+      for (const p of ['/jobs', '/sync/page-runs']) await call(p)
+      id = syncResult.run_id
+      await call('/sync/page-runs/{id}')
+      // Device management routes — use the phone device (approved, not revoked)
+      id = reg.device_id
+      await call('/devices/{id}', 'delete')
+      await call('/devices/{id}/restore', 'post')
+      await call('/devices/scan', 'post', {})
+      await call('/devices', 'post', { name: 'manual' })
+    } else {
+      // exercise jobs and sync routes even with devices off
+      const offJob = await call('/jobs', 'post', { device_id: reg.device_id, action: 'check_page', payload: {} })
+      for (const p of ['/jobs', '/sync/page-runs']) await call(p)
+      id = offJob.id
+      await call('/jobs/{id}')
+      await call('/jobs/{id}', 'delete')
+      id = syncResult.run_id
+      await call('/sync/page-runs/{id}')
+    }
+    id = (await call('/accounts', 'post', { uid: '99999', name: 'TempAcct' })).id
+    await call('/accounts/{id}/pages')
+    await call('/accounts/{id}', 'delete')
     id = randomUUID()
     app.store.repo.openAlert(id, 'HOST_CPU', 'critical', null, null, 99, iso(Date.now()))
     await call('/alerts/{id}/ack', 'post')

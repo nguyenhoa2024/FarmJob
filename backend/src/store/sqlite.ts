@@ -38,6 +38,17 @@ export function open(path: string, slow: (name: string) => void = name => consol
     try { const result = fn(); timed('commit', () => db.exec('COMMIT')); return result }
     catch (e) { if (db.isTransaction) db.exec('ROLLBACK'); throw e }
   }
+  function execMigration(sql: string) {
+    const lines = sql.split('\n')
+    const bulk: string[] = []
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() === '-- @addcolumn' && i + 1 < lines.length) {
+        if (bulk.length) { db.exec(bulk.join('\n')); bulk.length = 0 }
+        try { db.exec(lines[++i]) } catch (e: any) { if (!e.message?.includes('duplicate column')) throw e }
+      } else { bulk.push(lines[i]) }
+    }
+    if (bulk.length) db.exec(bulk.join('\n'))
+  }
   function migrate(down = false) {
     transaction(() => {
       db.exec('CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,checksum TEXT)')
@@ -47,7 +58,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
         if (applied[i]) {
           if (applied[i].name !== name || applied[i].checksum !== checksum) throw Error('Migration mismatch')
           if (down && i === applied.length - 1) { db.exec(undo); run('delete from migrations where name=?', name) }
-        } else if (!down) { db.exec(up); run('insert into migrations values(?,?)', name, checksum) }
+        } else if (!down) { execMigration(up); run('insert into migrations values(?,?)', name, checksum) }
       }
       if (applied.length > files.length) throw Error('Unknown migration')
     })
@@ -98,7 +109,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
   function counts(table: string) {
     const result: Row = { total: 0, pending: 0, authorized: 0, expired: 0, revoked: 0 }
     for (const row of all('select status,count(*) n from ' + table + ' group by status')) {
-      result[row.status.toLowerCase()] = row.n
+      if (row.status) result[row.status.toLowerCase()] = row.n
       result.total += row.n
     }
     return result

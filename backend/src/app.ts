@@ -84,7 +84,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   app.setErrorHandler((err: any, req, res) => {
     const status = err.statusCode ?? 500
     const code = err instanceof Failure ? err.message : status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION'
-    if (status >= 500) app.log.error({ request_id: req.id, status }, code)
+    if (status >= 500) app.log.error({ request_id: req.id, status, err }, code)
     res.code(status).send({ error: { code, message: code, request_id: req.id } })
   })
   if (c.staticDir) app.register(assets, { root: resolve(c.staticDir), serve: false })
@@ -134,11 +134,12 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             if (!importing && clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
             return u
           }
-          const deviceRoute = path.startsWith('/device') || path.startsWith('/phone/') || path === '/enrollment-codes'
-          if (!c.devicesEnabled && security[0]?.device) fail(404, 'MODULE_DISABLED')
+          const phoneRoute = path.startsWith('/phone/')
+          const deviceRoute = path.startsWith('/device') || phoneRoute || path === '/enrollment-codes'
+          if (!c.devicesEnabled && !phoneRoute && security[0]?.device) fail(404, 'MODULE_DISABLED')
           while (importing && !path.startsWith('/health/') && (c.dbPath === ':memory:' || method !== 'get' || path.endsWith('.csv') || path.endsWith('/callback'))) await importing.catch(() => { })
           const auth = authorize()
-          if (!c.devicesEnabled && deviceRoute) fail(404, 'MODULE_DISABLED')
+          if (!c.devicesEnabled && deviceRoute && !phoneRoute) fail(404, 'MODULE_DISABLED')
           if (!valid(b, q)) {
             if (path.endsWith('/callback')) return res.redirect('/#/integrations?result=failed')
             fail(400, 'VALIDATION')
@@ -246,7 +247,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   }
   const intervals: NodeJS.Timeout[] = []
   function every(ms: number, fn: () => void) {
-    intervals.push(setInterval(() => { try { if (!importing) fn() } catch { app.log.error('Background task failed') } }, ms).unref())
+    intervals.push(setInterval(() => { try { if (!importing) fn() } catch (e) { app.log.error({ err: e }, 'Background task failed') } }, ms).unref())
   }
   const detect = () => { if (c.devicesEnabled) write(service.detect) }
   const sample = (m: Row) => write(() => service.sample(m))

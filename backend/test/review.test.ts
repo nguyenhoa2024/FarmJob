@@ -154,7 +154,8 @@ test('002 indexes existing activity, follows retention and rolls back without lo
     assert.equal(search(3).total, 2)
     store.run('delete from activity where id=2')
     assert.equal(search(1).total, 1)
-    store.migrate(true); store.migrate(true)
+    const remaining = store.one("select count(*) n from migrations")!.n
+    for (let i = 0; i < remaining - 1; i++) store.migrate(true)
     assert.equal(store.one("select name from sqlite_master where name='activity_search'"), undefined)
     assert.equal(store.one('select actor_name from activity')!.actor_name, 'Anna')
   } finally { store.db.close() }
