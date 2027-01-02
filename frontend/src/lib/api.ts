@@ -1,5 +1,12 @@
 import type {
+  AccessStatus,
+  Account,
+  AccountBulkRequest,
+  AccountCreate,
+  AccountPatch,
+  AccountSortField,
   Activity,
+  ActivityCategory,
   ActorType,
   AiTasksResponse,
   Alert,
@@ -7,23 +14,50 @@ import type {
   AlertType,
   ApiErrorBody,
   Approval,
+  AuthorizeResponse,
   Backup,
+  BulkResult,
+  Change,
+  Connection,
+  DataKind,
   Device,
+  DeviceBulkRequest,
   DeviceSortField,
   DeviceStatus,
   EnrollmentCode,
   EnrollmentCodeCreated,
+  Group,
+  GroupCreate,
+  GroupKind,
+  GroupPatch,
   Heartbeat,
+  ImportRequest,
+  ImportResult,
+  Integration,
+  IntegrationsResponse,
   ItemsResponse,
+  ManagedPage,
+  ManagedPageBulkRequest,
+  ManagedPageCreate,
+  ManagedPagePatch,
+  ManagedPageSortField,
   MetricRange,
   Overview,
   PageQuery,
   PaginatedResponse,
+  Permission,
   Role,
+  RowError,
+  RunState,
   Session,
   Settings,
   SettingsPatch,
   SortOrder,
+  Source,
+  Stats,
+  StatsDays,
+  SyncRun,
+  SyncStatus,
   SystemMetricsResponse,
   User,
 } from '../types/api.ts';
@@ -57,15 +91,47 @@ export interface DevicesQuery {
   approval?: Approval | '';
   status?: DeviceStatus | '';
   outdated?: boolean | '';
+  group_id?: string;
+  ids?: string;
   sort?: DeviceSortField;
   order?: SortOrder;
   page?: number;
   page_size?: number;
 }
 
+export interface AccountsQuery {
+  q?: string;
+  status?: AccessStatus | '';
+  group_id?: string;
+  source?: Source | '';
+  has_pages?: boolean | '';
+  updated_from?: string;
+  updated_to?: string;
+  sort?: AccountSortField;
+  order?: SortOrder;
+  page?: number;
+  page_size?: number;
+  ids?: string;
+}
+
+export interface PagesQuery {
+  q?: string;
+  status?: AccessStatus | '';
+  source?: Source | '';
+  account_id?: string;
+  updated_from?: string;
+  updated_to?: string;
+  sort?: ManagedPageSortField;
+  order?: SortOrder;
+  page?: number;
+  page_size?: number;
+  ids?: string;
+}
+
 export interface ActivityQuery {
   q?: string;
   actor_type?: ActorType | '';
+  category?: ActivityCategory | '';
   action?: string;
   device_id?: string;
   from?: string;
@@ -77,6 +143,14 @@ export interface ActivityQuery {
 export interface AlertsQuery {
   state?: AlertState | '';
   type?: AlertType | '';
+  page?: number;
+  page_size?: number;
+}
+
+export interface SyncRunsQuery {
+  source?: 'import' | 'api' | '';
+  kind?: DataKind | '';
+  state?: RunState | '';
   page?: number;
   page_size?: number;
 }
@@ -307,6 +381,8 @@ export class ApiClient {
       approval: query.approval,
       status: query.status,
       outdated: query.outdated === '' ? undefined : query.outdated,
+      group_id: query.group_id,
+      ids: query.ids,
       sort: query.sort,
       order: query.order,
       page: query.page,
@@ -323,6 +399,8 @@ export class ApiClient {
       approval: query.approval,
       status: query.status,
       outdated: query.outdated === '' ? undefined : query.outdated,
+      group_id: query.group_id,
+      ids: query.ids,
       sort: query.sort,
       order: query.order,
     });
@@ -339,11 +417,15 @@ export class ApiClient {
 
   async patchDevice(
     id: string,
-    patch: { name?: string; note?: string },
+    patch: { name?: string; note?: string; group_id?: string | null },
   ): Promise<Device> {
     return this.request<Device>('PATCH', `/devices/${encodeURIComponent(id)}`, {
       body: patch,
     });
+  }
+
+  async bulkDevices(body: DeviceBulkRequest): Promise<BulkResult> {
+    return this.request<BulkResult>('POST', '/devices/bulk', { body });
   }
 
   async approveDevice(id: string): Promise<Device> {
@@ -366,14 +448,274 @@ export class ApiClient {
     );
   }
 
+  async getDeviceConnections(
+    id: string,
+    query: PageQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<Connection>> {
+    return this.request<PaginatedResponse<Connection>>(
+      'GET',
+      `/devices/${encodeURIComponent(id)}/connections${buildQueryString({ ...query })}`,
+      { signal },
+    );
+  }
+
+  // Groups
+  async getGroups(
+    kind?: GroupKind,
+    signal?: AbortSignal,
+  ): Promise<ItemsResponse<Group>> {
+    const qs = buildQueryString({ kind });
+    return this.request<ItemsResponse<Group>>('GET', `/groups${qs}`, { signal });
+  }
+
+  async createGroup(body: GroupCreate): Promise<Group> {
+    return this.request<Group>('POST', '/groups', { body });
+  }
+
+  async patchGroup(id: string, body: GroupPatch): Promise<Group> {
+    return this.request<Group>('PATCH', `/groups/${encodeURIComponent(id)}`, { body });
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/groups/${encodeURIComponent(id)}`);
+  }
+
+  // Accounts
+  async getAccounts(
+    query: AccountsQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<Account>> {
+    const qs = buildQueryString({
+      q: query.q,
+      status: query.status,
+      group_id: query.group_id,
+      source: query.source,
+      has_pages: query.has_pages === '' ? undefined : query.has_pages,
+      updated_from: query.updated_from,
+      updated_to: query.updated_to,
+      sort: query.sort,
+      order: query.order,
+      page: query.page,
+      page_size: query.page_size,
+      ids: query.ids,
+    });
+    return this.request<PaginatedResponse<Account>>('GET', `/accounts${qs}`, { signal });
+  }
+
+  async createAccount(body: AccountCreate): Promise<Account> {
+    return this.request<Account>('POST', '/accounts', { body });
+  }
+
+  async getAccount(id: string, signal?: AbortSignal): Promise<Account> {
+    return this.request<Account>('GET', `/accounts/${encodeURIComponent(id)}`, { signal });
+  }
+
+  async patchAccount(id: string, body: AccountPatch): Promise<Account> {
+    return this.request<Account>('PATCH', `/accounts/${encodeURIComponent(id)}`, { body });
+  }
+
+  async deleteAccount(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/accounts/${encodeURIComponent(id)}`);
+  }
+
+  async bulkAccounts(body: AccountBulkRequest): Promise<BulkResult> {
+    return this.request<BulkResult>('POST', '/accounts/bulk', { body });
+  }
+
+  async exportAccountsCsv(
+    query: Omit<AccountsQuery, 'page' | 'page_size'>,
+  ): Promise<{ csvText: string; filename: string }> {
+    const qs = buildQueryString({
+      q: query.q,
+      status: query.status,
+      group_id: query.group_id,
+      source: query.source,
+      has_pages: query.has_pages === '' ? undefined : query.has_pages,
+      updated_from: query.updated_from,
+      updated_to: query.updated_to,
+      sort: query.sort,
+      order: query.order,
+      ids: query.ids,
+    });
+    const res = await this.fetchCsv(`/accounts/export.csv${qs}`);
+    return {
+      csvText: res.csvText,
+      filename: res.filename === 'export.csv' ? 'accounts.csv' : res.filename,
+    };
+  }
+
+  async getAccountHistory(
+    id: string,
+    query: PageQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<Change>> {
+    return this.request<PaginatedResponse<Change>>(
+      'GET',
+      `/accounts/${encodeURIComponent(id)}/history${buildQueryString({ ...query })}`,
+      { signal },
+    );
+  }
+
+  // Pages
+  async getPages(
+    query: PagesQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<ManagedPage>> {
+    const qs = buildQueryString({
+      q: query.q,
+      status: query.status,
+      source: query.source,
+      account_id: query.account_id,
+      updated_from: query.updated_from,
+      updated_to: query.updated_to,
+      sort: query.sort,
+      order: query.order,
+      page: query.page,
+      page_size: query.page_size,
+      ids: query.ids,
+    });
+    return this.request<PaginatedResponse<ManagedPage>>('GET', `/pages${qs}`, { signal });
+  }
+
+  async createPage(body: ManagedPageCreate): Promise<ManagedPage> {
+    return this.request<ManagedPage>('POST', '/pages', { body });
+  }
+
+  async getPage(id: string, signal?: AbortSignal): Promise<ManagedPage> {
+    return this.request<ManagedPage>('GET', `/pages/${encodeURIComponent(id)}`, { signal });
+  }
+
+  async patchPage(id: string, body: ManagedPagePatch): Promise<ManagedPage> {
+    return this.request<ManagedPage>('PATCH', `/pages/${encodeURIComponent(id)}`, { body });
+  }
+
+  async deletePage(id: string): Promise<void> {
+    return this.request<void>('DELETE', `/pages/${encodeURIComponent(id)}`);
+  }
+
+  async bulkPages(body: ManagedPageBulkRequest): Promise<BulkResult> {
+    return this.request<BulkResult>('POST', '/pages/bulk', { body });
+  }
+
+  async exportPagesCsv(
+    query: Omit<PagesQuery, 'page' | 'page_size'>,
+  ): Promise<{ csvText: string; filename: string }> {
+    const qs = buildQueryString({
+      q: query.q,
+      status: query.status,
+      source: query.source,
+      account_id: query.account_id,
+      updated_from: query.updated_from,
+      updated_to: query.updated_to,
+      sort: query.sort,
+      order: query.order,
+      ids: query.ids,
+    });
+    const res = await this.fetchCsv(`/pages/export.csv${qs}`);
+    return {
+      csvText: res.csvText,
+      filename: res.filename === 'export.csv' ? 'pages.csv' : res.filename,
+    };
+  }
+
+  async getPageHistory(
+    id: string,
+    query: PageQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<Change>> {
+    return this.request<PaginatedResponse<Change>>(
+      'GET',
+      `/pages/${encodeURIComponent(id)}/history${buildQueryString({ ...query })}`,
+      { signal },
+    );
+  }
+
+  // Imports
+  async runImport(body: ImportRequest): Promise<ImportResult> {
+    return this.request<ImportResult>('POST', '/imports', { body });
+  }
+
+  // Sync
+  async getSyncStatus(signal?: AbortSignal): Promise<SyncStatus> {
+    return this.request<SyncStatus>('GET', '/sync/status', { signal });
+  }
+
+  async getSyncRuns(
+    query: SyncRunsQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<SyncRun>> {
+    const qs = buildQueryString({
+      source: query.source,
+      kind: query.kind,
+      state: query.state,
+      page: query.page,
+      page_size: query.page_size,
+    });
+    return this.request<PaginatedResponse<SyncRun>>('GET', `/sync/runs${qs}`, { signal });
+  }
+
+  async getSyncRunErrors(
+    id: string,
+    query: PageQuery,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<RowError>> {
+    return this.request<PaginatedResponse<RowError>>(
+      'GET',
+      `/sync/runs/${encodeURIComponent(id)}/errors${buildQueryString({ ...query })}`,
+      { signal },
+    );
+  }
+
+  // Integrations (Admin)
+  async getIntegrations(signal?: AbortSignal): Promise<IntegrationsResponse> {
+    return this.request<IntegrationsResponse>('GET', '/integrations', { signal });
+  }
+
+  async authorizeMetaIntegration(): Promise<AuthorizeResponse> {
+    return this.request<AuthorizeResponse>('POST', '/integrations/meta/authorize');
+  }
+
+  async patchIntegration(
+    id: string,
+    body: { account_id: string | null },
+  ): Promise<Integration> {
+    return this.request<Integration>('PATCH', `/integrations/${encodeURIComponent(id)}`, {
+      body,
+    });
+  }
+
+  async syncIntegration(id: string): Promise<SyncRun> {
+    return this.request<SyncRun>('POST', `/integrations/${encodeURIComponent(id)}/sync`);
+  }
+
+  async disconnectIntegration(id: string): Promise<Integration> {
+    return this.request<Integration>(
+      'POST',
+      `/integrations/${encodeURIComponent(id)}/disconnect`,
+    );
+  }
+
+  // Stats
+  async getStats(days: StatsDays = 30, signal?: AbortSignal): Promise<Stats> {
+    return this.request<Stats>('GET', `/stats?days=${days}`, { signal });
+  }
+
+  // Permissions
+  async getPermissions(signal?: AbortSignal): Promise<ItemsResponse<Permission>> {
+    return this.request<ItemsResponse<Permission>>('GET', '/permissions', { signal });
+  }
+
   // Enrollment codes
   async getEnrollmentCodes(
     query: PageQuery,
     signal?: AbortSignal,
   ): Promise<PaginatedResponse<EnrollmentCode>> {
-    return this.request<PaginatedResponse<EnrollmentCode>>('GET', `/enrollment-codes${buildQueryString({ ...query })}`, {
-      signal,
-    });
+    return this.request<PaginatedResponse<EnrollmentCode>>(
+      'GET',
+      `/enrollment-codes${buildQueryString({ ...query })}`,
+      { signal },
+    );
   }
 
   async createEnrollmentCode(
@@ -411,6 +753,7 @@ export class ApiClient {
     const qs = buildQueryString({
       q: query.q,
       actor_type: query.actor_type,
+      category: query.category,
       action: query.action,
       device_id: query.device_id,
       from: query.from,
@@ -429,6 +772,7 @@ export class ApiClient {
     const qs = buildQueryString({
       q: query.q,
       actor_type: query.actor_type,
+      category: query.category,
       action: query.action,
       device_id: query.device_id,
       from: query.from,
@@ -464,7 +808,11 @@ export class ApiClient {
 
   // Users
   async getUsers(query: PageQuery, signal?: AbortSignal): Promise<PaginatedResponse<User>> {
-    return this.request<PaginatedResponse<User>>('GET', `/users${buildQueryString({ ...query })}`, { signal });
+    return this.request<PaginatedResponse<User>>(
+      'GET',
+      `/users${buildQueryString({ ...query })}`,
+      { signal },
+    );
   }
 
   async createUser(body: {
@@ -492,9 +840,13 @@ export class ApiClient {
 
 export const apiClient = new ApiClient();
 
-export function triggerCsvDownload(csvText: string, filename: string): void {
+export function triggerFileDownload(
+  content: string,
+  filename: string,
+  mimeType = 'text/csv;charset=utf-8;',
+): void {
   if (typeof document === 'undefined') return;
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -504,4 +856,8 @@ export function triggerCsvDownload(csvText: string, filename: string): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function triggerCsvDownload(csvText: string, filename: string): void {
+  triggerFileDownload(csvText, filename, 'text/csv;charset=utf-8;');
 }

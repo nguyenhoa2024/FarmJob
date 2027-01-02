@@ -107,6 +107,9 @@ describe('in-app alert notifications reconciliation', () => {
       versions: [],
       events_24h: [],
       metrics: null,
+      accounts: { total: 0, authorized: 0, pending: 0, expired: 0, revoked: 0 },
+      pages: { total: 0, authorized: 0, pending: 0, expired: 0, revoked: 0 },
+      sync_failed_24h: 0,
     };
     const r3 = reconcileAlertBatch(r2.nextOpenIds, r2.nextCount, {
       alerts: new Map(),

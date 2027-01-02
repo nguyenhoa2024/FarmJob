@@ -13,7 +13,7 @@ import {
   PANEL_CLS,
   Skeleton,
 } from '../components/ui.tsx';
-import { IconRefresh } from '../components/icons.tsx';
+import { IconBoard, IconChevronRight, IconRefresh } from '../components/icons.tsx';
 
 const VERSION_PATTERN = /^[0-9]+(\.[0-9]+){0,3}$/;
 
@@ -21,6 +21,7 @@ export function SettingsScreen() {
   const {
     session,
     devicesEnabled,
+    navigate,
     t,
     tError,
     fmtDateTime,
@@ -459,6 +460,38 @@ export function SettingsScreen() {
           </div>
         ) : null}
       </form>
+
+      {editable ? (
+        <section
+          className={`p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${PANEL_CLS}`}
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 text-[var(--fg-muted)]">
+              <IconBoard width={18} height={18} />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--fg-primary)]">
+                {t('settings.aiBoardSectionTitle')}
+              </h2>
+              <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
+                {t('settings.aiBoardSectionDesc')}
+              </p>
+            </div>
+          </div>
+          <a
+            href="#/ai"
+            onClick={(ev) => {
+              ev.preventDefault();
+              navigate('/ai');
+            }}
+            data-testid="settings-ai-board-link"
+            className="inline-flex min-h-10 lg:min-h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] self-start sm:self-auto"
+          >
+            <span>{t('settings.aiBoardLink')}</span>
+            <IconChevronRight width={14} height={14} />
+          </a>
+        </section>
+      ) : null}
     </div>
   );
 }

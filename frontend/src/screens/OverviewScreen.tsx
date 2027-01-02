@@ -2,20 +2,7 @@ import { useCallback, useState } from 'react';
 import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
-import { canAckAlerts, isAdmin } from '../lib/permissions.ts';
-import { clampPercent, formatBytes } from '../lib/version.ts';
-import type {
-  Activity,
-  Alert,
-  Backup,
-  MetricSample,
-  Overview,
-} from '../types/api.ts';
-import {
-  HourlyBarChart,
-  MeterBar,
-  TimeSeriesChart,
-} from '../components/SvgCharts.tsx';
+import type { AccessStatusCounts, Activity, Overview } from '../types/api.ts';
 import {
   Badge,
   Button,
@@ -24,84 +11,52 @@ import {
   PANEL_CLS,
   Skeleton,
 } from '../components/ui.tsx';
-import { IconRefresh } from '../components/icons.tsx';
+import { IconChevronRight, IconRefresh } from '../components/icons.tsx';
+
+interface AttentionItem {
+  id: string;
+  label: string;
+  count: number;
+  tone: 'danger' | 'warning';
+  to: string;
+}
 
 export function OverviewScreen() {
   const {
-    session,
     devicesEnabled,
-    notifyAlertAcked,
     navigate,
     t,
     tError,
-    fmtShortTime,
     fmtRelative,
     fmtDateTime,
-    pushToast,
   } = useApp();
 
-  const adminRole = isAdmin(session?.user.role);
-  const allowAck = canAckAlerts(session?.user.role);
-
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [recentMetrics, setRecentMetrics] = useState<MetricSample[]>([]);
-  const [openAlerts, setOpenAlerts] = useState<Alert[]>([]);
   const [recentActivity, setRecentActivity] = useState<Activity[]>([]);
-  const [latestBackup, setLatestBackup] = useState<Backup | null>(null);
-  const [ackingId, setAckingId] = useState<string | null>(null);
 
   const fetchAll = useCallback(
     (signal: AbortSignal) =>
       Promise.all([
         apiClient.getOverview(signal),
-        apiClient.getSystemMetrics('1h', signal),
-        apiClient.getAlerts({ state: 'OPEN', page: 1, page_size: 6 }, signal),
-        apiClient.getActivity({ page: 1, page_size: 6 }, signal),
-        adminRole ? apiClient.getBackups(signal) : Promise.resolve({ items: [] as Backup[] }),
+        apiClient.getActivity({ page: 1, page_size: 8 }, signal),
       ]),
-    [adminRole],
+    [],
   );
+
   const { loading, loadErr, reload } = useLiveLoad(
     true,
     fetchAll,
-    ([ov, metricsRes, alertsRes, activityRes, backupsRes]) => {
+    ([ov, activityRes]) => {
       setOverview(ov);
-      setRecentMetrics(metricsRes.items);
-      setOpenAlerts(alertsRes.items);
       setRecentActivity(activityRes.items);
-      setLatestBackup(backupsRes.items[0] ?? null);
     },
     (patch) => {
-      const sample = patch.metricsSample;
       if (patch.overview) setOverview(patch.overview);
-      else if (sample) setOverview((prev) => (prev ? { ...prev, metrics: sample } : prev));
-      if (patch.alerts.size > 0) return 300;
-      return sample || patch.activities.length > 0 ? 5000 : null;
+      if (patch.dataChanges.size > 0 || patch.alerts.size > 0) return 300;
+      if (patch.activities.length > 0) return 1500;
+      return null;
     },
   );
-
-  const handleAck = async (alertId: string) => {
-    setAckingId(alertId);
-    try {
-      await apiClient.ackAlert(alertId);
-      setOpenAlerts((prev) => prev.filter((a) => a.id !== alertId));
-      setOverview((prev) =>
-        prev
-          ? { ...prev, alerts_open: Math.max(0, prev.alerts_open - 1) }
-          : prev,
-      );
-      notifyAlertAcked(alertId);
-      pushToast({ kind: 'success', message: t('alerts.ackedToast') });
-    } catch (err) {
-      pushToast({
-        kind: 'error',
-        message: tError(err),
-        requestId: err instanceof ApiError ? err.requestId : null,
-      });
-    } finally {
-      setAckingId(null);
-    }
-  };
 
   if (loading && !overview) {
     return (
@@ -110,11 +65,11 @@ export function OverviewScreen() {
           <Skeleton className="h-6 w-48" />
           <Skeleton className="h-8 w-24" />
         </div>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, idx) => (
             <div key={idx} className={`p-4 ${PANEL_CLS}`}>
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="mt-3 h-7 w-16" />
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="mt-3 h-20 w-full" />
             </div>
           ))}
         </div>
@@ -133,7 +88,7 @@ export function OverviewScreen() {
   if (loadErr && !overview) {
     return (
       <div className="space-y-4">
-        <h1 className="text-lg font-semibold">{t('overview.title')}</h1>
+        <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>
         <ErrorState
           message={tError(loadErr)}
           requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
@@ -147,702 +102,451 @@ export function OverviewScreen() {
 
   if (!overview) return null;
 
-  const devSummary = devicesEnabled ? overview.devices : null;
-  const m = overview.metrics;
-  const memPct =
-    m && m.mem_total_mb > 0 ? (m.mem_used_mb / m.mem_total_mb) * 100 : 0;
-  const diskPct =
-    m && m.disk_total_gb > 0 ? (m.disk_used_gb / m.disk_total_gb) * 100 : 0;
+  const dev = devicesEnabled ? overview.devices : null;
+  const acc: AccessStatusCounts = overview.accounts;
+  const pg: AccessStatusCounts = overview.pages;
 
-  const cpuSeries = recentMetrics.map((s) => ({
-    xLabel: fmtShortTime(s.at),
-    value: s.cpu_percent,
-  }));
-  const memSeries = recentMetrics.map((s) => ({
-    xLabel: fmtShortTime(s.at),
-    value:
-      s.mem_total_mb > 0
-        ? Math.round((s.mem_used_mb / s.mem_total_mb) * 1000) / 10
-        : 0,
-  }));
-  const diskSeries = recentMetrics.map((s) => ({
-    xLabel: fmtShortTime(s.at),
-    value:
-      s.disk_total_gb > 0
-        ? Math.round((s.disk_used_gb / s.disk_total_gb) * 1000) / 10
-        : 0,
-  }));
-  const loadSeries = recentMetrics.map((s) => ({
-    xLabel: fmtShortTime(s.at),
-    value: s.load1,
-  }));
+  const attention: AttentionItem[] = [];
+  if (dev && dev.offline > 0) {
+    attention.push({
+      id: 'offline-phones',
+      label: t('overview.attention.offlinePhones', { count: dev.offline }),
+      count: dev.offline,
+      tone: 'danger',
+      to: '/devices?status=OFFLINE&approval=APPROVED',
+    });
+  }
+  if (dev && dev.pending > 0) {
+    attention.push({
+      id: 'pending-phones',
+      label: t('overview.attention.pendingPhones', { count: dev.pending }),
+      count: dev.pending,
+      tone: 'warning',
+      to: '/devices?approval=PENDING',
+    });
+  }
+  if (dev && dev.outdated > 0) {
+    attention.push({
+      id: 'outdated-phones',
+      label: t('overview.attention.outdatedPhones', { count: dev.outdated }),
+      count: dev.outdated,
+      tone: 'warning',
+      to: '/devices?outdated=true',
+    });
+  }
+  if (acc.expired > 0) {
+    attention.push({
+      id: 'expired-accounts',
+      label: t('overview.attention.expiredAccounts', { count: acc.expired }),
+      count: acc.expired,
+      tone: 'warning',
+      to: '/accounts?status=EXPIRED',
+    });
+  }
+  if (acc.revoked > 0) {
+    attention.push({
+      id: 'revoked-accounts',
+      label: t('overview.attention.revokedAccounts', { count: acc.revoked }),
+      count: acc.revoked,
+      tone: 'danger',
+      to: '/accounts?status=REVOKED',
+    });
+  }
+  if (pg.expired > 0) {
+    attention.push({
+      id: 'expired-pages',
+      label: t('overview.attention.expiredPages', { count: pg.expired }),
+      count: pg.expired,
+      tone: 'warning',
+      to: '/pages?status=EXPIRED',
+    });
+  }
+  if (pg.revoked > 0) {
+    attention.push({
+      id: 'revoked-pages',
+      label: t('overview.attention.revokedPages', { count: pg.revoked }),
+      count: pg.revoked,
+      tone: 'danger',
+      to: '/pages?status=REVOKED',
+    });
+  }
+  if (overview.sync_failed_24h > 0) {
+    attention.push({
+      id: 'failed-syncs',
+      label: t('overview.attention.failedSyncs', { count: overview.sync_failed_24h }),
+      count: overview.sync_failed_24h,
+      tone: 'danger',
+      to: '/sync-history?state=FAILED',
+    });
+  }
+  if (overview.alerts_open > 0) {
+    attention.push({
+      id: 'open-alerts',
+      label: t('overview.attention.openAlerts', { count: overview.alerts_open }),
+      count: overview.alerts_open,
+      tone: 'danger',
+      to: '/alerts?state=OPEN',
+    });
+  }
 
-  const renderOpenAlertsSection = () => (
-    <section className={`flex flex-col ${PANEL_CLS}`}>
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">{t('overview.openAlertsTitle')}</h2>
-          <Badge tone={overview.alerts_open > 0 ? 'danger' : 'neutral'}>
-            {overview.alerts_open}
-          </Badge>
-        </div>
-        <a
-          href="#/alerts"
-          onClick={(ev) => {
-            ev.preventDefault();
-            navigate('/alerts');
-          }}
-          className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
-        >
-          {t('overview.viewAllAlerts')}
-        </a>
-      </div>
+  const renderStatusCard = (
+    title: string,
+    baseRoute: string,
+    viewAllLabel: string,
+    counts: AccessStatusCounts,
+    testId: string,
+  ) => {
+    const rows: Array<{
+      label: string;
+      value: number;
+      to: string;
+      tone: 'success' | 'warning' | 'danger' | 'neutral';
+    }> = [
+      {
+        label: t('accessStatus.AUTHORIZED'),
+        value: counts.authorized,
+        to: `${baseRoute}?status=AUTHORIZED`,
+        tone: 'success',
+      },
+      {
+        label: t('accessStatus.PENDING'),
+        value: counts.pending,
+        to: `${baseRoute}?status=PENDING`,
+        tone: 'warning',
+      },
+      {
+        label: t('accessStatus.EXPIRED'),
+        value: counts.expired,
+        to: `${baseRoute}?status=EXPIRED`,
+        tone: counts.expired > 0 ? 'warning' : 'neutral',
+      },
+      {
+        label: t('accessStatus.REVOKED'),
+        value: counts.revoked,
+        to: `${baseRoute}?status=REVOKED`,
+        tone: counts.revoked > 0 ? 'danger' : 'neutral',
+      },
+    ];
 
-      {openAlerts.length === 0 ? (
-        <EmptyState title={t('overview.openAlertsEmpty')} />
-      ) : (
-        <div className="divide-y divide-[var(--border-subtle)]">
-          {openAlerts.map((al) => (
-            <div
-              key={al.id}
-              className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--bg-hover)]"
-            >
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={al.severity === 'critical' ? 'danger' : 'warning'}>
-                    {t(`alerts.severity.${al.severity}`)}
-                  </Badge>
-                  <span className="text-[13px] font-medium text-[var(--fg-primary)]">
-                    {t(`alerts.type.${al.type}`)}
-                  </span>
-                  {al.value !== null ? (
-                    <span className="font-mono text-xs text-[var(--fg-muted)] tabular-nums">
-                      ({Math.round(al.value * 10) / 10}%)
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-muted)]">
-                  {al.device_id && devicesEnabled ? (
-                    <a
-                      href={`#/devices/${encodeURIComponent(al.device_id)}`}
-                      onClick={(ev) => {
-                        ev.preventDefault();
-                        navigate(`/devices/${encodeURIComponent(al.device_id!)}`);
-                      }}
-                      className="font-medium text-[var(--accent)] hover:underline"
-                    >
-                      {al.device_name || al.device_id}
-                    </a>
-                  ) : (
-                    <span>
-                      {al.device_name || al.device_id || t('alerts.hostTarget')}
-                    </span>
-                  )}
-                  <span>·</span>
-                  <span className="tabular-nums">{fmtRelative(al.opened_at)}</span>
-                </div>
-              </div>
-
-              {allowAck ? (
-                <Button
-                  compact
-                  disabled={ackingId === al.id}
-                  onClick={() => void handleAck(al.id)}
-                  className="self-start sm:self-auto"
-                >
-                  {t('alerts.ackBtn')}
-                </Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-
-  const renderRecentActivitySection = () => (
-    <section className={`flex flex-col ${PANEL_CLS}`}>
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <h2 className="text-sm font-semibold">{t('overview.recentActivityTitle')}</h2>
-        <a
-          href="#/activity"
-          onClick={(ev) => {
-            ev.preventDefault();
-            navigate('/activity');
-          }}
-          className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
-        >
-          {t('overview.viewAllActivity')}
-        </a>
-      </div>
-
-      {recentActivity.length === 0 ? (
-        <EmptyState title={t('overview.recentActivityEmpty')} />
-      ) : (
-        <div className="divide-y divide-[var(--border-subtle)]">
-          {recentActivity.map((act) => (
-            <div
-              key={act.id}
-              className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--bg-hover)]"
-            >
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <Badge tone="neutral">{t(`activity.actor.${act.actor_type}`)}</Badge>
-                <span className="text-[13px] font-medium text-[var(--fg-primary)]">
-                  {act.actor_name}
-                </span>
-                <code className="font-mono text-xs text-[var(--fg-secondary)]">
-                  {act.action}
-                </code>
-                {act.device_id && devicesEnabled ? (
-                  <a
-                    href={`#/devices/${encodeURIComponent(act.device_id)}`}
-                    onClick={(ev) => {
-                      ev.preventDefault();
-                      navigate(`/devices/${encodeURIComponent(act.device_id!)}`);
-                    }}
-                    className="font-mono text-xs text-[var(--accent)] hover:underline"
-                  >
-                    {act.device_id}
-                  </a>
-                ) : act.target_id ? (
-                  <span className="font-mono text-xs text-[var(--fg-muted)]">
-                    {act.target_id}
-                  </span>
-                ) : null}
-              </div>
-              <span
-                className="text-xs text-[var(--fg-muted)] tabular-nums shrink-0"
-                title={fmtDateTime(act.at)}
-              >
-                {fmtRelative(act.at)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-
-  // SERVER-ONLY DASHBOARD MODE (Session.modules.devices === false or Overview.devices === null)
-  if (!devSummary) {
     return (
-      <div className="space-y-5">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <section className={`flex flex-col ${PANEL_CLS}`} data-testid={testId}>
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>
-            <p className="text-[13px] text-[var(--fg-muted)]">
-              {t('overview.subtitleServer')}
+            <h2 className="text-sm font-semibold text-[var(--fg-primary)]">{title}</h2>
+            <p className="mt-0.5 text-2xl font-semibold tabular-nums text-[var(--fg-primary)]">
+              {counts.total}
             </p>
           </div>
-          <Button onClick={() => reload()} className="self-start sm:self-auto">
+          <a
+            href={`#${baseRoute}`}
+            onClick={(ev) => {
+              ev.preventDefault();
+              navigate(baseRoute);
+            }}
+            className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
+          >
+            {viewAllLabel}
+          </a>
+        </div>
+        <div className="grid grid-cols-2 divide-x divide-y divide-[var(--border-subtle)]">
+          {rows.map((r) => (
+            <a
+              key={r.label}
+              href={`#${r.to}`}
+              onClick={(ev) => {
+                ev.preventDefault();
+                navigate(r.to);
+              }}
+              className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <span className="text-xs text-[var(--fg-muted)]">{r.label}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-lg font-semibold tabular-nums text-[var(--fg-primary)]">
+                  {r.value}
+                </span>
+                <Badge tone={r.tone}>{r.value}</Badge>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>
+          <p className="text-[13px] text-[var(--fg-muted)]">{t('overview.subtitle')}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={() => navigate('/stats')}>{t('overview.viewStats')}</Button>
+          <Button onClick={() => reload()}>
             <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
             <span>{t('common.refresh')}</span>
           </Button>
         </div>
-
-        {/* Server Console KPI Strip */}
-        <div
-          className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
-            adminRole ? 'xl:grid-cols-5' : 'xl:grid-cols-4'
-          }`}
-        >
-          <a
-            href="#/system"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/system');
-            }}
-            className={`block p-4 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-          >
-            <p className="text-xs font-medium text-[var(--fg-muted)]">{t('system.cpu')}</p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--fg-primary)]">
-              {m ? `${m.cpu_percent.toFixed(1)}%` : t('common.none')}
-            </p>
-            <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
-              {m ? `Load 1m: ${m.load1.toFixed(2)}` : t('overview.hostEmpty')}
-            </p>
-          </a>
-
-          <a
-            href="#/system"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/system');
-            }}
-            className={`block p-4 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-          >
-            <p className="text-xs font-medium text-[var(--fg-muted)]">
-              {t('system.memory')}
-            </p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--fg-primary)]">
-              {m ? `${Math.round(memPct)}%` : t('common.none')}
-            </p>
-            <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
-              {m
-                ? `${(m.mem_used_mb / 1024).toFixed(1)} / ${(m.mem_total_mb / 1024).toFixed(1)} GB`
-                : t('overview.hostEmpty')}
-            </p>
-          </a>
-
-          <a
-            href="#/system"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/system');
-            }}
-            className={`block p-4 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-          >
-            <p className="text-xs font-medium text-[var(--fg-muted)]">{t('system.disk')}</p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--fg-primary)]">
-              {m ? `${Math.round(diskPct)}%` : t('common.none')}
-            </p>
-            <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums">
-              {m
-                ? `${m.disk_used_gb.toFixed(1)} / ${m.disk_total_gb.toFixed(1)} GB`
-                : t('overview.hostEmpty')}
-            </p>
-          </a>
-
-          <a
-            href="#/alerts?state=OPEN"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/alerts?state=OPEN');
-            }}
-            className={`block p-4 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-          >
-            <p className="text-xs font-medium text-[var(--fg-muted)]">
-              {t('overview.kpi.openAlerts')}
-            </p>
-            <p
-              className={`mt-1.5 text-2xl font-semibold tabular-nums ${
-                overview.alerts_open > 0
-                  ? 'text-[var(--status-err)]'
-                  : 'text-[var(--fg-primary)]'
-              }`}
-            >
-              {overview.alerts_open}
-            </p>
-            <p className="mt-1 text-xs text-[var(--fg-muted)]">
-              {t('overview.viewAllAlerts')}
-            </p>
-          </a>
-
-          {adminRole ? (
-            <a
-              href="#/backups"
-              onClick={(ev) => {
-                ev.preventDefault();
-                navigate('/backups');
-              }}
-              data-testid="overview-latest-backup"
-              className={`block p-4 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-            >
-              <p className="text-xs font-medium text-[var(--fg-muted)]">
-                {t('overview.kpi.latestBackup')}
-              </p>
-              <p className="mt-1.5 text-lg font-semibold tabular-nums text-[var(--fg-primary)] truncate">
-                {latestBackup
-                  ? fmtRelative(latestBackup.created_at)
-                  : t('overview.kpi.noBackupYet')}
-              </p>
-              <p className="mt-1 text-xs text-[var(--fg-muted)] tabular-nums truncate">
-                {latestBackup
-                  ? `${formatBytes(latestBackup.size_bytes)} · ${latestBackup.name}`
-                  : t('overview.manageBackups')}
-              </p>
-            </a>
-          ) : null}
-        </div>
-
-        {/* Host Telemetry Meter Strip */}
-        <section className={`p-4 ${PANEL_CLS}`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">{t('overview.hostTitle')}</h2>
-            <a
-              href="#/system"
-              onClick={(ev) => {
-                ev.preventDefault();
-                navigate('/system');
-              }}
-              className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
-            >
-              {t('overview.viewMetrics')}
-            </a>
-          </div>
-          {m ? (
-            <div className="grid gap-4 md:grid-cols-3">
-              <MeterBar
-                label="CPU"
-                valueText={`${m.cpu_percent.toFixed(1)}%`}
-                percent={m.cpu_percent}
-                subText={`Load 1m: ${m.load1.toFixed(2)}`}
-              />
-              <MeterBar
-                label="RAM"
-                valueText={`${(m.mem_used_mb / 1024).toFixed(1)} / ${(m.mem_total_mb / 1024).toFixed(1)} GB (${Math.round(memPct)}%)`}
-                percent={memPct}
-                subText={t('system.swap', { mb: m.swap_used_mb })}
-              />
-              <MeterBar
-                label={t('system.disk')}
-                valueText={`${m.disk_used_gb.toFixed(1)} / ${m.disk_total_gb.toFixed(1)} GB (${Math.round(diskPct)}%)`}
-                percent={diskPct}
-                subText={t('system.lastSample', { time: fmtRelative(m.at) })}
-              />
-            </div>
-          ) : (
-            <p className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
-              {t('overview.hostEmpty')}
-            </p>
-          )}
-        </section>
-
-        {/* Recent Host Resource History (CPU / Memory / Disk / Load) */}
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold">{t('overview.hostHistoryTitle')}</h2>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className={`p-4 ${PANEL_CLS}`}>
-              <h3 className="mb-2 text-[13px] font-semibold">{t('system.cpu')} (%)</h3>
-              <TimeSeriesChart
-                data={cpuSeries}
-                title={t('system.cpu')}
-                unit="%"
-                fixedMin={0}
-                fixedMax={100}
-                emptyText={t('system.empty')}
-              />
-            </div>
-            <div className={`p-4 ${PANEL_CLS}`}>
-              <h3 className="mb-2 text-[13px] font-semibold">{t('system.memory')} (%)</h3>
-              <TimeSeriesChart
-                data={memSeries}
-                title={t('system.memory')}
-                unit="%"
-                fixedMin={0}
-                fixedMax={100}
-                emptyText={t('system.empty')}
-              />
-            </div>
-            <div className={`p-4 ${PANEL_CLS}`}>
-              <h3 className="mb-2 text-[13px] font-semibold">{t('system.disk')} (%)</h3>
-              <TimeSeriesChart
-                data={diskSeries}
-                title={t('system.disk')}
-                unit="%"
-                fixedMin={0}
-                fixedMax={100}
-                emptyText={t('system.empty')}
-              />
-            </div>
-            <div className={`p-4 ${PANEL_CLS}`}>
-              <h3 className="mb-2 text-[13px] font-semibold">{t('system.load')}</h3>
-              <TimeSeriesChart
-                data={loadSeries}
-                title={t('system.load')}
-                fixedMin={0}
-                emptyText={t('system.empty')}
-                formatValue={(v) => v.toFixed(2)}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Open Alerts + Recent Activity */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          {renderOpenAlertsSection()}
-          {renderRecentActivitySection()}
-        </div>
-      </div>
-    );
-  }
-
-  // SERVER + ENABLED DEVICES MODULE MODE
-  const approvedCount = devSummary.online + devSummary.offline;
-  const onlinePct =
-    approvedCount > 0
-      ? clampPercent((devSummary.online / approvedCount) * 100)
-      : 0;
-
-  const totalEvents24h = overview.events_24h.reduce((sum, b) => sum + b.count, 0);
-  const hourlyBars = overview.events_24h.map((b) => ({
-    label: fmtShortTime(b.hour),
-    count: b.count,
-  }));
-
-  const totalVersionDevices = overview.versions.reduce((sum, v) => sum + v.count, 0);
-
-  const kpis: Array<{
-    label: string;
-    value: number;
-    hint?: string;
-    to: string;
-    tone?: 'ok' | 'warn' | 'err';
-  }> = [
-    {
-      label: t('overview.kpi.total'),
-      value: devSummary.total,
-      hint: t('overview.kpi.totalHint'),
-      to: '/devices',
-    },
-    {
-      label: t('overview.kpi.online'),
-      value: devSummary.online,
-      to: '/devices?status=ONLINE',
-      tone: 'ok',
-    },
-    {
-      label: t('overview.kpi.offline'),
-      value: devSummary.offline,
-      to: '/devices?status=OFFLINE&approval=APPROVED',
-      tone: devSummary.offline > 0 ? 'warn' : undefined,
-    },
-    {
-      label: t('overview.kpi.pending'),
-      value: devSummary.pending,
-      to: '/devices?approval=PENDING',
-      tone: devSummary.pending > 0 ? 'warn' : undefined,
-    },
-    {
-      label: t('overview.kpi.outdated'),
-      value: devSummary.outdated,
-      to: '/devices?outdated=true',
-      tone: devSummary.outdated > 0 ? 'warn' : undefined,
-    },
-    {
-      label: t('overview.kpi.openAlerts'),
-      value: overview.alerts_open,
-      to: '/alerts?state=OPEN',
-      tone: overview.alerts_open > 0 ? 'err' : undefined,
-    },
-  ];
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>
-          <p className="text-[13px] text-[var(--fg-muted)]">
-            {t('overview.subtitleWithDevices')}
-          </p>
-        </div>
-        <Button onClick={() => reload()} className="self-start sm:self-auto">
-          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
-          <span>{t('common.refresh')}</span>
-        </Button>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {kpis.map((item) => {
-          let valColor = 'text-[var(--fg-primary)]';
-          if (item.tone === 'ok') valColor = 'text-[var(--status-ok)]';
-          if (item.tone === 'warn') valColor = 'text-[var(--status-warn)]';
-          if (item.tone === 'err') valColor = 'text-[var(--status-err)]';
-
-          return (
-            <a
-              key={item.label}
-              href={`#${item.to}`}
-              onClick={(ev) => {
-                ev.preventDefault();
-                navigate(item.to);
-              }}
-              className={`block p-3.5 transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-            >
-              <p className="text-xs font-medium text-[var(--fg-muted)] truncate">
-                {item.label}
-              </p>
-              <p className={`mt-1.5 text-2xl font-semibold tabular-nums ${valColor}`}>
-                {item.value}
-              </p>
-              {item.hint ? (
-                <p className="mt-1 text-xs text-[var(--fg-muted)] truncate">
-                  {item.hint}
+      {/* Primary Domain Summary Grid: Phones, Accounts, Pages */}
+      <div className={`grid grid-cols-1 gap-4 ${dev ? 'xl:grid-cols-3' : 'lg:grid-cols-2'}`}>
+        {dev ? (
+          <section className={`flex flex-col ${PANEL_CLS}`} data-testid="overview-phones-card">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--fg-primary)]">
+                  {t('overview.sectionPhones')}
+                </h2>
+                <p className="mt-0.5 text-2xl font-semibold tabular-nums text-[var(--fg-primary)]">
+                  {dev.total}
                 </p>
-              ) : null}
-            </a>
-          );
-        })}
-      </div>
-
-      {/* Online / Offline Ratio Bar + Admin Latest Backup Strip */}
-      <div className={`grid gap-4 ${adminRole ? 'lg:grid-cols-3' : 'grid-cols-1'}`}>
-        <section className={`p-4 ${adminRole ? 'lg:col-span-2' : ''} ${PANEL_CLS}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <span className="font-semibold text-[var(--fg-primary)]">
-              {t('overview.availabilityTitle')}
-            </span>
-            <span className="tabular-nums text-[var(--fg-secondary)]">
-              {t('overview.onlineRatio', {
-                online: devSummary.online,
-                offline: devSummary.offline,
-              })}{' '}
-              ({Math.round(onlinePct)}%)
-            </span>
-          </div>
-          <svg
-            viewBox="0 0 400 8"
-            preserveAspectRatio="none"
-            className="mt-2.5 h-2 w-full rounded-sm overflow-hidden"
-            role="img"
-            aria-label={t('overview.availabilityTitle')}
-          >
-            <rect x="0" y="0" width="400" height="8" fill="var(--bg-subtle)" />
-            <rect
-              x="0"
-              y="0"
-              width={Math.round((onlinePct / 100) * 400 * 10) / 10}
-              height="8"
-              fill="var(--status-ok)"
-            />
-          </svg>
-        </section>
-
-        {adminRole ? (
-          <a
-            href="#/backups"
-            onClick={(ev) => {
-              ev.preventDefault();
-              navigate('/backups');
-            }}
-            data-testid="overview-latest-backup"
-            className={`p-4 flex flex-col justify-between transition-colors hover:border-[var(--border-strong)] ${PANEL_CLS}`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--fg-muted)]">
-                {t('overview.kpi.latestBackup')}
-              </span>
-              <span className="text-xs font-medium text-[var(--accent)]">
-                {t('overview.manageBackups')}
-              </span>
-            </div>
-            <p className="mt-1 text-[13px] font-semibold text-[var(--fg-primary)] truncate">
-              {latestBackup
-                ? `${fmtRelative(latestBackup.created_at)} · ${formatBytes(latestBackup.size_bytes)}`
-                : t('overview.kpi.noBackupYet')}
-            </p>
-          </a>
-        ) : null}
-      </div>
-
-      {/* Events 24h Chart + Host Resource Meters */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <section className={`p-4 lg:col-span-2 ${PANEL_CLS}`}>
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">{t('overview.events24hTitle')}</h2>
-            <span className="text-xs text-[var(--fg-muted)] tabular-nums">
-              {t('overview.events24hTotal', { count: totalEvents24h })}
-            </span>
-          </div>
-          <HourlyBarChart
-            data={hourlyBars}
-            title={t('overview.events24hTitle')}
-            emptyText={t('overview.events24hEmpty')}
-          />
-        </section>
-
-        <section className={`p-4 flex flex-col justify-between ${PANEL_CLS}`}>
-          <div>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">{t('overview.hostTitle')}</h2>
+              </div>
               <a
-                href="#/system"
+                href="#/devices"
                 onClick={(ev) => {
                   ev.preventDefault();
-                  navigate('/system');
+                  navigate('/devices');
                 }}
                 className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
               >
-                {t('overview.viewMetrics')}
+                {t('overview.viewAllPhones')}
               </a>
             </div>
-            {m ? (
-              <div className="space-y-3.5">
-                <MeterBar
-                  label="CPU"
-                  valueText={`${m.cpu_percent.toFixed(1)}%`}
-                  percent={m.cpu_percent}
-                  subText={`Load 1m: ${m.load1.toFixed(2)}`}
-                />
-                <MeterBar
-                  label="RAM"
-                  valueText={`${(m.mem_used_mb / 1024).toFixed(1)} / ${(m.mem_total_mb / 1024).toFixed(1)} GB (${Math.round(memPct)}%)`}
-                  percent={memPct}
-                  subText={t('system.swap', { mb: m.swap_used_mb })}
-                />
-                <MeterBar
-                  label={t('system.disk')}
-                  valueText={`${m.disk_used_gb.toFixed(1)} / ${m.disk_total_gb.toFixed(1)} GB (${Math.round(diskPct)}%)`}
-                  percent={diskPct}
-                />
-              </div>
-            ) : (
-              <p className="py-8 text-center text-[13px] text-[var(--fg-muted)]">
-                {t('overview.hostEmpty')}
-              </p>
-            )}
-          </div>
-          {m ? (
-            <p className="mt-3 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--fg-muted)]">
-              {t('system.lastSample', { time: fmtRelative(m.at) })}
-            </p>
-          ) : null}
-        </section>
+            <div className="grid grid-cols-2 divide-x divide-y divide-[var(--border-subtle)]">
+              <a
+                href="#/devices?status=ONLINE"
+                onClick={(ev) => {
+                  ev.preventDefault();
+                  navigate('/devices?status=ONLINE');
+                }}
+                className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="text-xs text-[var(--fg-muted)]">
+                  {t('overview.kpi.online')}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-lg font-semibold tabular-nums text-[var(--status-ok)]">
+                    {dev.online}
+                  </span>
+                  <Badge tone="success">{t('status.ONLINE')}</Badge>
+                </div>
+              </a>
+
+              <a
+                href="#/devices?status=OFFLINE&approval=APPROVED"
+                onClick={(ev) => {
+                  ev.preventDefault();
+                  navigate('/devices?status=OFFLINE&approval=APPROVED');
+                }}
+                className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="text-xs text-[var(--fg-muted)]">
+                  {t('overview.kpi.offline')}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-lg font-semibold tabular-nums ${
+                      dev.offline > 0 ? 'text-[var(--status-err)]' : 'text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    {dev.offline}
+                  </span>
+                  <Badge tone={dev.offline > 0 ? 'danger' : 'neutral'}>
+                    {t('status.OFFLINE')}
+                  </Badge>
+                </div>
+              </a>
+
+              <a
+                href="#/devices?approval=PENDING"
+                onClick={(ev) => {
+                  ev.preventDefault();
+                  navigate('/devices?approval=PENDING');
+                }}
+                className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="text-xs text-[var(--fg-muted)]">
+                  {t('overview.kpi.pending')}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-lg font-semibold tabular-nums ${
+                      dev.pending > 0 ? 'text-[var(--status-warn)]' : 'text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    {dev.pending}
+                  </span>
+                  <Badge tone={dev.pending > 0 ? 'warning' : 'neutral'}>
+                    {t('approval.PENDING')}
+                  </Badge>
+                </div>
+              </a>
+
+              <a
+                href="#/devices?outdated=true"
+                onClick={(ev) => {
+                  ev.preventDefault();
+                  navigate('/devices?outdated=true');
+                }}
+                className="flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="text-xs text-[var(--fg-muted)]">
+                  {t('overview.kpi.outdated')}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-lg font-semibold tabular-nums ${
+                      dev.outdated > 0
+                        ? 'text-[var(--status-warn)]'
+                        : 'text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    {dev.outdated}
+                  </span>
+                  <Badge tone={dev.outdated > 0 ? 'warning' : 'neutral'}>
+                    {t('device.outdatedBadge')}
+                  </Badge>
+                </div>
+              </a>
+            </div>
+          </section>
+        ) : null}
+
+        {renderStatusCard(
+          t('overview.sectionAccounts'),
+          '/accounts',
+          t('overview.viewAllAccounts'),
+          acc,
+          'overview-accounts-card',
+        )}
+
+        {renderStatusCard(
+          t('overview.sectionPages'),
+          '/pages',
+          t('overview.viewAllPages'),
+          pg,
+          'overview-pages-card',
+        )}
       </div>
 
-      {/* Version Distribution + Open Alerts + Recent Activity */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <section className={`p-4 ${PANEL_CLS}`}>
-          <h2 className="mb-3 text-sm font-semibold">{t('overview.versionsTitle')}</h2>
-          {overview.versions.length === 0 ? (
-            <p className="py-8 text-center text-[13px] text-[var(--fg-muted)]">
-              {t('overview.versionsEmpty')}
-            </p>
+      {/* Needs Attention + Recent Changes */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className={`flex flex-col ${PANEL_CLS}`} data-testid="overview-attention-card">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold">{t('overview.attentionTitle')}</h2>
+              <Badge tone={attention.length > 0 ? 'warning' : 'success'}>
+                {attention.length}
+              </Badge>
+            </div>
+            <a
+              href="#/sync"
+              onClick={(ev) => {
+                ev.preventDefault();
+                navigate('/sync');
+              }}
+              className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
+            >
+              {t('nav.sync')}
+            </a>
+          </div>
+
+          {attention.length === 0 ? (
+            <EmptyState
+              title={t('overview.attentionClearTitle')}
+              description={t('overview.attentionClearDesc')}
+            />
           ) : (
-            <div className="space-y-3">
-              {overview.versions.map((ver) => {
-                const pct =
-                  totalVersionDevices > 0
-                    ? clampPercent((ver.count / totalVersionDevices) * 100)
-                    : 0;
-                return (
-                  <div key={ver.app_version} className="space-y-1">
-                    <div className="flex items-center justify-between text-[13px] tabular-nums">
-                      <span className="font-mono font-medium text-[var(--fg-primary)]">
-                        v{ver.app_version}
-                      </span>
-                      <span className="text-xs text-[var(--fg-muted)]">
-                        {ver.count} ({Math.round(pct)}%)
-                      </span>
-                    </div>
-                    <svg
-                      viewBox="0 0 200 6"
-                      preserveAspectRatio="none"
-                      className="h-2 w-full rounded-sm overflow-hidden"
-                      role="img"
-                      aria-label={`v${ver.app_version}: ${ver.count}`}
-                    >
-                      <rect x="0" y="0" width="200" height="6" fill="var(--bg-subtle)" />
-                      <rect
-                        x="0"
-                        y="0"
-                        width={Math.round((pct / 100) * 200 * 10) / 10}
-                        height="6"
-                        fill="var(--accent)"
-                      />
-                    </svg>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {attention.map((item) => (
+                <a
+                  key={item.id}
+                  href={`#${item.to}`}
+                  onClick={(ev) => {
+                    ev.preventDefault();
+                    navigate(item.to);
+                  }}
+                  data-attention-item={item.id}
+                  className="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Badge tone={item.tone}>{item.count}</Badge>
+                    <span className="font-medium text-[var(--fg-primary)] truncate">
+                      {item.label}
+                    </span>
                   </div>
-                );
-              })}
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--accent)]">
+                    <span>{t('overview.viewFilteredList')}</span>
+                    <IconChevronRight width={14} height={14} />
+                  </span>
+                </a>
+              ))}
             </div>
           )}
         </section>
 
-        <div className="lg:col-span-2 grid gap-4 md:grid-cols-2">
-          {renderOpenAlertsSection()}
-          {renderRecentActivitySection()}
-        </div>
+        <section className={`flex flex-col ${PANEL_CLS}`} data-testid="overview-recent-changes">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
+            <h2 className="text-sm font-semibold">{t('overview.recentActivityTitle')}</h2>
+            <a
+              href="#/activity"
+              onClick={(ev) => {
+                ev.preventDefault();
+                navigate('/activity');
+              }}
+              className="inline-flex min-h-10 lg:min-h-7 items-center text-[13px] font-medium text-[var(--accent)] hover:underline"
+            >
+              {t('overview.viewAllActivity')}
+            </a>
+          </div>
+
+          {recentActivity.length === 0 ? (
+            <EmptyState title={t('overview.recentActivityEmpty')} />
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {recentActivity.map((act) => (
+                <div
+                  key={act.id}
+                  className="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between hover:bg-[var(--bg-hover)]"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Badge tone="neutral">{t(`activity.actor.${act.actor_type}`)}</Badge>
+                    <span className="text-[13px] font-medium text-[var(--fg-primary)]">
+                      {act.actor_name}
+                    </span>
+                    <code className="font-mono text-xs text-[var(--fg-secondary)]">
+                      {act.action}
+                    </code>
+                    {act.device_id && devicesEnabled ? (
+                      <a
+                        href={`#/devices/${encodeURIComponent(act.device_id)}`}
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          navigate(`/devices/${encodeURIComponent(act.device_id!)}`);
+                        }}
+                        className="font-mono text-xs text-[var(--accent)] hover:underline"
+                      >
+                        {act.device_id}
+                      </a>
+                    ) : act.target_id ? (
+                      <span className="font-mono text-xs text-[var(--fg-muted)]">
+                        {act.target_id}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span
+                    className="text-xs text-[var(--fg-muted)] tabular-nums shrink-0"
+                    title={fmtDateTime(act.at)}
+                  >
+                    {fmtRelative(act.at)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
