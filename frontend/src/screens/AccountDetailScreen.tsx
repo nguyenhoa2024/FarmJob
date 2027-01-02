@@ -155,7 +155,7 @@ export function AccountDetailScreen({ accountId }: { accountId: string }) {
 
   if (loading && !account) {
     return (
-      <div className="space-y-4" role="status" aria-busy="true">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-48" />
         <div className={`p-5 ${PANEL_CLS}`}>
           <Skeleton className="h-28 w-full" />
@@ -166,7 +166,7 @@ export function AccountDetailScreen({ accountId }: { accountId: string }) {
 
   if (loadErr && !account) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
         <h1 className="text-lg font-semibold tracking-tight">{accountId}</h1>
         <Button onClick={() => navigate('/accounts')}>
           <IconChevronLeft width={14} height={14} />
@@ -190,7 +190,7 @@ export function AccountDetailScreen({ accountId }: { accountId: string }) {
   const pgTotalPages = Math.max(1, Math.ceil(pagesTotal / pagesPageSize));
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">

@@ -91,7 +91,7 @@ export function UsersScreen() {
 
   if (!allowed) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
         <h1 className="text-lg font-semibold tracking-tight">{t('users.title')}</h1>
         <div className={PANEL_CLS}>
           <EmptyState
@@ -202,7 +202,7 @@ export function UsersScreen() {
       : null;
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('users.title')}</h1>

@@ -52,7 +52,7 @@ export function OverviewScreen() {
 
   if (loading && !overview) {
     return (
-      <div className="space-y-5" role="status" aria-busy="true">
+      <div className="flex flex-col h-full overflow-y-auto gap-5 p-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-48" />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, idx) => (
@@ -68,7 +68,7 @@ export function OverviewScreen() {
 
   if (loadErr && !overview) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
         <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>
         <ErrorState
           message={tError(loadErr)}
@@ -91,7 +91,7 @@ export function OverviewScreen() {
     : 0;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-lg font-semibold tracking-tight">{t('overview.title')}</h1>

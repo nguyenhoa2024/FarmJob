@@ -93,7 +93,7 @@ export function SystemScreen() {
       : 0;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       {/* Header & Range Switch */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>

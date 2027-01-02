@@ -141,7 +141,7 @@ export function PageDetailScreen({ pageId }: { pageId: string }) {
 
   if (loading && !pageItem) {
     return (
-      <div className="space-y-4" role="status" aria-busy="true">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-48" />
         <div className={`p-5 ${PANEL_CLS}`}>
           <Skeleton className="h-28 w-full" />
@@ -152,7 +152,7 @@ export function PageDetailScreen({ pageId }: { pageId: string }) {
 
   if (loadErr && !pageItem) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
         <h1 className="text-lg font-semibold tracking-tight">{pageId}</h1>
         <Button onClick={() => navigate('/pages')}>
           <IconChevronLeft width={14} height={14} />
@@ -172,7 +172,7 @@ export function PageDetailScreen({ pageId }: { pageId: string }) {
   if (!pageItem) return null;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">

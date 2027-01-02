@@ -146,7 +146,7 @@ export function ServersScreen() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-4">
+    <div className="flex flex-col h-full overflow-y-auto gap-4 p-4 mx-auto max-w-4xl w-full">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Servers</h1>
         <div className="flex gap-2">

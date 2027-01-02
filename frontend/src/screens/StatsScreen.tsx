@@ -135,7 +135,7 @@ export function StatsScreen() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       {/* Header & Controls */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>

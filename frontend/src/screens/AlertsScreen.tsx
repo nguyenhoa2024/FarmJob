@@ -135,7 +135,7 @@ export function AlertsScreen() {
   usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('alerts.title')}</h1>

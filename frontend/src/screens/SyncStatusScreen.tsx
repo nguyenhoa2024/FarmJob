@@ -81,7 +81,7 @@ export function SyncStatusScreen() {
 
   if (loading && !status) {
     return (
-      <div className="space-y-4" role="status" aria-busy="true">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4" role="status" aria-busy="true">
         <Skeleton className="h-6 w-48" />
         <div className="grid gap-4 md:grid-cols-3">
           {Array.from({ length: 3 }).map((_, idx) => (
@@ -96,7 +96,7 @@ export function SyncStatusScreen() {
 
   if (loadErr && !status) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-col h-full overflow-y-auto gap-4 p-4">
         <h1 className="text-lg font-semibold tracking-tight">{t('sync.title')}</h1>
         <ErrorState
           message={tError(loadErr)}
@@ -112,7 +112,7 @@ export function SyncStatusScreen() {
   if (!status) return null;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col h-full overflow-y-auto gap-5 p-4">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('sync.title')}</h1>
