@@ -36,7 +36,7 @@ describe('i18n VI & EN dictionaries', () => {
   });
 
   it('contains zero out-of-scope legacy farm keywords', () => {
-    const banned = /\b(facebook|farmkit|addcookiefb|cookie|uid|live\/die)\b/i;
+    const banned = /\b(facebook|farmkit|addcookiefb|live\/die|lua engine)\b/i;
     for (const key of Object.keys(vi) as TranslationKey[]) {
       expect(banned.test(vi[key]), `VI key ${key} has banned term`).toBe(false);
       expect(banned.test(en[key]), `EN key ${key} has banned term`).toBe(false);
@@ -64,6 +64,15 @@ describe('i18n VI & EN dictionaries', () => {
       'INVALID_EVENT',
       'VERSION_CONFLICT',
       'USERNAME_TAKEN',
+      'NAME_TAKEN',
+      'UID_EXISTS',
+      'FORBIDDEN_FIELD',
+      'UNKNOWN_FIELD',
+      'UNREADABLE_FILE',
+      'TOO_MANY_ROWS',
+      'NOT_CONFIGURED',
+      'SYNC_RUNNING',
+      'TOKEN_EXPIRED',
       'LAST_ADMIN',
     ];
     for (const code of codes) {

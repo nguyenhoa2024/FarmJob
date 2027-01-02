@@ -11,5 +11,7 @@
 | D07 | 2027-01-02: Fastify + TypeScript chạy trực tiếp bằng Node 26, React + Vite + Tailwind | Ít dependency, không cần bước build backend | Node bỏ type stripping |
 | D08 | 2027-01-02: SSE cho dashboard, phiên cookie HttpOnly + CSRF | Luồng một chiều, tự kết nối lại | Cần kênh hai chiều |
 | D09 | 2027-01-02: FarmJob là website/server độc lập, quản lý thiết bị là module tùy chọn và tắt mặc định | Chủ dự án tách phone sang XtouchPR (V3.2) | Chủ dự án yêu cầu tích hợp |
+| D10 | 2027-01-02: trọng tâm là quản lý điện thoại, tài khoản và Page (V4.0). Thay phần cấm "danh sách UID hoặc Page" của D05. Dữ liệu phiên đăng nhập vẫn bị cấm | Chủ dự án yêu cầu website quản lý tập trung | Chủ dự án đổi phạm vi |
+| D11 | 2027-01-02: đồng bộ Page chỉ qua OAuth chính thức của Meta, quyền `public_profile` và `pages_show_list`, token mã hóa AES-256-GCM | Không cần cookie hay mật khẩu, chủ tài khoản thu hồi được bất cứ lúc nào | Meta đổi chính sách |
 
 Khi bổ sung quyết định, ghi ngày UTC, lựa chọn, căn cứ, hệ quả, phương án quay lại và link PR.

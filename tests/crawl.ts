@@ -32,6 +32,12 @@ function watch(page: Page, where: () => string) {
   page.on("response", (r) => { if (r.status() >= 400) bad(`${where()}: HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, ":id")}`); });
 }
 const menu = (page: Page) => page.locator("nav a[href]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLAnchorElement).href))]);
+/** The menu, plus the pages that are reached in another way. */
+async function everywhere(page: Page, s: Awaited<ReturnType<typeof startStack>>, role: string) {
+  const all = await menu(page), list = all.find((x) => /#\/devices$/.test(x)), at = (path: string) => `${s.url}/#${path}`;
+  for (const p of ["/alerts", `/accounts/${s.accounts[0]}`, `/accounts/${s.accounts[31]}`, `/pages/${s.pages[0]}`, ...(role === "admin" ? ["/ai"] : []), ...(list ? [`/devices/${s.devices[2]!.id}`, ...(role === "viewer" ? [] : ["/enrollment-codes"])] : [])]) if (!all.includes(at(p))) all.push(at(p));
+  return { all, list };
+}
 const open = async (page: Page, href: string) => {
   await page.goto("about:blank"); await page.goto(href); await page.locator("main h1").first().waitFor({ timeout: 8000 });
   await page.waitForFunction(() => !document.querySelector('main [aria-busy="true"], main .animate-pulse'), null, { timeout: 8000 }).catch(() => bad(`${short(href)}: still loading after 8 s`));
@@ -143,10 +149,9 @@ try {
           await ctx.addInitScript((l) => { try { localStorage.setItem("fj_lang", l); } catch { /* about:blank */ } }, lang);
           const tag = `[${mod} ${width} ${lang} ${scheme}]`, page = await ctx.newPage(); let now = "start"; watch(page, () => `${tag} ${now}`);
           await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
-          const all = await menu(page), list = all.find((x) => /devices$/.test(x));
+          const { all, list } = await everywhere(page, stack, "admin");
           if (devices !== !!list) bad(`${tag} device menu ${list ? "shown" : "missing"}`);
-          if (devices && list) all.push(`${list}/${stack.devices[2]!.id}`);
-          if (all.length < 8) bad(`${tag} only ${all.length} menu links`);
+          if (all.length < 18) bad(`${tag} only ${all.length} menu links`);
           const titles = new Map<string, string>();
           for (const href of all) {
             now = short(href); const f = await checkLayout(page, href, tag, titles);
@@ -162,15 +167,15 @@ try {
     } finally { await stack.close(); }
   });
   // every combination has its own quiet backend, so no other browser can cause a change that looks like an effect
-  const buttons = a.only === "layout" ? [] : [false, true].flatMap((devices) => (["admin", "operator", "viewer"] as const).flatMap((role) => ([[1440, 900], [390, 844]] as const).flatMap(([width, height]) => (role === "admin" ? [0, 1] : [0]).map(async (part) => {
-    const parts = role === "admin" ? 2 : 1, tag = `[${devices ? "devices" : "core"} ${role} ${width}]`, stack = await startStack({ devices, quiet: true });
+  const buttons = a.only === "layout" ? [] : [false, true].flatMap((devices) => (["admin", "operator", "viewer"] as const).flatMap((role) => ([[1440, 900], [390, 844]] as const).flatMap(([width, height]) => (role === "admin" ? [0, 1, 2, 3] : [0, 1]).map(async (part) => {
+    const parts = role === "admin" ? 4 : 2, tag = `[${devices ? "devices" : "core"} ${role} ${width}]`, stack = await startStack({ devices, quiet: true });
     try {
       const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: width < 800, permissions: ["clipboard-read", "clipboard-write"] });
       await ctx.addInitScript(() => { window.setInterval = (() => 0) as any; }); // no clocks, no polling
       await ctx.route("**/api/v1/stream", () => {}); // never answered: pushed data cannot pass for the effect of a click
       await signIn(ctx, stack.url, role, stack.password);
       const page = await ctx.newPage(); let here = tag; watch(page, () => here); await page.goto(stack.url); await page.locator("nav a[href]").first().waitFor({ state: "attached" });
-      const all = await menu(page), list = all.find((x) => /devices$/.test(x)); if (list) all.push(`${list}/${stack.devices[2]!.id}`, `${list}/${stack.devices[0]!.id}`);
+      const { all, list } = await everywhere(page, stack, role); if (list) all.push(`${list}/${stack.devices[0]!.id}`);
       if (part === 0) await pressAll(page, all[0]!, tag, (x) => { here = x; }, "button:not(main *)");
       for (const href of all.filter((_, i) => i % parts === part)) await pressAll(page, href, tag, (x) => { here = x; });
       await ctx.close(); if (/INTERNAL_ERROR|Background task failed/.test(stack.log.join(""))) bad(`${tag} backend logged an internal error`);

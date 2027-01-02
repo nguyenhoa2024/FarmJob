@@ -1,8 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useApp } from '../context/AppContext.tsx';
-import type { SseBatchPatch } from '../types/api.ts';
+import type { DataChange, SseBatchPatch } from '../types/api.ts';
 import { ApiError } from './api.ts';
 import { LiveLoader } from './live.ts';
+
+/** Returns a reload delay when any of the watched `data.changed` kinds arrive. */
+export function hasDataChange(
+  patch: Pick<SseBatchPatch, 'dataChanges'>,
+  kinds: readonly DataChange[],
+): boolean {
+  for (const k of kinds) {
+    if (patch.dataChanges.has(k)) return true;
+  }
+  return false;
+}
+
+/** Builds an `onPatch` handler that reloads when any watched `data.changed` kind arrives. */
+export function onDataChanged(
+  kinds: readonly DataChange[],
+  delayMs = 300,
+): (patch: SseBatchPatch) => number | null {
+  return (patch) => (hasDataChange(patch, kinds) ? delayMs : null);
+}
 
 /**
  * `fetch` must be memoized: a new identity means another view and starts over.

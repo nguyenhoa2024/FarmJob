@@ -1,6 +1,7 @@
 import type {
   Activity,
   Alert,
+  DataChange,
   Device,
   MetricSample,
   Overview,
@@ -40,7 +41,17 @@ const STREAM_EVENT_NAMES = [
   'activity.created',
   'metrics.sample',
   'overview.changed',
+  'data.changed',
 ] as const;
+
+const VALID_DATA_CHANGES = new Set<DataChange>([
+  'accounts',
+  'pages',
+  'groups',
+  'devices',
+  'sync',
+  'integrations',
+]);
 
 type StreamEventName = (typeof STREAM_EVENT_NAMES)[number];
 
@@ -110,6 +121,7 @@ export class SseClient {
   private pendingActivities: Activity[] = [];
   private pendingMetrics: MetricSample | null = null;
   private pendingOverview: Overview | null = null;
+  private pendingDataChanges = new Set<DataChange>();
 
   constructor(opts: SseClientOptions = {}) {
     this.url = opts.url ?? '/api/v1/stream';
@@ -495,6 +507,17 @@ export class SseClient {
         this.pendingOverview = payload as Overview;
         break;
       }
+      case 'data.changed': {
+        const kinds = (payload as { kinds?: unknown }).kinds;
+        if (Array.isArray(kinds)) {
+          for (const item of kinds) {
+            if (typeof item === 'string' && VALID_DATA_CHANGES.has(item as DataChange)) {
+              this.pendingDataChanges.add(item as DataChange);
+            }
+          }
+        }
+        break;
+      }
     }
     this.scheduleFlush();
   }
@@ -514,7 +537,8 @@ export class SseClient {
       this.pendingAlerts.size > 0 ||
       this.pendingActivities.length > 0 ||
       this.pendingMetrics !== null ||
-      this.pendingOverview !== null;
+      this.pendingOverview !== null ||
+      this.pendingDataChanges.size > 0;
 
     if (!hasAny) return;
 
@@ -524,6 +548,7 @@ export class SseClient {
       activities: [...this.pendingActivities],
       metricsSample: this.pendingMetrics,
       overview: this.pendingOverview,
+      dataChanges: new Set(this.pendingDataChanges),
     };
     this.clearPending();
     this.onBatch?.(batch);
@@ -535,6 +560,7 @@ export class SseClient {
     this.pendingActivities = [];
     this.pendingMetrics = null;
     this.pendingOverview = null;
+    this.pendingDataChanges.clear();
   }
 
   private abortCurrent(): void {

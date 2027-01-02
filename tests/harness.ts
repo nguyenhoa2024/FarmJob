@@ -51,8 +51,14 @@ export async function startStack(o: { devices: boolean; synthetic?: number; quie
       await beat(d, (i % 10) / 10);
       await device(d, "/device/events/batch", { schema_version: 1, events: [{ event_id: randomUUID(), type: "app.launched", occurred_at: new Date(Date.now() - i * 1_800_000).toISOString() }] });
     }
+    // sample records with long and accented names, every status, one account with many pages
+    const STATUS = ["AUTHORIZED", "PENDING", "EXPIRED", "REVOKED"], groups: string[] = [], accounts: string[] = [], pages: string[] = [];
+    for (const name of ["Mẫu nhóm miền Bắc", "Mẫu nhóm miền Nam"]) groups.push((await admin("POST", "/groups", { kind: "account", name })).id);
+    for (let i = 0; i < 32; i++) accounts.push((await admin("POST", "/accounts", { uid: String(100000000000000 + i), name: `Mẫu tài khoản ${String(i).padStart(2, "0")} có tên khá dài`, group_id: i % 3 ? groups[i % 2] : null, status: STATUS[i % 4], note: i % 2 ? "Ghi chú mẫu" : "" })).id);
+    for (let i = 0; i < 40; i++) pages.push((await admin("POST", "/pages", { uid: String(200000000000000 + i), name: `Mẫu Page ${String(i).padStart(2, "0")}`, account_id: i < 28 ? accounts[0] : i < 36 ? accounts[i - 27] : null, status: STATUS[i % 4] })).id);
+    if (devices.length) { const g = (await admin("POST", "/groups", { kind: "device", name: "Mẫu kệ máy số 1" })).id; await admin("POST", "/devices/bulk", { ids: devices.slice(0, 12).map((d) => d.id), action: "set_group", group_id: g }); }
     // quiet: nothing may change on its own while buttons are tried
     if (o.quiet) await admin("PATCH", "/settings", { version: (await admin("GET", "/settings")).version, offline_after_seconds: 86400 });
-    return { url, api, password, admin, devices, beat, start, stop, close, log, pid: () => proc!.pid! };
+    return { url, api, password, admin, devices, groups, accounts, pages, beat, start, stop, close, log, pid: () => proc!.pid! };
   } catch (e) { await close(); throw e; }
 }

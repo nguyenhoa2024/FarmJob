@@ -18,7 +18,7 @@ test('migration cycle, backup and restore', async () => {
   const store = open(':memory:')
   const files = new Map<string, number>()
   try {
-    store.migrate(); store.migrate(true); store.migrate(true)
+    store.migrate(); store.migrate(true); store.migrate(true); store.migrate(true)
     assert.equal(store.one("select count(*) n from migrations")!.n, 0)
     store.migrate()
     store.addUser('test', 'digest', 'admin', iso(0))
@@ -74,8 +74,8 @@ test('API integration', async t => {
         }
         await call(method, path, {}, undefined, 401)
         if (op.security?.[0].device) continue
-        const adminOnly = path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
-        const operatorOnly = path === '/enrollment-codes' || path === '/devices/export.csv' || verb !== 'get' && !path.startsWith('/auth')
+        const adminOnly = path.startsWith('/integrations') || verb === 'delete' && !path.startsWith('/groups') || path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
+        const operatorOnly = path === '/enrollment-codes' || path.endsWith('/export.csv') || verb !== 'get' && !path.startsWith('/auth')
         for (const role of ['viewer', 'operator', 'admin']) {
           const forbidden = role !== 'admin' && (adminOnly || role === 'viewer' && operatorOnly)
           if (path === '/stream') {

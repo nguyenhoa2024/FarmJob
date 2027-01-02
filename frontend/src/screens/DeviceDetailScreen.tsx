@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { useLiveLoad } from '../lib/useLiveLoad.ts';
+import { hasDataChange, useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
 import { canModifyDevice, canSeeDeviceIp } from '../lib/permissions.ts';
@@ -9,7 +9,8 @@ import {
   formatBattery,
   formatDiskMb,
 } from '../lib/version.ts';
-import type { Activity, Device, Heartbeat } from '../types/api.ts';
+import { formatDurationSeconds } from '../lib/importUtils.ts';
+import type { Activity, Connection, Device, Group, Heartbeat } from '../types/api.ts';
 import { Dialog } from '../components/Dialog.tsx';
 import { TimeSeriesChart } from '../components/SvgCharts.tsx';
 import {
@@ -21,6 +22,7 @@ import {
   INPUT_CLS,
   PANEL_CLS,
   Pagination,
+  SELECT_CLS,
   Skeleton,
 } from '../components/ui.tsx';
 import { IconChevronLeft, IconRefresh } from '../components/icons.tsx';
@@ -41,17 +43,23 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
   const isMobile = useIsMobileLayout();
 
   const [device, setDevice] = useState<Device | null>(null);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [heartbeats, setHeartbeats] = useState<Heartbeat[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [connectionsTotal, setConnectionsTotal] = useState(0);
+  const [connectionsPage, setConnectionsPage] = useState(1);
+  const connectionsPageSize = 10;
+
   const [activities, setActivities] = useState<Activity[]>([]);
   const [activityTotal, setActivityTotal] = useState(0);
   const [activityPage, setActivityPage] = useState(1);
   const activityPageSize = 15;
 
-
   // Dialog states
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editNote, setEditNote] = useState('');
+  const [editGroupId, setEditGroupId] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editErr, setEditErr] = useState<unknown>(null);
 
@@ -63,26 +71,43 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       Promise.all([
         apiClient.getDevice(deviceId, signal),
         apiClient.getDeviceHeartbeats(deviceId, 100, signal),
+        apiClient.getDeviceConnections(
+          deviceId,
+          { page: connectionsPage, page_size: connectionsPageSize },
+          signal,
+        ),
         apiClient.getActivity(
           { device_id: deviceId, page: activityPage, page_size: activityPageSize },
           signal,
         ),
+        apiClient.getGroups('device', signal),
       ]),
-    [deviceId, activityPage],
+    [deviceId, connectionsPage, activityPage],
   );
+
   const { loading, loadErr, reload, view } = useLiveLoad(
     devicesEnabled,
     fetchAll,
-    ([dev, hb, act]) => {
+    ([dev, hb, conns, act, grpRes]) => {
       setDevice(dev);
       setHeartbeats(hb.items);
+      setConnections(conns.items);
+      setConnectionsTotal(conns.total);
       setActivities(act.items);
       setActivityTotal(act.total);
+      setGroups(grpRes.items);
     },
     (patch) => {
       const updated = patch.devices.get(deviceId);
       if (updated) setDevice(updated);
-      return updated || patch.activities.some((a) => a.device_id === deviceId) ? 1000 : null;
+      if (
+        updated ||
+        hasDataChange(patch, ['devices', 'groups']) ||
+        patch.activities.some((a) => a.device_id === deviceId)
+      ) {
+        return 600;
+      }
+      return null;
     },
   );
 
@@ -94,6 +119,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
     if (!device) return;
     setEditName(device.name);
     setEditNote(device.note);
+    setEditGroupId(device.group_id ?? '');
     setEditErr(null);
     setEditOpen(true);
   };
@@ -107,6 +133,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
       const updated = await apiClient.patchDevice(device.id, {
         name: editName.trim(),
         note: editNote,
+        group_id: editGroupId === '' ? null : editGroupId,
       });
       setDevice(updated);
       setEditOpen(false);
@@ -204,6 +231,11 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
         : null,
   }));
 
+  const connFrom =
+    connectionsTotal === 0 ? 0 : (connectionsPage - 1) * connectionsPageSize + 1;
+  const connTo = Math.min(connectionsTotal, connectionsPage * connectionsPageSize);
+  const connTotalPages = Math.max(1, Math.ceil(connectionsTotal / connectionsPageSize));
+
   const actFrom = activityTotal === 0 ? 0 : (activityPage - 1) * activityPageSize + 1;
   const actTo = Math.min(activityTotal, activityPage * activityPageSize);
   const actTotalPages = Math.max(1, Math.ceil(activityTotal / activityPageSize));
@@ -236,6 +268,9 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               {device.outdated ? (
                 <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
               ) : null}
+              {device.group_name ? (
+                <Badge tone="neutral">{device.group_name}</Badge>
+              ) : null}
             </div>
           </div>
         </div>
@@ -245,18 +280,12 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             <>
               <Button onClick={openEditDialog}>{t('common.edit')}</Button>
               {device.approval === 'PENDING' ? (
-                <Button
-                  variant="primary"
-                  onClick={() => setConfirmAction('approve')}
-                >
+                <Button variant="primary" onClick={() => setConfirmAction('approve')}>
                   {t('deviceDetail.approveBtn')}
                 </Button>
               ) : null}
               {device.approval === 'PENDING' || device.approval === 'APPROVED' ? (
-                <Button
-                  variant="danger"
-                  onClick={() => setConfirmAction('revoke')}
-                >
+                <Button variant="danger" onClick={() => setConfirmAction('revoke')}>
                   {t('deviceDetail.revokeBtn')}
                 </Button>
               ) : null}
@@ -285,6 +314,28 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
                 copyLabel={t('common.copy')}
                 copiedLabel={t('common.copied')}
               />
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs text-[var(--fg-muted)]">
+              {t('deviceDetail.field.group')}
+            </dt>
+            <dd className="mt-1 font-medium text-[var(--fg-primary)]">
+              {device.group_id && device.group_name ? (
+                <a
+                  href={`#/devices?group_id=${encodeURIComponent(device.group_id)}`}
+                  onClick={(ev) => {
+                    ev.preventDefault();
+                    navigate(`/devices?group_id=${encodeURIComponent(device.group_id!)}`);
+                  }}
+                  className="text-[var(--accent)] hover:underline"
+                >
+                  {device.group_name}
+                </a>
+              ) : (
+                t('common.noGroup')
+              )}
             </dd>
           </div>
 
@@ -371,7 +422,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             </dd>
           </div>
 
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-2 lg:col-span-4">
             <dt className="text-xs text-[var(--fg-muted)]">
               {t('deviceDetail.noteLabel')}
             </dt>
@@ -380,6 +431,112 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             </dd>
           </div>
         </dl>
+      </section>
+
+      {/* Connection History */}
+      <section className={PANEL_CLS} data-testid="device-connections-section" {...view}>
+        <div className="border-b border-[var(--border-subtle)] px-4 py-3">
+          <h2 className="text-sm font-semibold">{t('deviceDetail.connectionsTitle')}</h2>
+          <p className="text-xs text-[var(--fg-muted)]">
+            {t('deviceDetail.connectionsSubtitle')}
+          </p>
+        </div>
+        {connections.length === 0 ? (
+          <EmptyState title={t('deviceDetail.connectionsEmpty')} />
+        ) : isMobile ? (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {connections.map((c, idx) => (
+              <div key={`${c.started_at}-${idx}`} className="p-3.5 space-y-1.5 text-[13px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium tabular-nums text-[var(--fg-primary)]">
+                    {formatDurationSeconds(c.duration_seconds)}
+                  </span>
+                  {c.ended_at === null ? (
+                    <Badge tone="success">{t('deviceDetail.conn.active')}</Badge>
+                  ) : (
+                    <span className="text-xs text-[var(--fg-muted)] tabular-nums">
+                      {fmtDateTime(c.ended_at)}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--fg-muted)] tabular-nums">
+                  {t('deviceDetail.conn.startedAt')}: {fmtDateTime(c.started_at)}
+                </p>
+                <p className="text-xs text-[var(--fg-secondary)] font-mono">
+                  v{c.app_version} · {c.network ?? t('common.none')}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-w-full">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
+                <tr>
+                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
+                    {t('deviceDetail.conn.startedAt')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('deviceDetail.conn.endedAt')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('deviceDetail.conn.duration')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('deviceDetail.conn.appVersion')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('deviceDetail.conn.network')}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {connections.map((c, idx) => (
+                  <tr key={`${c.started_at}-${idx}`} className="hover:bg-[var(--bg-hover)]">
+                    <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-primary)]">
+                      {fmtDateTime(c.started_at)}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-muted)]">
+                      {c.ended_at === null ? (
+                        <Badge tone="success">{t('deviceDetail.conn.active')}</Badge>
+                      ) : (
+                        fmtDateTime(c.ended_at)
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap font-mono tabular-nums text-[var(--fg-secondary)]">
+                      {formatDurationSeconds(c.duration_seconds)}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[var(--fg-secondary)]">
+                      {c.app_version}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
+                      {c.network ?? t('common.none')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {connectionsTotal > connectionsPageSize ? (
+          <Pagination
+            page={connectionsPage}
+            pageSize={connectionsPageSize}
+            total={connectionsTotal}
+            summaryText={t('pagination.summary', {
+              from: connFrom,
+              to: connTo,
+              total: connectionsTotal,
+            })}
+            pageOfText={t('pagination.pageOf', {
+              page: connectionsPage,
+              totalPages: connTotalPages,
+            })}
+            prevLabel={t('pagination.prev')}
+            nextLabel={t('pagination.next')}
+            onPageChange={setConnectionsPage}
+          />
+        ) : null}
       </section>
 
       {/* Heartbeat History Charts */}
@@ -448,16 +605,6 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
                   </span>
                 </div>
                 <p className="font-mono text-[13px] text-[var(--fg-primary)]">{act.action}</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(act.details ?? {}).map(([k, v]) => (
-                    <span
-                      key={k}
-                      className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
-                    >
-                      {k}={String(v)}
-                    </span>
-                  ))}
-                </div>
               </div>
             ))}
           </div>
@@ -539,7 +686,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
         />
       </section>
 
-      {/* Edit Name / Note Dialog */}
+      {/* Edit Name / Group / Note Dialog */}
       <Dialog
         open={editOpen}
         title={t('deviceDetail.editTitle')}
@@ -574,6 +721,28 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               onChange={(e) => setEditName(e.target.value)}
               className={INPUT_CLS}
             />
+          </div>
+
+          <div>
+            <label
+              htmlFor="dev-edit-group"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('deviceDetail.groupLabel')}
+            </label>
+            <select
+              id="dev-edit-group"
+              value={editGroupId}
+              onChange={(e) => setEditGroupId(e.target.value)}
+              className={`${SELECT_CLS} w-full`}
+            >
+              <option value="">{t('common.noGroup')}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

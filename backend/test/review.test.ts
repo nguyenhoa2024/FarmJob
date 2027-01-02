@@ -144,7 +144,7 @@ test('002 indexes existing activity, follows retention and rolls back without lo
   const store = open(':memory:')
   try {
     store.migrate()
-    store.migrate(true)
+    store.migrate(true); store.migrate(true)
     store.run("insert into activity(actor_name,action) values('Anna','test')")
     store.migrate()
     store.run("insert into activity(actor_name,action) values('Bob','test')")
@@ -154,7 +154,7 @@ test('002 indexes existing activity, follows retention and rolls back without lo
     assert.equal(search(3).total, 2)
     store.run('delete from activity where id=2')
     assert.equal(search(1).total, 1)
-    store.migrate(true)
+    store.migrate(true); store.migrate(true)
     assert.equal(store.one("select name from sqlite_master where name='activity_search'"), undefined)
     assert.equal(store.one('select actor_name from activity')!.actor_name, 'Anna')
   } finally { store.db.close() }

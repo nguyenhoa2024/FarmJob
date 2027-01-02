@@ -259,6 +259,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const isDevRoute =
         route.path === '/devices' ||
         route.path.startsWith('/devices/') ||
+        route.path === '/device-groups' ||
         route.path === '/enrollment-codes';
       if (isDevRoute) {
         navigate('/overview', { replace: true });
@@ -512,6 +513,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         rawNext === '/devices' ||
         rawNext.startsWith('/devices?') ||
         rawNext.startsWith('/devices/') ||
+        rawNext === '/device-groups' ||
+        rawNext.startsWith('/device-groups?') ||
         rawNext === '/enrollment-codes' ||
         rawNext.startsWith('/enrollment-codes?');
       navigate(!devEnabled && targetIsDevice ? '/overview' : rawNext, {

@@ -6,9 +6,9 @@ Use a dedicated directory for built SPA assets. Only list actual proxy addresses
 Enable COOKIE_SECURE behind HTTPS.
 
 Run `node src/cli.ts migrate` then pipe one password line from a secure source to
-`node src/cli.ts create-admin [username]` (default admin). For an empty demo database,
+`node src/cli.ts create-admin [username]` (default admin). For a new demo file that does not yet exist,
 `node src/cli.ts seed-demo` also reads the admin password from stdin.
-The devices module defaults to off. Set `DEVICES_ENABLED=true` to enable pairing,
+The devices module defaults to on. Set `DEVICES_ENABLED=false` to disable pairing,
 device telemetry, offline detection and demo devices. The harness equivalent is
 `config.devicesEnabled`. Session responses expose the effective flag under
 `modules.devices`. Disabled device data stays in storage. Hourly dashboard buckets
@@ -51,11 +51,18 @@ Devices share 120 requests per minute across heartbeat and batch. Each user can 
 
 ## Storage and retention
 
-This unreleased revision changes migration 001 in place. Start with a fresh test database.
-The migration checksum guard rejects the previous 001. Preserve any existing database
-and use a separate path until a data migration is prepared.
+Migration 003 preserves databases with matching 001 and 002 checksums.
+Its rollback drops the metadata, connection periods and integration state.
+Back up the database first.
 
-Routes and the alert engine use named repository operations in src/store/sqlite.ts.
+Meta login is optional. Configure META_APP_ID, META_APP_SECRET, PUBLIC_URL
+(the public HTTPS origin), and INTEGRATION_KEY (32 random bytes encoded as
+base64). Keep the key separate from backups and preserve it for restores.
+META_GRAPH_VERSION defaults to v27.0. Register the redirect URI reported by
+GET /api/v1/integrations. Disable query string logging at the proxy on the
+callback path. The login requests only public_profile and pages_show_list.
+META_GRAPH_BASE_URL is reserved for loopback tests.
+
 Ordinary GETs do not acquire a write transaction. A session touch is conditional
 and occurs at most once per minute. CSV exports append their own audit entries.
 Password changes allow five attempts per user per minute. A stream is disconnected

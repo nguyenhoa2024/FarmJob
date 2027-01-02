@@ -214,4 +214,20 @@ describe('SseClient (fake clock)', () => {
     expect(count).toMatchObject({ requests: 1, unauthorized: 1 });
     client.stop();
   });
+
+  it('batches and deduplicates data.changed kinds and ignores unknown kinds', async () => {
+    const stream = new FakeStream();
+    const { clock, batches, client } = setup(() => stream.response);
+    client.start();
+    await settle();
+
+    stream.send('event: data.changed\ndata: {"kinds":["accounts","unknown_kind"]}\n\n');
+    stream.send('event: data.changed\ndata: {"kinds":["accounts","pages","sync"]}\n\n');
+    await settle();
+    expect(batches).toHaveLength(0);
+    clock.advanceBy(150);
+    expect(batches).toHaveLength(1);
+    expect(Array.from(batches[0]!.dataChanges).sort()).toEqual(['accounts', 'pages', 'sync']);
+    client.stop();
+  });
 });

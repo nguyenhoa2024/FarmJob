@@ -1,19 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { hasDataChange, useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
-import { canExportDevices, canSeeDeviceIp } from '../lib/permissions.ts';
+import {
+  canExportDevices,
+  canManageEnrollmentCodes,
+  canModifyDevice,
+  canSeeDeviceIp,
+} from '../lib/permissions.ts';
 import { buildRoute } from '../lib/router.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import { formatBattery, formatDiskMb } from '../lib/version.ts';
+import { shortenId } from '../lib/importUtils.ts';
 import type {
   Approval,
   Device,
   DeviceSortField,
   DeviceStatus,
+  Group,
   SortOrder,
 } from '../types/api.ts';
 import type { TranslationKey } from '../i18n/index.ts';
+import { Dialog } from '../components/Dialog.tsx';
+import { FilterChips, type FilterChip } from '../components/FilterChips.tsx';
 import {
   Badge,
   Button,
@@ -21,6 +30,7 @@ import {
   EmptyState,
   ErrorState,
   INPUT_CLS,
+  InlineCopyButton,
   PANEL_CLS,
   Pagination,
   SELECT_CLS,
@@ -29,20 +39,25 @@ import {
 import {
   IconColumns,
   IconDownload,
+  IconEdit,
+  IconKey,
   IconRefresh,
   IconSearch,
 } from '../components/icons.tsx';
 
 type OptionalColumnKey =
-  | 'status'
-  | 'approval'
+  | 'deviceId'
   | 'model'
+  | 'ios'
   | 'appVersion'
+  | 'group'
+  | 'status'
+  | 'lastSeen'
+  | 'note'
   | 'battery'
   | 'disk'
   | 'network'
   | 'lastIp'
-  | 'lastSeen'
   | 'installId';
 
 const ALL_OPTIONAL_COLUMNS: Array<{
@@ -50,15 +65,18 @@ const ALL_OPTIONAL_COLUMNS: Array<{
   labelKey: TranslationKey;
   defaultVisible: boolean;
 }> = [
-  { key: 'status', labelKey: 'devices.col.status', defaultVisible: true },
-  { key: 'approval', labelKey: 'devices.col.approval', defaultVisible: true },
+  { key: 'deviceId', labelKey: 'devices.col.deviceId', defaultVisible: true },
   { key: 'model', labelKey: 'devices.col.model', defaultVisible: true },
+  { key: 'ios', labelKey: 'devices.col.ios', defaultVisible: true },
   { key: 'appVersion', labelKey: 'devices.col.appVersion', defaultVisible: true },
-  { key: 'battery', labelKey: 'devices.col.battery', defaultVisible: true },
-  { key: 'disk', labelKey: 'devices.col.disk', defaultVisible: true },
+  { key: 'group', labelKey: 'devices.col.group', defaultVisible: true },
+  { key: 'status', labelKey: 'devices.col.status', defaultVisible: true },
+  { key: 'lastSeen', labelKey: 'devices.col.lastSeen', defaultVisible: true },
+  { key: 'note', labelKey: 'devices.col.note', defaultVisible: true },
+  { key: 'battery', labelKey: 'devices.col.battery', defaultVisible: false },
+  { key: 'disk', labelKey: 'devices.col.disk', defaultVisible: false },
   { key: 'network', labelKey: 'devices.col.network', defaultVisible: false },
   { key: 'lastIp', labelKey: 'devices.col.lastIp', defaultVisible: false },
-  { key: 'lastSeen', labelKey: 'devices.col.lastSeen', defaultVisible: true },
   { key: 'installId', labelKey: 'devices.col.installId', defaultVisible: false },
 ];
 
@@ -69,7 +87,7 @@ const DEFAULT_VISIBLE_SET = new Set<OptionalColumnKey>(
 function loadVisibleColumns(): Set<OptionalColumnKey> {
   if (typeof window === 'undefined') return new Set(DEFAULT_VISIBLE_SET);
   try {
-    const raw = window.localStorage.getItem('fj_device_cols');
+    const raw = window.localStorage.getItem('fj_device_cols_v2');
     if (!raw) return new Set(DEFAULT_VISIBLE_SET);
     const parsed = JSON.parse(raw) as unknown;
     if (Array.isArray(parsed)) {
@@ -89,7 +107,7 @@ function loadVisibleColumns(): Set<OptionalColumnKey> {
 function saveVisibleColumns(cols: Set<OptionalColumnKey>): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem('fj_device_cols', JSON.stringify(Array.from(cols)));
+    window.localStorage.setItem('fj_device_cols_v2', JSON.stringify(Array.from(cols)));
   } catch {
     // Ignore storage errors
   }
@@ -101,6 +119,8 @@ const VALID_SORTS = new Set<DeviceSortField>([
   'created_at',
   'app_version',
   'battery_level',
+  'os_version',
+  'model',
 ]);
 
 export function DevicesScreen() {
@@ -117,6 +137,11 @@ export function DevicesScreen() {
   } = useApp();
 
   const isMobile = useIsMobileLayout();
+  const role = session?.user.role;
+  const allowModify = canModifyDevice(role);
+  const allowExport = canExportDevices(role);
+  const allowEnroll = canManageEnrollmentCodes(role);
+  const showIpValues = canSeeDeviceIp(role);
 
   // Parse active filters strictly from URL
   const qParam = route.query.get('q') ?? '';
@@ -128,6 +153,7 @@ export function DevicesScreen() {
   const statusRaw = route.query.get('status') ?? '';
   const statusParam: DeviceStatus | '' =
     statusRaw === 'ONLINE' || statusRaw === 'OFFLINE' ? statusRaw : '';
+  const groupParam = route.query.get('group_id') ?? '';
   const outdatedRaw = route.query.get('outdated') ?? '';
   const outdatedParam: boolean | '' =
     outdatedRaw === 'true' ? true : outdatedRaw === 'false' ? false : '';
@@ -148,7 +174,22 @@ export function DevicesScreen() {
 
   const [items, setItems] = useState<Device[]>([]);
   const [total, setTotal] = useState(0);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [exporting, setExporting] = useState(false);
+
+  // Persistent selection across pages
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkGroupId, setBulkGroupId] = useState<string>('');
+  const [bulkConfirm, setBulkConfirm] = useState<'approve' | 'revoke' | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Inline edit name/note/group dialog
+  const [editTarget, setEditTarget] = useState<Device | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editGroupId, setEditGroupId] = useState<string>('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editErr, setEditErr] = useState<unknown>(null);
 
   const [visibleCols, setVisibleCols] = useState<Set<OptionalColumnKey>>(() =>
     loadVisibleColumns(),
@@ -162,6 +203,7 @@ export function DevicesScreen() {
         q: string;
         approval: Approval | '';
         status: DeviceStatus | '';
+        group_id: string;
         outdated: boolean | '';
         sort: DeviceSortField;
         order: SortOrder;
@@ -174,6 +216,7 @@ export function DevicesScreen() {
       const nextApproval =
         overrides.approval !== undefined ? overrides.approval : approvalParam;
       const nextStatus = overrides.status !== undefined ? overrides.status : statusParam;
+      const nextGroup = overrides.group_id !== undefined ? overrides.group_id : groupParam;
       const nextOutdated =
         overrides.outdated !== undefined ? overrides.outdated : outdatedParam;
       const nextSort = overrides.sort !== undefined ? overrides.sort : sortParam;
@@ -186,6 +229,7 @@ export function DevicesScreen() {
         q: nextQ || undefined,
         approval: nextApproval || undefined,
         status: nextStatus || undefined,
+        group_id: nextGroup || undefined,
         outdated: nextOutdated === '' ? undefined : nextOutdated,
         sort: nextSort !== 'created_at' ? nextSort : undefined,
         order: nextOrder !== 'desc' ? nextOrder : undefined,
@@ -198,6 +242,7 @@ export function DevicesScreen() {
       qParam,
       approvalParam,
       statusParam,
+      groupParam,
       outdatedParam,
       sortParam,
       orderParam,
@@ -220,37 +265,55 @@ export function DevicesScreen() {
 
   const fetchPage = useCallback(
     (signal: AbortSignal) =>
-      apiClient.getDevices(
-        {
-          q: qParam || undefined,
-          approval: approvalParam || undefined,
-          status: statusParam || undefined,
-          outdated: outdatedParam,
-          sort: sortParam,
-          order: orderParam,
-          page: pageParam,
-          page_size: pageSizeParam,
-        },
-        signal,
-      ),
-    [qParam, approvalParam, statusParam, outdatedParam, sortParam, orderParam, pageParam, pageSizeParam],
+      Promise.all([
+        apiClient.getDevices(
+          {
+            q: qParam || undefined,
+            approval: approvalParam || undefined,
+            status: statusParam || undefined,
+            group_id: groupParam || undefined,
+            outdated: outdatedParam,
+            sort: sortParam,
+            order: orderParam,
+            page: pageParam,
+            page_size: pageSizeParam,
+          },
+          signal,
+        ),
+        apiClient.getGroups('device', signal),
+      ]),
+    [
+      qParam,
+      approvalParam,
+      statusParam,
+      groupParam,
+      outdatedParam,
+      sortParam,
+      orderParam,
+      pageParam,
+      pageSizeParam,
+    ],
   );
+
   const { loading, loadErr, reload, ready, view } = useLiveLoad(
     devicesEnabled,
     fetchPage,
-    (res) => {
+    ([res, grpRes]) => {
       setItems(res.items);
       setTotal(res.total);
+      setGroups(grpRes.items);
     },
     (patch) => {
-      if (patch.devices.size === 0) return null;
-      // rows on screen change at once; the reload corrects membership, order and total
-      setItems((prev) =>
-        prev.some((row) => patch.devices.has(row.id))
-          ? prev.map((row) => patch.devices.get(row.id) ?? row)
-          : prev,
-      );
-      return 1000;
+      if (patch.devices.size > 0) {
+        setItems((prev) =>
+          prev.some((row) => patch.devices.has(row.id))
+            ? prev.map((row) => patch.devices.get(row.id) ?? row)
+            : prev,
+        );
+        return 600;
+      }
+      if (hasDataChange(patch, ['devices', 'groups'])) return 300;
+      return null;
     },
   );
 
@@ -272,6 +335,12 @@ export function DevicesScreen() {
     };
   }, [colsOpen]);
 
+  const groupNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const g of groups) m.set(g.id, g.name);
+    return m;
+  }, [groups]);
+
   if (!devicesEnabled) {
     return null;
   }
@@ -292,18 +361,58 @@ export function DevicesScreen() {
     saveVisibleColumns(defaults);
   };
 
-  const handleExport = async () => {
+  const pageIds = items.map((d) => d.id);
+  const allOnPageSelected =
+    pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const someOnPageSelected =
+    pageIds.some((id) => selectedIds.has(id)) && !allOnPageSelected;
+
+  const toggleSelectAllPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleExport = async (onlySelected = false) => {
     setExporting(true);
     try {
-      const { csvText, filename } = await apiClient.exportDevicesCsv({
-        q: qParam || undefined,
-        approval: approvalParam || undefined,
-        status: statusParam || undefined,
-        outdated: outdatedParam,
-        sort: sortParam,
-        order: orderParam,
-      });
-      triggerCsvDownload(csvText, filename);
+      if (onlySelected) {
+        const ids = Array.from(selectedIds);
+        if (ids.length > 100) {
+          pushToast({ kind: 'warning', message: t('common.exportLimitHint') });
+          return;
+        }
+        const { csvText, filename } = await apiClient.exportDevicesCsv({
+          ids: ids.join(','),
+        });
+        triggerCsvDownload(csvText, filename);
+      } else {
+        const { csvText, filename } = await apiClient.exportDevicesCsv({
+          q: qParam || undefined,
+          approval: approvalParam || undefined,
+          status: statusParam || undefined,
+          group_id: groupParam || undefined,
+          outdated: outdatedParam,
+          sort: sortParam,
+          order: orderParam,
+        });
+        triggerCsvDownload(csvText, filename);
+      }
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -315,18 +424,140 @@ export function DevicesScreen() {
     }
   };
 
-  const role = session?.user.role;
-  const allowExport = canExportDevices(role);
-  const showIpValues = canSeeDeviceIp(role);
+  const handleBulkSetGroup = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiClient.bulkDevices({
+        ids: Array.from(selectedIds),
+        action: 'set_group',
+        group_id: bulkGroupId === '' ? null : bulkGroupId,
+      });
+      pushToast({
+        kind: 'success',
+        message: t('common.bulkResult', { changed: res.changed, skipped: res.skipped }),
+      });
+      setSelectedIds(new Set());
+      reload(true);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
-  const activeFilterCount = [
-    qParam,
-    approvalParam,
-    statusParam,
-    outdatedParam === '' ? '' : String(outdatedParam),
-    sortParam !== 'created_at' ? sortParam : '',
-    orderParam !== 'desc' ? orderParam : '',
-  ].filter(Boolean).length;
+  const handleBulkApproveOrRevoke = async () => {
+    if (!bulkConfirm || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiClient.bulkDevices({
+        ids: Array.from(selectedIds),
+        action: bulkConfirm,
+      });
+      pushToast({
+        kind: 'success',
+        message: t('common.bulkResult', { changed: res.changed, skipped: res.skipped }),
+      });
+      setBulkConfirm(null);
+      setSelectedIds(new Set());
+      reload(true);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+      setBulkConfirm(null);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const openInlineEdit = (dev: Device) => {
+    setEditTarget(dev);
+    setEditName(dev.name);
+    setEditNote(dev.note);
+    setEditGroupId(dev.group_id ?? '');
+    setEditErr(null);
+  };
+
+  const handleSaveInlineEdit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!editTarget) return;
+    setEditSaving(true);
+    setEditErr(null);
+    try {
+      const updated = await apiClient.patchDevice(editTarget.id, {
+        name: editName.trim(),
+        note: editNote,
+        group_id: editGroupId === '' ? null : editGroupId,
+      });
+      setItems((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      setEditTarget(null);
+      pushToast({ kind: 'success', message: t('deviceDetail.savedToast') });
+    } catch (err) {
+      setEditErr(err);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const filterChips: FilterChip[] = [];
+  if (qParam) {
+    filterChips.push({
+      key: 'q',
+      label: t('common.filters'),
+      value: qParam,
+      onRemove: () => {
+        setSearchInput('');
+        updateUrlParams({ q: '', page: 1 });
+      },
+    });
+  }
+  if (statusParam) {
+    filterChips.push({
+      key: 'status',
+      label: t('devices.filterStatus'),
+      value: t(`status.${statusParam}`),
+      onRemove: () => updateUrlParams({ status: '', page: 1 }),
+    });
+  }
+  if (approvalParam) {
+    filterChips.push({
+      key: 'approval',
+      label: t('devices.filterApproval'),
+      value: t(`approval.${approvalParam}`),
+      onRemove: () => updateUrlParams({ approval: '', page: 1 }),
+    });
+  }
+  if (groupParam) {
+    filterChips.push({
+      key: 'group_id',
+      label: t('devices.filterGroup'),
+      value:
+        groupParam === 'none'
+          ? t('common.noGroup')
+          : groupNameMap.get(groupParam) ?? groupParam,
+      onRemove: () => updateUrlParams({ group_id: '', page: 1 }),
+    });
+  }
+  if (outdatedParam !== '') {
+    filterChips.push({
+      key: 'outdated',
+      label: t('devices.filterOutdated'),
+      value: outdatedParam ? t('devices.outdatedOnly') : t('devices.upToDateOnly'),
+      onRemove: () => updateUrlParams({ outdated: '', page: 1 }),
+    });
+  }
+
+  const activeFilterCount =
+    filterChips.length +
+    (sortParam !== 'created_at' ? 1 : 0) +
+    (orderParam !== 'desc' ? 1 : 0);
 
   const resetAllFilters = () => {
     setSearchInput('');
@@ -347,7 +578,17 @@ export function DevicesScreen() {
           <p className="text-[13px] text-[var(--fg-muted)]">{t('devices.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Column visibility menu (desktop table) */}
+          {allowEnroll ? (
+            <Button
+              variant="primary"
+              onClick={() => navigate('/enrollment-codes')}
+              data-testid="open-enrollment-codes-btn"
+            >
+              <IconKey width={14} height={14} />
+              <span>{t('devices.enrollmentCodesBtn')}</span>
+            </Button>
+          ) : null}
+
           {!isMobile ? (
             <div ref={colsMenuRef} className="relative">
               <Button
@@ -375,7 +616,7 @@ export function DevicesScreen() {
                       {t('devices.resetColumns')}
                     </button>
                   </div>
-                  <div className="space-y-0.5 max-h-68 overflow-y-auto">
+                  <div className="space-y-0.5 max-h-72 overflow-y-auto">
                     {ALL_OPTIONAL_COLUMNS.map((col) => {
                       const checked = visibleCols.has(col.key);
                       return (
@@ -400,7 +641,7 @@ export function DevicesScreen() {
           ) : null}
 
           {allowExport ? (
-            <Button disabled={exporting} onClick={() => void handleExport()}>
+            <Button disabled={exporting} onClick={() => void handleExport(false)}>
               <IconDownload width={14} height={14} />
               <span>{exporting ? t('common.exporting') : t('common.exportCsv')}</span>
             </Button>
@@ -412,7 +653,7 @@ export function DevicesScreen() {
         </div>
       </div>
 
-      {/* Collapsible Filters Toolbar (natural select widths — never clips at 1366 or 375) */}
+      {/* Filters Toolbar */}
       <CollapsibleFilterBar
         activeCount={activeFilterCount}
         toggleLabel={t('common.filters')}
@@ -420,7 +661,7 @@ export function DevicesScreen() {
         onReset={resetAllFilters}
       >
         <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center">
-          <div className="relative md:min-w-44 md:flex-1">
+          <div className="relative md:min-w-48 md:flex-1">
             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[var(--fg-muted)]">
               <IconSearch width={15} height={15} />
             </span>
@@ -473,6 +714,25 @@ export function DevicesScreen() {
           </select>
 
           <select
+            aria-label={t('devices.filterGroup')}
+            value={groupParam}
+            onChange={(e) =>
+              updateUrlParams({ group_id: e.target.value, page: 1 })
+            }
+            className={`${SELECT_CLS} w-full md:w-auto`}
+          >
+            <option value="">
+              {t('devices.filterGroup')}: {t('common.all')}
+            </option>
+            <option value="none">{t('common.noGroup')}</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label={t('devices.filterOutdated')}
             value={outdatedParam === '' ? '' : String(outdatedParam)}
             onChange={(e) => {
@@ -511,6 +771,12 @@ export function DevicesScreen() {
             <option value="name">
               {t('devices.sortBy')}: {t('devices.sort.name')}
             </option>
+            <option value="model">
+              {t('devices.sortBy')}: {t('devices.sort.model')}
+            </option>
+            <option value="os_version">
+              {t('devices.sortBy')}: {t('devices.sort.os_version')}
+            </option>
             <option value="app_version">
               {t('devices.sortBy')}: {t('devices.sort.app_version')}
             </option>
@@ -536,6 +802,78 @@ export function DevicesScreen() {
         </div>
       </CollapsibleFilterBar>
 
+      <FilterChips
+        chips={filterChips}
+        resetLabel={t('common.resetFilters')}
+        removeAriaFormatter={(label) => t('common.removeFilter', { label })}
+        onResetAll={resetAllFilters}
+      />
+
+      {/* Bulk Action Bar (operator+) */}
+      {allowModify && selectedIds.size > 0 ? (
+        <div
+          data-testid="devices-bulk-bar"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] font-semibold text-[var(--fg-primary)] tabular-nums">
+              {t('common.selectedCount', { count: selectedIds.size })}
+            </span>
+            <Button compact variant="ghost" onClick={() => setSelectedIds(new Set())}>
+              {t('common.clearSelection')}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label={t('devices.bulk.setGroup')}
+              value={bulkGroupId}
+              onChange={(e) => setBulkGroupId(e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="">{t('common.noGroup')}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              compact
+              disabled={bulkBusy}
+              onClick={() => void handleBulkSetGroup()}
+            >
+              {t('devices.bulk.applyGroup')}
+            </Button>
+            <Button
+              compact
+              variant="primary"
+              disabled={bulkBusy}
+              onClick={() => setBulkConfirm('approve')}
+            >
+              {t('devices.bulk.approve')}
+            </Button>
+            <Button
+              compact
+              variant="danger"
+              disabled={bulkBusy}
+              onClick={() => setBulkConfirm('revoke')}
+            >
+              {t('devices.bulk.revoke')}
+            </Button>
+            {allowExport ? (
+              <Button
+                compact
+                disabled={exporting || bulkBusy}
+                onClick={() => void handleExport(true)}
+              >
+                <IconDownload width={13} height={13} />
+                <span>{t('common.exportSelected')}</span>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {/* Error State */}
       {loadErr ? (
         <ErrorState
@@ -550,15 +888,18 @@ export function DevicesScreen() {
       {/* Data Panel */}
       <div className={PANEL_CLS} {...view}>
         {loading && items.length === 0 ? (
-          <TableSkeleton rows={6} cols={isMobile ? 2 : 6} />
+          <TableSkeleton rows={6} cols={isMobile ? 2 : 7} />
         ) : items.length === 0 ? (
           <EmptyState
             title={t('devices.emptyTitle')}
             description={t('devices.emptyDesc')}
             action={
               activeFilterCount > 0 ? (
-                <Button onClick={resetAllFilters}>
-                  {t('common.resetFilters')}
+                <Button onClick={resetAllFilters}>{t('common.resetFilters')}</Button>
+              ) : allowEnroll ? (
+                <Button variant="primary" onClick={() => navigate('/enrollment-codes')}>
+                  <IconKey width={14} height={14} />
+                  <span>{t('devices.enrollmentCodesBtn')}</span>
                 </Button>
               ) : undefined
             }
@@ -566,37 +907,78 @@ export function DevicesScreen() {
         ) : isMobile ? (
           /* Mobile List of Rows (< 768px) */
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="devices-mobile-list">
-            {items.map((dev) => {
+            {items.map((dev, idx) => {
+              const stt = (pageParam - 1) * pageSizeParam + idx + 1;
               let approvalTone: 'success' | 'warning' | 'danger' = 'success';
               if (dev.approval === 'PENDING') approvalTone = 'warning';
               else if (dev.approval === 'REVOKED') approvalTone = 'danger';
+              const checked = selectedIds.has(dev.id);
 
               return (
                 <div
                   key={dev.id}
                   data-device-row={dev.id}
-                  className="p-3.5 space-y-2 hover:bg-[var(--bg-hover)]"
+                  className={`p-3.5 space-y-2 hover:bg-[var(--bg-hover)] ${
+                    checked ? 'bg-[var(--accent-soft)]' : ''
+                  }`}
                 >
-                  <div className="space-y-1.5">
-                    <a
-                      href={`#/devices/${encodeURIComponent(dev.id)}`}
-                      onClick={(ev) => {
-                        ev.preventDefault();
-                        navigate(`/devices/${encodeURIComponent(dev.id)}`);
-                      }}
-                      className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--accent)] hover:underline break-words"
-                    >
-                      {dev.name}
-                    </a>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
-                        {t(`status.${dev.status}`)}
-                      </Badge>
-                      <Badge tone={approvalTone}>{t(`approval.${dev.approval}`)}</Badge>
-                      {dev.outdated ? (
-                        <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {allowModify ? (
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={t('common.selectRow', { name: dev.name })}
+                          onChange={() => toggleSelectRow(dev.id)}
+                          className="h-5 w-5 accent-[var(--accent)] shrink-0"
+                        />
                       ) : null}
+                      <span className="font-mono text-xs text-[var(--fg-muted)] tabular-nums">
+                        #{stt}
+                      </span>
+                      <a
+                        href={`#/devices/${encodeURIComponent(dev.id)}`}
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          navigate(`/devices/${encodeURIComponent(dev.id)}`);
+                        }}
+                        className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--accent)] hover:underline break-words"
+                      >
+                        {dev.name}
+                      </a>
                     </div>
+                    {allowModify ? (
+                      <Button
+                        compact
+                        variant="ghost"
+                        aria-label={`${t('common.edit')} ${dev.name}`}
+                        onClick={() => openInlineEdit(dev)}
+                      >
+                        <IconEdit width={14} height={14} />
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
+                      {t(`status.${dev.status}`)}
+                    </Badge>
+                    <Badge tone={approvalTone}>{t(`approval.${dev.approval}`)}</Badge>
+                    {dev.outdated ? (
+                      <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
+                    ) : null}
+                    {dev.group_name ? (
+                      <Badge tone="neutral">{dev.group_name}</Badge>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)] font-mono">
+                    <span title={dev.install_id}>{shortenId(dev.install_id)}</span>
+                    <InlineCopyButton
+                      value={dev.install_id}
+                      copyLabel={t('common.copy')}
+                      copiedLabel={t('common.copied')}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--fg-secondary)]">
@@ -607,6 +989,10 @@ export function DevicesScreen() {
                       v{dev.app_version} ({dev.app_build})
                     </span>
                   </div>
+
+                  {dev.note ? (
+                    <p className="text-xs text-[var(--fg-muted)] break-words">{dev.note}</p>
+                  ) : null}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)] tabular-nums">
                     <span>
@@ -620,22 +1006,34 @@ export function DevicesScreen() {
             })}
           </div>
         ) : (
-          /* Desktop Dense 13px Table (>= 768px) */
+          /* Desktop Dense Table (>= 768px) */
           <div className="overflow-x-auto max-w-full">
             <table className="w-full text-left text-[13px]">
               <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                 <tr>
-                  <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
-                    {t('devices.col.name')}
-                  </th>
-                  {visibleCols.has('status') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.status')}
+                  {allowModify ? (
+                    <th className="w-10 px-3 py-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={t('common.selectAllPage')}
+                        checked={allOnPageSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someOnPageSelected;
+                        }}
+                        onChange={toggleSelectAllPage}
+                        className="accent-[var(--accent)]"
+                      />
                     </th>
                   ) : null}
-                  {visibleCols.has('approval') ? (
+                  <th className="w-12 px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('common.stt')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('devices.col.name')}
+                  </th>
+                  {visibleCols.has('deviceId') ? (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.approval')}
+                      {t('devices.col.deviceId')}
                     </th>
                   ) : null}
                   {visibleCols.has('model') ? (
@@ -643,9 +1041,34 @@ export function DevicesScreen() {
                       {t('devices.col.model')}
                     </th>
                   ) : null}
+                  {visibleCols.has('ios') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.ios')}
+                    </th>
+                  ) : null}
                   {visibleCols.has('appVersion') ? (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                       {t('devices.col.appVersion')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('group') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.group')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('status') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.status')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('lastSeen') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.lastSeen')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('note') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.note')}
                     </th>
                   ) : null}
                   {visibleCols.has('battery') ? (
@@ -668,31 +1091,51 @@ export function DevicesScreen() {
                       {t('devices.col.lastIp')}
                     </th>
                   ) : null}
-                  {visibleCols.has('lastSeen') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.lastSeen')}
-                    </th>
-                  ) : null}
                   {visibleCols.has('installId') ? (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                       {t('devices.col.installId')}
                     </th>
                   ) : null}
+                  {allowModify ? (
+                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                      {t('common.actions')}
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((dev) => {
+                {items.map((dev, idx) => {
+                  const stt = (pageParam - 1) * pageSizeParam + idx + 1;
                   let approvalTone: 'success' | 'warning' | 'danger' = 'success';
                   if (dev.approval === 'PENDING') approvalTone = 'warning';
                   else if (dev.approval === 'REVOKED') approvalTone = 'danger';
+                  const checked = selectedIds.has(dev.id);
 
                   return (
                     <tr
                       key={dev.id}
                       data-device-row={dev.id}
-                      className="hover:bg-[var(--bg-hover)]"
+                      className={`hover:bg-[var(--bg-hover)] ${
+                        checked ? 'bg-[var(--accent-soft)]' : ''
+                      }`}
                     >
-                      <td className="px-4 py-2.5 max-w-xs">
+                      {allowModify ? (
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            aria-label={t('common.selectRow', { name: dev.name })}
+                            onChange={() => toggleSelectRow(dev.id)}
+                            className="accent-[var(--accent)]"
+                          />
+                        </td>
+                      ) : null}
+
+                      <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-[var(--fg-muted)]">
+                        {stt}
+                      </td>
+
+                      <td className="px-3 py-2.5 max-w-56">
                         <a
                           href={`#/devices/${encodeURIComponent(dev.id)}`}
                           onClick={(ev) => {
@@ -700,39 +1143,39 @@ export function DevicesScreen() {
                             navigate(`/devices/${encodeURIComponent(dev.id)}`);
                           }}
                           title={dev.name}
-                          className="inline-flex min-h-10 lg:min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
+                          className="inline-flex min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
                         >
                           <span className="truncate">{dev.name}</span>
                         </a>
-                        {dev.note ? (
-                          <p className="max-w-56 truncate text-xs text-[var(--fg-muted)]">
-                            {dev.note}
-                          </p>
-                        ) : null}
                       </td>
 
-                      {visibleCols.has('status') ? (
+                      {visibleCols.has('deviceId') ? (
                         <td className="px-3 py-2.5 whitespace-nowrap">
-                          <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
-                            {t(`status.${dev.status}`)}
-                          </Badge>
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('approval') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <Badge tone={approvalTone}>
-                            {t(`approval.${dev.approval}`)}
-                          </Badge>
+                          <div className="inline-flex items-center gap-1">
+                            <span
+                              className="font-mono text-xs text-[var(--fg-secondary)]"
+                              title={dev.install_id}
+                            >
+                              {shortenId(dev.install_id)}
+                            </span>
+                            <InlineCopyButton
+                              value={dev.install_id}
+                              copyLabel={t('common.copy')}
+                              copiedLabel={t('common.copied')}
+                            />
+                          </div>
                         </td>
                       ) : null}
 
                       {visibleCols.has('model') ? (
                         <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
-                          <span>{dev.model}</span>
-                          <span className="ml-1.5 font-mono text-xs text-[var(--fg-muted)]">
-                            iOS {dev.os_version}
-                          </span>
+                          {dev.model}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('ios') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-secondary)]">
+                          {dev.os_version}
                         </td>
                       ) : null}
 
@@ -749,6 +1192,49 @@ export function DevicesScreen() {
                               {t('device.outdatedBadge')}
                             </Badge>
                           ) : null}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('group') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
+                          {dev.group_name ? (
+                            <Badge tone="neutral">{dev.group_name}</Badge>
+                          ) : (
+                            <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
+                          )}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('status') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
+                              {t(`status.${dev.status}`)}
+                            </Badge>
+                            {dev.approval !== 'APPROVED' ? (
+                              <Badge tone={approvalTone}>
+                                {t(`approval.${dev.approval}`)}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('lastSeen') ? (
+                        <td
+                          className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-muted)] tabular-nums"
+                          title={fmtDateTime(dev.last_seen_at)}
+                        >
+                          {fmtRelative(dev.last_seen_at)}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('note') ? (
+                        <td
+                          className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
+                          title={dev.note || undefined}
+                        >
+                          {dev.note || t('common.none')}
                         </td>
                       ) : null}
 
@@ -778,18 +1264,23 @@ export function DevicesScreen() {
                         </td>
                       ) : null}
 
-                      {visibleCols.has('lastSeen') ? (
-                        <td
-                          className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-muted)] tabular-nums"
-                          title={fmtDateTime(dev.last_seen_at)}
-                        >
-                          {fmtRelative(dev.last_seen_at)}
-                        </td>
-                      ) : null}
-
                       {visibleCols.has('installId') ? (
                         <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-muted)]">
                           {dev.install_id}
+                        </td>
+                      ) : null}
+
+                      {allowModify ? (
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <Button
+                            compact
+                            variant="ghost"
+                            aria-label={`${t('common.edit')} ${dev.name}`}
+                            onClick={() => openInlineEdit(dev)}
+                          >
+                            <IconEdit width={13} height={13} />
+                            <span>{t('common.edit')}</span>
+                          </Button>
                         </td>
                       ) : null}
                     </tr>
@@ -814,11 +1305,130 @@ export function DevicesScreen() {
           nextLabel={t('pagination.next')}
           perPageFormatter={(sz) => t('pagination.perPage', { size: sz })}
           onPageChange={(nextPage) => updateUrlParams({ page: nextPage })}
-          onPageSizeChange={(nextSize) =>
-            updateUrlParams({ page_size: nextSize, page: 1 })
-          }
+          onPageSizeChange={(nextSize) => updateUrlParams({ page_size: nextSize, page: 1 })}
         />
       </div>
+
+      {/* Inline Rename / Group / Note Dialog */}
+      <Dialog
+        open={editTarget !== null}
+        title={t('deviceDetail.editTitle')}
+        closeLabel={t('common.close')}
+        busy={editSaving}
+        onClose={() => setEditTarget(null)}
+      >
+        <form onSubmit={(e) => void handleSaveInlineEdit(e)} className="space-y-3">
+          {editErr ? (
+            <div
+              role="alert"
+              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
+            >
+              {tError(editErr)}
+            </div>
+          ) : null}
+
+          <div>
+            <label
+              htmlFor="inline-dev-name"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('deviceDetail.nameLabel')}
+            </label>
+            <input
+              id="inline-dev-name"
+              type="text"
+              required
+              minLength={1}
+              maxLength={80}
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="inline-dev-group"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('deviceDetail.groupLabel')}
+            </label>
+            <select
+              id="inline-dev-group"
+              value={editGroupId}
+              onChange={(e) => setEditGroupId(e.target.value)}
+              className={`${SELECT_CLS} w-full`}
+            >
+              <option value="">{t('common.noGroup')}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="inline-dev-note"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('deviceDetail.noteLabel')}
+            </label>
+            <textarea
+              id="inline-dev-note"
+              rows={3}
+              maxLength={500}
+              placeholder={t('deviceDetail.notePlaceholder')}
+              value={editNote}
+              onChange={(e) => setEditNote(e.target.value)}
+              className={`${INPUT_CLS} py-2`}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button disabled={editSaving} onClick={() => setEditTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={editSaving}>
+              {editSaving ? t('common.saving') : t('common.save')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Bulk Approve / Revoke Confirm Dialog */}
+      <Dialog
+        open={bulkConfirm !== null}
+        title={
+          bulkConfirm === 'approve'
+            ? t('devices.bulk.approveTitle', { count: selectedIds.size })
+            : t('devices.bulk.revokeTitle', { count: selectedIds.size })
+        }
+        description={
+          bulkConfirm === 'approve'
+            ? t('devices.bulk.approveDesc')
+            : t('devices.bulk.revokeDesc')
+        }
+        closeLabel={t('common.close')}
+        busy={bulkBusy}
+        onClose={() => setBulkConfirm(null)}
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <Button disabled={bulkBusy} onClick={() => setBulkConfirm(null)}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            variant={bulkConfirm === 'revoke' ? 'danger' : 'primary'}
+            disabled={bulkBusy}
+            onClick={() => void handleBulkApproveOrRevoke()}
+          >
+            {bulkConfirm === 'approve'
+              ? t('devices.bulk.approve')
+              : t('devices.bulk.revoke')}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -2,7 +2,11 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type {
+  AccessStatus,
+  Account,
+  AccountSortField,
   Activity,
+  ActivityCategory,
   ActorType,
   AiTask,
   Alert,
@@ -10,19 +14,39 @@ import type {
   AlertType,
   AppEnvironment,
   Approval,
+  Change,
+  ChangeEntry,
+  Connection,
+  DataChange,
+  DataKind,
   Device,
   DeviceSortField,
   DeviceStatus,
+  DuplicatePolicy,
   EnrollmentCode,
   EnrollmentCodeCreated,
+  Group,
+  GroupKind,
   Heartbeat,
+  ImportFormat,
+  ImportResult,
+  Integration,
+  ManagedPage,
+  ManagedPageSortField,
   MetricRange,
   MetricSample,
   Overview,
+  Permission,
   Role,
+  RowError,
+  RunState,
   Session,
   Settings,
   SortOrder,
+  Source,
+  Stats,
+  SyncRun,
+  SyncStatus,
   User,
 } from '../src/types/api.ts';
 import { compareDotVersions, isVersionOutdated } from '../src/lib/version.ts';
@@ -52,13 +76,75 @@ export interface MockServerInstance {
   reset: () => void;
   setAiAvailable: (available: boolean) => void;
   setEnvironment: (env: AppEnvironment) => void;
+  setDevicesEnabled: (enabled: boolean) => void;
+  setIntegrationsConfigured: (configured: boolean) => void;
   bumpSettingsVersionExternally: (patch?: Partial<Settings>) => Settings;
   expireAllSessions: () => void;
   dropSseConnections: () => void;
   emitSseEvent: (eventName: string, payload: unknown) => void;
+  emitDataChanged: (kinds: DataChange[]) => void;
   updateDeviceAndBroadcast: (id: string, patch: Partial<Device>) => Device | null;
+  updateAccountAndBroadcast: (id: string, patch: Partial<Account>) => Account | null;
   openAlertAndBroadcast: (partial?: Partial<Alert>) => Alert;
 }
+
+const VALID_ACCESS_STATUSES = new Set<AccessStatus>([
+  'AUTHORIZED',
+  'PENDING',
+  'EXPIRED',
+  'REVOKED',
+]);
+
+const AUDIT_ACTION_PATTERNS = [
+  /^auth\./,
+  /^user\./,
+  /^settings\./,
+  /^backup\./,
+  /^integration\./,
+  /\.exported$/,
+  /\.deleted$/,
+];
+
+function classifyActivityCategory(action: string): ActivityCategory {
+  return AUDIT_ACTION_PATTERNS.some((re) => re.test(action)) ? 'audit' : 'operations';
+}
+
+const FORBIDDEN_KEY_RE =
+  /^(pass(word|wd)?|pwd|cookie(s)?|c_user|xs|fb_dtsg|session(_id|_token)?|2fa|two_?factor|totp|otp|secret|access_?token|refresh_?token|token|auth_?token|bearer)$/i;
+
+const FORBIDDEN_VALUE_RE =
+  /(\bc_user=\d+|\bxs=[^;\s]+|EAAG[A-Za-z0-9]{10,}|EAAB[A-Za-z0-9]{10,}|EAA[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.|otpauth:\/\/)/i;
+
+const UID_RE = /^[0-9]{5,20}$/;
+
+const PERMISSIONS_MATRIX: Permission[] = [
+  { key: 'devices.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'devices.edit', roles: ['admin', 'operator'] },
+  { key: 'devices.export', roles: ['admin', 'operator'] },
+  { key: 'enrollment.manage', roles: ['admin', 'operator'] },
+  { key: 'groups.manage', roles: ['admin', 'operator'] },
+  { key: 'accounts.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'accounts.edit', roles: ['admin', 'operator'] },
+  { key: 'accounts.import', roles: ['admin', 'operator'] },
+  { key: 'accounts.export', roles: ['admin', 'operator'] },
+  { key: 'accounts.delete', roles: ['admin'] },
+  { key: 'pages.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'pages.edit', roles: ['admin', 'operator'] },
+  { key: 'pages.import', roles: ['admin', 'operator'] },
+  { key: 'pages.export', roles: ['admin', 'operator'] },
+  { key: 'pages.delete', roles: ['admin'] },
+  { key: 'sync.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'integrations.manage', roles: ['admin'] },
+  { key: 'alerts.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'alerts.ack', roles: ['admin', 'operator'] },
+  { key: 'activity.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'activity.export', roles: ['admin'] },
+  { key: 'system.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'settings.view', roles: ['admin', 'operator', 'viewer'] },
+  { key: 'settings.edit', roles: ['admin'] },
+  { key: 'users.manage', roles: ['admin'] },
+  { key: 'backups.manage', roles: ['admin'] },
+];
 
 function csvCell(val: unknown): string {
   const raw = val === null || val === undefined ? '' : String(val);
@@ -93,9 +179,17 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 }
 
 function pageOf<T>(all: T[], sp: URLSearchParams) {
-  const page = Number(sp.get('page') ?? 1);
-  const page_size = Number(sp.get('page_size') ?? 25);
-  return { items: all.slice((page - 1) * page_size, page * page_size), page, page_size, total: all.length };
+  const page = Math.max(1, Number.parseInt(sp.get('page') ?? '1', 10) || 1);
+  const page_size = Math.min(
+    100,
+    Math.max(1, Number.parseInt(sp.get('page_size') ?? '25', 10) || 25),
+  );
+  return {
+    items: all.slice((page - 1) * page_size, page * page_size),
+    page,
+    page_size,
+    total: all.length,
+  };
 }
 
 function hasUnknownKeys(obj: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -103,40 +197,253 @@ function hasUnknownKeys(obj: Record<string, unknown>, allowed: readonly string[]
   return Object.keys(obj).some((k) => !allowedSet.has(k));
 }
 
+function parseCsvRows(content: string): string[][] {
+  const firstLine = content.split(/\r?\n/, 1)[0] ?? '';
+  const delim =
+    firstLine.includes('\t')
+      ? '\t'
+      : firstLine.includes(';') && !firstLine.includes(',')
+        ? ';'
+        : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (content[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delim) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (content[i + 1] === '\n') i += 1;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => !(r.length === 1 && r[0]!.trim() === ''));
+}
+
+function buildOpenApiDoc(): Record<string, unknown> {
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'FarmJob Console API',
+      version: '1.4.0',
+      description:
+        'Centralized management API for phones, accounts, authorized pages, groups, sync runs, and Meta OAuth integrations.',
+    },
+    servers: [{ url: '/api/v1' }],
+    security: [{ session: [] }],
+    paths: {
+      '/health/live': {
+        get: { security: [], summary: 'Process is up', responses: { '200': { description: 'OK' } } },
+      },
+      '/health/ready': {
+        get: { security: [], summary: 'DB reachable and migrated', responses: { '200': { description: 'OK' } } },
+      },
+      '/auth/login': {
+        post: { security: [], summary: 'Sign in with username and password', responses: { '200': { description: 'Session' } } },
+      },
+      '/auth/me': {
+        get: { summary: 'Current session', responses: { '200': { description: 'Session' } } },
+      },
+      '/overview': {
+        get: { summary: 'Dashboard numbers', responses: { '200': { description: 'Overview' } } },
+      },
+      '/devices': {
+        get: { summary: 'List phones with filters, sorting, and server paging', responses: { '200': { description: 'DeviceList' } } },
+      },
+      '/devices/bulk': {
+        post: { summary: 'Bulk set_group, approve, or revoke phones', responses: { '200': { description: 'BulkResult' } } },
+      },
+      '/devices/{id}/connections': {
+        get: { summary: 'Device online connection periods', responses: { '200': { description: 'ConnectionList' } } },
+      },
+      '/groups': {
+        get: { summary: 'List device or account groups', responses: { '200': { description: 'GroupList' } } },
+        post: { summary: 'Create group (operator+)', responses: { '201': { description: 'Group' } } },
+      },
+      '/accounts': {
+        get: { summary: 'List managed accounts with server paging', responses: { '200': { description: 'AccountList' } } },
+        post: { summary: 'Create account metadata record (operator+)', responses: { '201': { description: 'Account' } } },
+      },
+      '/accounts/bulk': {
+        post: { summary: 'Bulk set_group, set_status, or delete (admin) accounts', responses: { '200': { description: 'BulkResult' } } },
+      },
+      '/accounts/{id}/history': {
+        get: { summary: 'Account change history (old -> new)', responses: { '200': { description: 'ChangeList' } } },
+      },
+      '/pages': {
+        get: { summary: 'List authorized pages with server paging', responses: { '200': { description: 'ManagedPageList' } } },
+        post: { summary: 'Create page metadata record (operator+)', responses: { '201': { description: 'ManagedPage' } } },
+      },
+      '/pages/bulk': {
+        post: { summary: 'Bulk set_account, set_status, or delete (admin) pages', responses: { '200': { description: 'BulkResult' } } },
+      },
+      '/pages/{id}/history': {
+        get: { summary: 'Page change history (old -> new)', responses: { '200': { description: 'ChangeList' } } },
+      },
+      '/imports': {
+        post: { summary: 'Dry-run or apply TXT/CSV/JSON import for accounts or pages', responses: { '200': { description: 'ImportResult' } } },
+      },
+      '/sync/status': {
+        get: { summary: 'Freshness of phones, accounts, pages, and active sync runs', responses: { '200': { description: 'SyncStatus' } } },
+      },
+      '/sync/runs': {
+        get: { summary: 'Import and API sync run history', responses: { '200': { description: 'SyncRunList' } } },
+      },
+      '/sync/runs/{id}/errors': {
+        get: { summary: 'Row-level errors for a sync run', responses: { '200': { description: 'RowErrorList' } } },
+      },
+      '/integrations': {
+        get: { summary: 'Meta OAuth integration configuration and connections (admin)', responses: { '200': { description: 'Integrations' } } },
+      },
+      '/integrations/meta/authorize': {
+        post: { summary: 'Start official Meta OAuth code flow (admin)', responses: { '200': { description: 'Authorize' } } },
+      },
+      '/stats': {
+        get: { summary: 'Aggregated statistics for 7, 30, or 90 UTC days', responses: { '200': { description: 'Stats' } } },
+      },
+      '/permissions': {
+        get: { summary: 'Role permission matrix enforced by the server', responses: { '200': { description: 'PermissionList' } } },
+      },
+      '/activity': {
+        get: { summary: 'Operations and audit log', responses: { '200': { description: 'ActivityList' } } },
+      },
+      '/alerts': {
+        get: { summary: 'Operational alerts', responses: { '200': { description: 'AlertList' } } },
+      },
+      '/system/metrics': {
+        get: { summary: 'Ubuntu host CPU, RAM, disk, load metrics', responses: { '200': { description: 'Metrics' } } },
+      },
+      '/system/backups': {
+        get: { summary: 'List online SQLite backups (admin)', responses: { '200': { description: 'BackupList' } } },
+        post: { summary: 'Create verified online backup (admin)', responses: { '201': { description: 'Backup' } } },
+      },
+      '/settings': {
+        get: { summary: 'System settings', responses: { '200': { description: 'Settings' } } },
+        patch: { summary: 'Update system settings (admin)', responses: { '200': { description: 'Settings' } } },
+      },
+      '/users': {
+        get: { summary: 'List console users (admin)', responses: { '200': { description: 'UserList' } } },
+        post: { summary: 'Create console user (admin)', responses: { '201': { description: 'User' } } },
+      },
+      '/stream': {
+        get: { summary: 'Server-Sent Events live stream', responses: { '200': { description: 'text/event-stream' } } },
+      },
+    },
+    components: {
+      schemas: { Health: { type: 'object', properties: { status: { const: 'ok' } } } },
+      responses: { Error: { description: 'Error' } },
+      parameters: { id: { name: 'id', in: 'path', required: true, schema: { type: 'string' } } },
+      securitySchemes: {
+        session: { type: 'apiKey', in: 'cookie', name: 'fj_session' },
+        device: { type: 'http', scheme: 'bearer' },
+      },
+    },
+  };
+}
+
 export async function startMockServer(opts?: {
   environment?: AppEnvironment;
+  devicesEnabled?: boolean;
+  integrationsConfigured?: boolean;
 }): Promise<MockServerInstance> {
   const baseNow = Date.now();
   const isoOffset = (deltaMinutes: number) =>
     new Date(baseNow + deltaMinutes * 60_000).toISOString();
 
   let environment: AppEnvironment = opts?.environment ?? 'production';
+  let devicesEnabled = opts?.devicesEnabled ?? true;
+  let integrationsConfigured = opts?.integrationsConfigured ?? false;
+
   let users: StoredUser[] = [];
   let sessions = new Map<string, StoredSession>();
+  let groups: Group[] = [];
   let devices: Device[] = [];
   let heartbeatsByDevice = new Map<string, Heartbeat[]>();
+  let connectionsByDevice = new Map<string, Connection[]>();
   let enrollmentCodes: EnrollmentCode[] = [];
-  let plainCodeMap = new Map<string, string>();
+  let accounts: Account[] = [];
+  let pages: ManagedPage[] = [];
+  let accountHistory = new Map<string, Change[]>();
+  let pageHistory = new Map<string, Change[]>();
+  let syncRuns: SyncRun[] = [];
+  let syncRunErrors = new Map<string, RowError[]>();
+  let integrations: Integration[] = [];
+  let pendingOauthStates = new Map<string, { sessionToken: string; createdAt: number }>();
   let alerts: Alert[] = [];
   let activities: Activity[] = [];
   let activitySeq = 100;
-  const backups: Array<{ name: string; size_bytes: number; created_at: string }> = [];
+  let changeSeq = 500;
+  let backups: Array<{ name: string; size_bytes: number; created_at: string }> = [];
   let settings!: Settings;
   let aiAvailable = true;
   let aiTasks: AiTask[] = [];
   let metricSamples: MetricSample[] = [];
   const sseClients = new Set<SseSubscriber>();
 
+  const recomputeGroupMembers = () => {
+    groups = groups.map((g) => ({
+      ...g,
+      members:
+        g.kind === 'device'
+          ? devices.filter((d) => d.group_id === g.id).length
+          : accounts.filter((a) => a.group_id === g.id).length,
+    }));
+  };
+
+  const recomputeAccountPageCounts = () => {
+    accounts = accounts.map((a) => ({
+      ...a,
+      pages_count: pages.filter((p) => p.account_id === a.id).length,
+    }));
+  };
+
   const recomputeDevices = () => {
     devices = devices.map((d) => ({
       ...d,
       outdated: isVersionOutdated(d.app_version, settings.min_app_version),
-      status:
-        d.approval !== 'APPROVED'
-          ? 'OFFLINE'
-          : d.status,
+      status: d.approval !== 'APPROVED' ? 'OFFLINE' : d.status,
     }));
   };
+
+  const countByAccessStatus = (rows: Array<{ status: AccessStatus }>) => ({
+    total: rows.length,
+    authorized: rows.filter((r) => r.status === 'AUTHORIZED').length,
+    pending: rows.filter((r) => r.status === 'PENDING').length,
+    expired: rows.filter((r) => r.status === 'EXPIRED').length,
+    revoked: rows.filter((r) => r.status === 'REVOKED').length,
+  });
 
   const buildOverview = (): Overview => {
     const active = devices.filter((d) => d.approval !== 'REVOKED');
@@ -163,18 +470,28 @@ export async function startMockServer(opts?: {
       };
     });
 
+    const cutoff24h = Date.now() - 24 * 3_600_000;
+    const sync_failed_24h = syncRuns.filter(
+      (r) => r.state === 'FAILED' && new Date(r.started_at).getTime() >= cutoff24h,
+    ).length;
+
     return {
-      devices: {
-        total: active.length,
-        online,
-        offline,
-        pending,
-        outdated,
-      },
+      devices: devicesEnabled
+        ? {
+            total: active.length,
+            online,
+            offline,
+            pending,
+            outdated,
+          }
+        : null,
       alerts_open: alerts.filter((a) => a.state === 'OPEN').length,
-      versions,
-      events_24h,
+      versions: devicesEnabled ? versions : [],
+      events_24h: devicesEnabled ? events_24h : [],
       metrics: metricSamples[metricSamples.length - 1] ?? null,
+      accounts: countByAccessStatus(accounts),
+      pages: countByAccessStatus(pages),
+      sync_failed_24h,
     };
   };
 
@@ -187,6 +504,11 @@ export async function startMockServer(opts?: {
         sseClients.delete(sub);
       }
     }
+  };
+
+  const broadcastDataChanged = (kinds: DataChange[]) => {
+    if (kinds.length === 0) return;
+    broadcastSse('data.changed', { kinds: Array.from(new Set(kinds)) });
   };
 
   const closeStreamsForUser = (userId: string) => {
@@ -244,11 +566,33 @@ export async function startMockServer(opts?: {
     return act;
   };
 
+  const addHistory = (
+    map: Map<string, Change[]>,
+    entityId: string,
+    actorName: string,
+    action: Change['action'],
+    changes: ChangeEntry[],
+    runId: string | null = null,
+  ) => {
+    const list = map.get(entityId) ?? [];
+    list.unshift({
+      id: ++changeSeq,
+      at: new Date().toISOString(),
+      actor_name: actorName,
+      action,
+      run_id: runId,
+      changes,
+    });
+    map.set(entityId, list);
+  };
+
   const reset = () => {
     sessions = new Map();
-    plainCodeMap = new Map();
+    pendingOauthStates = new Map();
     aiAvailable = true;
     activitySeq = 100;
+    changeSeq = 500;
+    backups = [];
 
     users = [
       {
@@ -292,6 +636,45 @@ export async function startMockServer(opts?: {
       updated_at: isoOffset(-240),
     };
 
+    groups = [
+      {
+        id: 'grp-dev-rack-a',
+        kind: 'device',
+        name: 'Rack A',
+        note: 'Primary rack in room 1',
+        members: 0,
+        created_at: isoOffset(-8000),
+        updated_at: isoOffset(-200),
+      },
+      {
+        id: 'grp-dev-rack-b',
+        kind: 'device',
+        name: 'Rack B',
+        note: 'Overflow shelf',
+        members: 0,
+        created_at: isoOffset(-7000),
+        updated_at: isoOffset(-180),
+      },
+      {
+        id: 'grp-acc-brand',
+        kind: 'account',
+        name: 'Brand Core',
+        note: 'Main owned brand profiles',
+        members: 0,
+        created_at: isoOffset(-6000),
+        updated_at: isoOffset(-150),
+      },
+      {
+        id: 'grp-acc-support',
+        kind: 'account',
+        name: 'Support Ops',
+        note: 'Customer service accounts',
+        members: 0,
+        created_at: isoOffset(-5000),
+        updated_at: isoOffset(-120),
+      },
+    ];
+
     const models = [
       'iPhone 16 Pro',
       'iPhone 15',
@@ -309,19 +692,29 @@ export async function startMockServer(opts?: {
       const status: DeviceStatus =
         approval === 'APPROVED' && i !== 4 && i !== 9 ? 'ONLINE' : 'OFFLINE';
       const appVersion = versions[i % versions.length]!;
+      const grp = i < 7 ? groups[0]! : i < 11 ? groups[1]! : null;
       return {
         id: `dev-${num}`,
         install_id: `00000000-0000-4000-8000-0000000000${num}`,
         name: `Rack-A-iOS-${num}`,
-        note: i === 0 ? 'Primary staging verification unit' : i === 4 ? 'Check USB power rail' : '',
+        note:
+          i === 0
+            ? 'Primary staging verification unit'
+            : i === 4
+              ? 'Check USB power rail'
+              : '',
         model: models[i % models.length]!,
         os_version: i % 2 === 0 ? '18.2.1' : '17.7.2',
         app_version: appVersion,
-        app_build: appVersion === '1.4.2' ? '420' : appVersion === '1.4.0' ? '401' : '385',
+        app_build:
+          appVersion === '1.4.2' ? '420' : appVersion === '1.4.0' ? '401' : '385',
         approval,
         status,
         outdated: isVersionOutdated(appVersion, settings.min_app_version),
-        battery_level: approval === 'PENDING' ? null : Math.round((0.42 + ((i * 7) % 55) / 100) * 100) / 100,
+        battery_level:
+          approval === 'PENDING'
+            ? null
+            : Math.round((0.42 + ((i * 7) % 55) / 100) * 100) / 100,
         free_disk_mb: approval === 'PENDING' ? null : 18_432 + i * 2_048,
         network: approval === 'PENDING' ? null : i % 5 === 0 ? 'cellular' : 'wifi',
         last_ip: approval === 'PENDING' ? null : `10.24.0.${101 + i}`,
@@ -333,13 +726,17 @@ export async function startMockServer(opts?: {
               : isoOffset(-45),
         created_at: isoOffset(-5000 + i * 120),
         updated_at: isoOffset(-10 + i),
+        group_id: grp?.id ?? null,
+        group_name: grp?.name ?? null,
       };
     });
 
     heartbeatsByDevice = new Map();
+    connectionsByDevice = new Map();
     for (const dev of devices) {
       if (dev.approval === 'PENDING') {
         heartbeatsByDevice.set(dev.id, []);
+        connectionsByDevice.set(dev.id, []);
         continue;
       }
       const hbs: Heartbeat[] = Array.from({ length: 24 }).map((_, idx) => ({
@@ -353,7 +750,307 @@ export async function startMockServer(opts?: {
         network: dev.network ?? 'wifi',
       }));
       heartbeatsByDevice.set(dev.id, hbs);
+
+      const conns: Connection[] = [
+        {
+          started_at: isoOffset(-240),
+          ended_at: dev.status === 'ONLINE' ? null : isoOffset(-45),
+          duration_seconds: dev.status === 'ONLINE' ? 14_400 : 11_700,
+          app_version: dev.app_version,
+          network: dev.network ?? 'wifi',
+        },
+        {
+          started_at: isoOffset(-960),
+          ended_at: isoOffset(-300),
+          duration_seconds: 39_600,
+          app_version: '1.4.0',
+          network: 'wifi',
+        },
+      ];
+      connectionsByDevice.set(dev.id, conns);
     }
+
+    accounts = [
+      {
+        id: 'acc-01',
+        uid: '100001111111111',
+        name: 'Minh Brand Owner',
+        group_id: 'grp-acc-brand',
+        group_name: 'Brand Core',
+        pages_count: 2,
+        status: 'AUTHORIZED',
+        note: 'Verified Meta OAuth owner',
+        source: 'api',
+        synced_at: isoOffset(-20),
+        created_at: isoOffset(-4200),
+        updated_at: isoOffset(-20),
+      },
+      {
+        id: 'acc-02',
+        uid: '100002222222222',
+        name: 'Lan Support Desk',
+        group_id: 'grp-acc-support',
+        group_name: 'Support Ops',
+        pages_count: 1,
+        status: 'EXPIRED',
+        note: 'Token expired, needs Meta reconnect',
+        source: 'import',
+        synced_at: isoOffset(-1500),
+        created_at: isoOffset(-3800),
+        updated_at: isoOffset(-90),
+      },
+      {
+        id: 'acc-03',
+        uid: '100003333333333',
+        name: 'Huy Regional Admin',
+        group_id: 'grp-acc-brand',
+        group_name: 'Brand Core',
+        pages_count: 1,
+        status: 'PENDING',
+        note: 'Waiting authorization confirmation',
+        source: 'manual',
+        synced_at: null,
+        created_at: isoOffset(-1200),
+        updated_at: isoOffset(-60),
+      },
+      {
+        id: 'acc-04',
+        uid: '100004444444444',
+        name: 'Archived Partner',
+        group_id: null,
+        group_name: null,
+        pages_count: 0,
+        status: 'REVOKED',
+        note: 'Access withdrawn by owner',
+        source: 'manual',
+        synced_at: isoOffset(-3000),
+        created_at: isoOffset(-5000),
+        updated_at: isoOffset(-300),
+      },
+    ];
+
+    pages = [
+      {
+        id: 'pg-01',
+        uid: '200001111111111',
+        name: 'FarmJob Official Store',
+        account_id: 'acc-01',
+        account_uid: '100001111111111',
+        account_name: 'Minh Brand Owner',
+        status: 'AUTHORIZED',
+        note: 'Primary storefront page',
+        source: 'api',
+        synced_at: isoOffset(-20),
+        created_at: isoOffset(-4000),
+        updated_at: isoOffset(-20),
+      },
+      {
+        id: 'pg-02',
+        uid: '200002222222222',
+        name: 'FarmJob Community Hub',
+        account_id: 'acc-01',
+        account_uid: '100001111111111',
+        account_name: 'Minh Brand Owner',
+        status: 'AUTHORIZED',
+        note: 'Announcements and updates',
+        source: 'api',
+        synced_at: isoOffset(-20),
+        created_at: isoOffset(-3900),
+        updated_at: isoOffset(-25),
+      },
+      {
+        id: 'pg-03',
+        uid: '200003333333333',
+        name: 'Customer Support Vietnam',
+        account_id: 'acc-02',
+        account_uid: '100002222222222',
+        account_name: 'Lan Support Desk',
+        status: 'EXPIRED',
+        note: 'Refresh permission needed',
+        source: 'import',
+        synced_at: isoOffset(-1500),
+        created_at: isoOffset(-3200),
+        updated_at: isoOffset(-100),
+      },
+      {
+        id: 'pg-04',
+        uid: '200004444444444',
+        name: 'Unassigned Promo Page',
+        account_id: null,
+        account_uid: null,
+        account_name: null,
+        status: 'PENDING',
+        note: 'Assign managing account',
+        source: 'manual',
+        synced_at: null,
+        created_at: isoOffset(-800),
+        updated_at: isoOffset(-45),
+      },
+      {
+        id: 'pg-05',
+        uid: '200005555555555',
+        name: 'Legacy Campaign Page',
+        account_id: 'acc-03',
+        account_uid: '100003333333333',
+        account_name: 'Huy Regional Admin',
+        status: 'REVOKED',
+        note: 'Old page revoked',
+        source: 'import',
+        synced_at: isoOffset(-2000),
+        created_at: isoOffset(-3500),
+        updated_at: isoOffset(-210),
+      },
+    ];
+
+    accountHistory = new Map([
+      [
+        'acc-01',
+        [
+          {
+            id: 402,
+            at: isoOffset(-20),
+            actor_name: 'admin',
+            action: 'synced',
+            run_id: 'run-01',
+            changes: [{ field: 'status', old: 'PENDING', new: 'AUTHORIZED' }],
+          },
+          {
+            id: 401,
+            at: isoOffset(-4200),
+            actor_name: 'admin',
+            action: 'created',
+            run_id: null,
+            changes: [{ field: 'name', old: null, new: 'Minh Brand Owner' }],
+          },
+        ],
+      ],
+    ]);
+
+    pageHistory = new Map([
+      [
+        'pg-01',
+        [
+          {
+            id: 412,
+            at: isoOffset(-20),
+            actor_name: 'admin',
+            action: 'synced',
+            run_id: 'run-01',
+            changes: [{ field: 'status', old: 'PENDING', new: 'AUTHORIZED' }],
+          },
+          {
+            id: 411,
+            at: isoOffset(-4000),
+            actor_name: 'operator',
+            action: 'created',
+            run_id: null,
+            changes: [{ field: 'name', old: null, new: 'FarmJob Official Store' }],
+          },
+        ],
+      ],
+    ]);
+
+    syncRuns = [
+      {
+        id: 'run-01',
+        source: 'api',
+        kind: 'pages',
+        state: 'SUCCESS',
+        actor_name: 'admin',
+        file_name: null,
+        integration_id: 'int-01',
+        started_at: isoOffset(-21),
+        finished_at: isoOffset(-20),
+        total: 2,
+        created: 0,
+        updated: 2,
+        unchanged: 0,
+        skipped: 0,
+        failed: 0,
+        error_code: null,
+      },
+      {
+        id: 'run-02',
+        source: 'import',
+        kind: 'accounts',
+        state: 'PARTIAL',
+        actor_name: 'operator',
+        file_name: 'accounts-batch.csv',
+        integration_id: null,
+        started_at: isoOffset(-95),
+        finished_at: isoOffset(-94),
+        total: 4,
+        created: 2,
+        updated: 1,
+        unchanged: 0,
+        skipped: 0,
+        failed: 1,
+        error_code: null,
+      },
+      {
+        id: 'run-03',
+        source: 'api',
+        kind: 'pages',
+        state: 'FAILED',
+        actor_name: 'admin',
+        file_name: null,
+        integration_id: 'int-02',
+        started_at: isoOffset(-180),
+        finished_at: isoOffset(-179),
+        total: 0,
+        created: 0,
+        updated: 0,
+        unchanged: 0,
+        skipped: 0,
+        failed: 0,
+        error_code: 'TOKEN_EXPIRED',
+      },
+    ];
+
+    syncRunErrors = new Map([
+      [
+        'run-02',
+        [
+          { line: 4, uid: 'bad-uid', code: 'INVALID_UID' },
+        ],
+      ],
+    ]);
+
+    integrations = [
+      {
+        id: 'int-01',
+        provider: 'meta',
+        external_id: 'asid_987654321001',
+        name: 'Minh Meta Business',
+        state: 'CONNECTED',
+        scopes: ['public_profile', 'pages_show_list'],
+        account_id: 'acc-01',
+        account_name: 'Minh Brand Owner',
+        pages_count: 2,
+        connected_at: isoOffset(-4200),
+        expires_at: isoOffset(60 * 24 * 45),
+        last_sync_at: isoOffset(-20),
+        last_error: null,
+      },
+      {
+        id: 'int-02',
+        provider: 'meta',
+        external_id: 'asid_987654321002',
+        name: 'Lan Support Meta',
+        state: 'EXPIRED',
+        scopes: ['public_profile', 'pages_show_list'],
+        account_id: 'acc-02',
+        account_name: 'Lan Support Desk',
+        pages_count: 1,
+        connected_at: isoOffset(-9000),
+        expires_at: isoOffset(-180),
+        last_sync_at: isoOffset(-1500),
+        last_error: 'TOKEN_EXPIRED',
+      },
+    ];
+
+    recomputeGroupMembers();
+    recomputeAccountPageCounts();
 
     enrollmentCodes = [
       {
@@ -433,6 +1130,19 @@ export async function startMockServer(opts?: {
 
     activities = [
       {
+        id: 99,
+        at: isoOffset(-3),
+        actor_type: 'user',
+        actor_id: 'usr-admin',
+        actor_name: 'admin',
+        action: 'settings.updated',
+        target_type: 'settings',
+        target_id: 'global',
+        device_id: null,
+        details: { fields: ['cpu_alert_percent'] },
+        request_id: 'req-seed-99',
+      },
+      {
         id: 98,
         at: isoOffset(-5),
         actor_type: 'device',
@@ -442,7 +1152,7 @@ export async function startMockServer(opts?: {
         target_type: 'device',
         target_id: 'dev-01',
         device_id: 'dev-01',
-        details: { from_version: '1.4.0', to_version: '1.4.2' },
+        details: {},
         request_id: 'req-seed-98',
       },
       {
@@ -455,7 +1165,7 @@ export async function startMockServer(opts?: {
         target_type: 'device',
         target_id: 'dev-02',
         device_id: 'dev-02',
-        details: { approval: 'APPROVED' },
+        details: {},
         request_id: 'req-seed-97',
       },
       {
@@ -468,7 +1178,7 @@ export async function startMockServer(opts?: {
         target_type: 'alert',
         target_id: 'alt-01',
         device_id: 'dev-05',
-        details: { type: 'DEVICE_OFFLINE' },
+        details: {},
         request_id: null,
       },
     ];
@@ -502,29 +1212,13 @@ export async function startMockServer(opts?: {
         updated_at: isoOffset(-180),
       },
       {
-        id: 'FJ-02',
-        title: 'Implement SQLite backend API and SSE stream',
+        id: 'FJ-11',
+        title: 'Redesign dashboard around phones, accounts, and authorized pages',
         priority: 'P0',
         state: 'RUNNING',
-        owner: 'Codex',
-        reviewer: 'Claude',
-        branch: 'feat/fj-02-backend',
-        generation: 2,
-        lease_expires_at: isoOffset(42),
-        last_seen_at: isoOffset(-1),
-        commit_sha: 'c42d9910ab8192019200',
-        blocked_reason: null,
-        depends_on: ['FJ-01'],
-        updated_at: isoOffset(-1),
-      },
-      {
-        id: 'FJ-03',
-        title: 'Build standalone device management React 19 dashboard',
-        priority: 'P0',
-        state: 'TESTING',
         owner: 'Gemini',
-        reviewer: 'Codex',
-        branch: 'feat/fj-03-frontend',
+        reviewer: 'Claude',
+        branch: 'feat/fj-11-frontend',
         generation: 1,
         lease_expires_at: isoOffset(50),
         last_seen_at: isoOffset(0),
@@ -577,13 +1271,18 @@ export async function startMockServer(opts?: {
     message: string,
     reqId: string,
   ) => {
-    sendJson(res, status, {
-      error: {
-        code,
-        message,
-        request_id: reqId,
+    sendJson(
+      res,
+      status,
+      {
+        error: {
+          code,
+          message,
+          request_id: reqId,
+        },
       },
-    }, reqId);
+      reqId,
+    );
   };
 
   const toPublicUser = (u: StoredUser): User => ({
@@ -618,6 +1317,53 @@ export async function startMockServer(opts?: {
       // Health endpoints
       if (method === 'GET' && (subPath === '/health/live' || subPath === '/health/ready')) {
         sendJson(res, 200, { status: 'ok' }, reqId);
+        return;
+      }
+
+      // Meta OAuth callback (no CSRF, cookie-checked state)
+      if (method === 'GET' && subPath === '/integrations/meta/callback') {
+        const cookies = parseCookies(req.headers.cookie);
+        const sessToken = cookies['fj_session'];
+        const state = sp.get('state') ?? '';
+        const err = sp.get('error');
+        const pending = state ? pendingOauthStates.get(state) : undefined;
+        if (pending) pendingOauthStates.delete(state);
+
+        if (err === 'access_denied') {
+          res.writeHead(302, { Location: '/#/integrations?result=denied', 'x-request-id': reqId });
+          res.end();
+          return;
+        }
+        if (
+          !pending ||
+          !sessToken ||
+          pending.sessionToken !== sessToken ||
+          Date.now() - pending.createdAt > 10 * 60_000
+        ) {
+          res.writeHead(302, { Location: '/#/integrations?result=failed', 'x-request-id': reqId });
+          res.end();
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const created: Integration = {
+          id: `int-${String(integrations.length + 1).padStart(2, '0')}`,
+          provider: 'meta',
+          external_id: `asid_${Date.now().toString().slice(-10)}`,
+          name: 'Connected Meta Owner',
+          state: 'CONNECTED',
+          scopes: ['public_profile', 'pages_show_list'],
+          account_id: null,
+          account_name: null,
+          pages_count: 0,
+          connected_at: nowIso,
+          expires_at: new Date(Date.now() + 60 * 24 * 3600_000).toISOString(),
+          last_sync_at: null,
+          last_error: null,
+        };
+        integrations.unshift(created);
+        broadcastDataChanged(['integrations']);
+        res.writeHead(302, { Location: '/#/integrations?result=connected', 'x-request-id': reqId });
+        res.end();
         return;
       }
 
@@ -667,7 +1413,7 @@ export async function startMockServer(opts?: {
           user: toPublicUser(found),
           csrf_token: csrfToken,
           expires_at: expiresAt,
-          modules: { devices: true },
+          modules: { devices: devicesEnabled },
           environment,
         };
 
@@ -694,7 +1440,7 @@ export async function startMockServer(opts?: {
       if (method !== 'GET') {
         const csrfHeader = req.headers['x-csrf-token'];
         if (csrfHeader !== storedSess.csrfToken) {
-          sendError(res, 403, 'CSRF_INVALID', 'Missing or invalid CSRF token', reqId);
+          sendError(res, 403, 'CSRF', 'Missing or invalid CSRF token', reqId);
           return;
         }
       }
@@ -705,7 +1451,7 @@ export async function startMockServer(opts?: {
           user: toPublicUser(currentUser),
           csrf_token: storedSess.csrfToken,
           expires_at: storedSess.expiresAt,
-          modules: { devices: true },
+          modules: { devices: devicesEnabled },
           environment,
         };
         sendJson(res, 200, payload, reqId);
@@ -760,8 +1506,19 @@ export async function startMockServer(opts?: {
         return;
       }
 
+      // GET /openapi.json
+      if (method === 'GET' && subPath === '/openapi.json') {
+        sendJson(res, 200, buildOpenApiDoc(), reqId);
+        return;
+      }
+
       // GET /stream (SSE)
       if (method === 'GET' && subPath === '/stream') {
+        const csrfHeader = req.headers['x-csrf-token'];
+        if (csrfHeader !== undefined && csrfHeader !== storedSess.csrfToken) {
+          sendError(res, 403, 'CSRF', 'CSRF mismatch on stream', reqId);
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -789,8 +1546,22 @@ export async function startMockServer(opts?: {
           return;
         }
         if (method === 'POST') {
-          backups.unshift({ name: `farmjob-${backups.length + 1}.db`, size_bytes: 4096, created_at: new Date().toISOString() });
-          sendJson(res, 201, backups[0], reqId);
+          const item = {
+            name: `farmjob-${backups.length + 1}.db`,
+            size_bytes: 4096,
+            created_at: new Date().toISOString(),
+          };
+          backups.unshift(item);
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'backup.created',
+            target_type: 'backup',
+            target_id: item.name,
+            request_id: reqId,
+          });
+          sendJson(res, 201, item, reqId);
           return;
         }
         sendJson(res, 200, { items: backups }, reqId);
@@ -803,16 +1574,33 @@ export async function startMockServer(opts?: {
         return;
       }
 
+      // Optional devices module guard
+      if (
+        !devicesEnabled &&
+        (subPath === '/devices' ||
+          subPath.startsWith('/devices/') ||
+          subPath === '/enrollment-codes')
+      ) {
+        sendError(res, 404, 'MODULE_DISABLED', 'Devices module is disabled', reqId);
+        return;
+      }
+
       // Helper for filtering devices
       const getFilteredSortedDevices = (): Device[] => {
         const q = (sp.get('q') ?? '').trim().toLowerCase();
         const approval = sp.get('approval') as Approval | null;
         const status = sp.get('status') as DeviceStatus | null;
         const outdatedParam = sp.get('outdated');
+        const groupId = sp.get('group_id');
+        const idsParam = sp.get('ids');
+        const idsSet = idsParam
+          ? new Set(idsParam.split(',').map((s) => s.trim()).filter(Boolean))
+          : null;
         const sort = (sp.get('sort') ?? 'created_at') as DeviceSortField;
         const order = (sp.get('order') ?? 'desc') as SortOrder;
 
         const list = devices.filter((d) => {
+          if (idsSet && !idsSet.has(d.id)) return false;
           if (q) {
             const hay = `${d.name} ${d.model} ${d.install_id}`.toLowerCase();
             if (!hay.includes(q)) return false;
@@ -821,6 +1609,8 @@ export async function startMockServer(opts?: {
           if (status && d.status !== status) return false;
           if (outdatedParam === 'true' && !d.outdated) return false;
           if (outdatedParam === 'false' && d.outdated) return false;
+          if (groupId === 'none' && d.group_id !== null) return false;
+          if (groupId && groupId !== 'none' && d.group_id !== groupId) return false;
           return true;
         });
 
@@ -830,6 +1620,10 @@ export async function startMockServer(opts?: {
             cmp = a.name.localeCompare(b.name);
           } else if (sort === 'app_version') {
             cmp = compareDotVersions(a.app_version, b.app_version);
+          } else if (sort === 'os_version') {
+            cmp = compareDotVersions(a.os_version, b.os_version);
+          } else if (sort === 'model') {
+            cmp = a.model.localeCompare(b.model);
           } else if (sort === 'battery_level') {
             cmp = (a.battery_level ?? -1) - (b.battery_level ?? -1);
           } else if (sort === 'last_seen_at') {
@@ -845,24 +1639,106 @@ export async function startMockServer(opts?: {
 
       // GET /devices
       if (method === 'GET' && subPath === '/devices') {
-        const list = getFilteredSortedDevices();
-        const page = Math.max(1, Number.parseInt(sp.get('page') ?? '1', 10) || 1);
-        const pageSize = Math.min(
-          100,
-          Math.max(1, Number.parseInt(sp.get('page_size') ?? '25', 10) || 25),
-        );
-        const start = (page - 1) * pageSize;
-        sendJson(
-          res,
-          200,
-          {
-            items: list.slice(start, start + pageSize),
-            total: list.length,
-            page,
-            page_size: pageSize,
-          },
-          reqId,
-        );
+        sendJson(res, 200, pageOf(getFilteredSortedDevices(), sp), reqId);
+        return;
+      }
+
+      // POST /devices/bulk (operator+)
+      if (method === 'POST' && subPath === '/devices/bulk') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+        if (
+          !body ||
+          hasUnknownKeys(body, ['ids', 'action', 'group_id']) ||
+          !Array.isArray(body.ids) ||
+          body.ids.length === 0 ||
+          body.ids.length > 500 ||
+          !['set_group', 'approve', 'revoke'].includes(String(body.action))
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid device bulk payload', reqId);
+          return;
+        }
+        const action = body.action as 'set_group' | 'approve' | 'revoke';
+        let targetGroup: Group | null = null;
+        if (action === 'set_group') {
+          if (body.group_id === undefined) {
+            sendError(res, 400, 'VALIDATION', 'group_id required for set_group', reqId);
+            return;
+          }
+          if (body.group_id !== null) {
+            const g = groups.find((x) => x.id === body.group_id && x.kind === 'device');
+            if (!g) {
+              sendError(res, 404, 'NOT_FOUND', 'Device group not found', reqId);
+              return;
+            }
+            targetGroup = g;
+          }
+        }
+        const ids = Array.from(new Set(body.ids.map(String)));
+        let changed = 0;
+        let skipped = 0;
+        const nowIso = new Date().toISOString();
+        for (const id of ids) {
+          const idx = devices.findIndex((d) => d.id === id);
+          if (idx < 0) {
+            skipped += 1;
+            continue;
+          }
+          const dev = devices[idx]!;
+          if (action === 'set_group') {
+            const nextId = targetGroup?.id ?? null;
+            if (dev.group_id === nextId) {
+              skipped += 1;
+            } else {
+              devices[idx] = {
+                ...dev,
+                group_id: nextId,
+                group_name: targetGroup?.name ?? null,
+                updated_at: nowIso,
+              };
+              changed += 1;
+            }
+          } else if (action === 'approve') {
+            if (dev.approval !== 'PENDING') {
+              skipped += 1;
+            } else {
+              devices[idx] = { ...dev, approval: 'APPROVED', updated_at: nowIso };
+              changed += 1;
+            }
+          } else if (action === 'revoke') {
+            if (dev.approval === 'REVOKED') {
+              skipped += 1;
+            } else {
+              devices[idx] = {
+                ...dev,
+                approval: 'REVOKED',
+                status: 'OFFLINE',
+                updated_at: nowIso,
+              };
+              alerts = alerts.map((al) =>
+                al.device_id === dev.id && al.state !== 'RESOLVED'
+                  ? { ...al, state: 'RESOLVED', resolved_at: nowIso }
+                  : al,
+              );
+              changed += 1;
+            }
+          }
+        }
+        recomputeGroupMembers();
+        recordActivity({
+          actor_type: 'user',
+          actor_id: currentUser.id,
+          actor_name: currentUser.username,
+          action: `devices.bulk_${action}`,
+          details: { count: changed },
+          request_id: reqId,
+        });
+        broadcastDataChanged(action === 'set_group' ? ['devices', 'groups'] : ['devices']);
+        broadcastSse('overview.changed', buildOverview());
+        sendJson(res, 200, { changed, skipped }, reqId);
         return;
       }
 
@@ -877,6 +1753,7 @@ export async function startMockServer(opts?: {
           'id',
           'install_id',
           'name',
+          'group_name',
           'note',
           'model',
           'os_version',
@@ -893,6 +1770,7 @@ export async function startMockServer(opts?: {
             d.id,
             d.install_id,
             d.name,
+            d.group_name,
             d.note,
             d.model,
             d.os_version,
@@ -912,7 +1790,7 @@ export async function startMockServer(opts?: {
           actor_id: currentUser.id,
           actor_name: currentUser.username,
           action: 'devices.exported',
-          details: { rows: list.length },
+          details: { count: list.length },
           request_id: reqId,
         });
         res.writeHead(200, {
@@ -925,9 +1803,8 @@ export async function startMockServer(opts?: {
       }
 
       // /devices/:id routes
-      const devMatch = /^\/devices\/([^/]+)(?:\/(approve|revoke|heartbeats))?$/.exec(
-        subPath,
-      );
+      const devMatch =
+        /^\/devices\/([^/]+)(?:\/(approve|revoke|heartbeats|connections))?$/.exec(subPath);
       if (devMatch) {
         const devId = decodeURIComponent(devMatch[1]!);
         const subAction = devMatch[2];
@@ -951,7 +1828,7 @@ export async function startMockServer(opts?: {
           const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
           if (
             !body ||
-            hasUnknownKeys(body, ['name', 'note']) ||
+            hasUnknownKeys(body, ['name', 'note', 'group_id']) ||
             Object.keys(body).length === 0
           ) {
             sendError(res, 400, 'VALIDATION', 'Invalid device patch', reqId);
@@ -971,13 +1848,32 @@ export async function startMockServer(opts?: {
             sendError(res, 400, 'VALIDATION', 'Invalid device note', reqId);
             return;
           }
+          let nextGroupId = dev.group_id;
+          let nextGroupName = dev.group_name;
+          if (body.group_id !== undefined) {
+            if (body.group_id === null) {
+              nextGroupId = null;
+              nextGroupName = null;
+            } else {
+              const g = groups.find((x) => x.id === body.group_id && x.kind === 'device');
+              if (!g) {
+                sendError(res, 404, 'NOT_FOUND', 'Device group not found', reqId);
+                return;
+              }
+              nextGroupId = g.id;
+              nextGroupName = g.name;
+            }
+          }
           const updated: Device = {
             ...dev,
             name: typeof body.name === 'string' ? body.name : dev.name,
             note: typeof body.note === 'string' ? body.note : dev.note,
+            group_id: nextGroupId,
+            group_name: nextGroupName,
             updated_at: new Date().toISOString(),
           };
           devices[idx] = updated;
+          recomputeGroupMembers();
           recordActivity({
             actor_type: 'user',
             actor_id: currentUser.id,
@@ -986,10 +1882,11 @@ export async function startMockServer(opts?: {
             target_type: 'device',
             target_id: dev.id,
             device_id: dev.id,
-            details: { name: updated.name },
+            details: { fields: Object.keys(body) },
             request_id: reqId,
           });
           broadcastSse('device.updated', updated);
+          broadcastDataChanged(['devices', 'groups']);
           sendJson(res, 200, toDeviceForRole(updated, currentUser.role), reqId);
           return;
         }
@@ -1017,10 +1914,11 @@ export async function startMockServer(opts?: {
             target_type: 'device',
             target_id: dev.id,
             device_id: dev.id,
-            details: { approval: 'APPROVED' },
+            details: {},
             request_id: reqId,
           });
           broadcastSse('device.updated', updated);
+          broadcastDataChanged(['devices']);
           broadcastSse('overview.changed', buildOverview());
           sendJson(res, 200, toDeviceForRole(updated, currentUser.role), reqId);
           return;
@@ -1056,10 +1954,11 @@ export async function startMockServer(opts?: {
             target_type: 'device',
             target_id: dev.id,
             device_id: dev.id,
-            details: { approval: 'REVOKED' },
+            details: {},
             request_id: reqId,
           });
           broadcastSse('device.updated', updated);
+          broadcastDataChanged(['devices']);
           broadcastSse('overview.changed', buildOverview());
           sendJson(res, 200, toDeviceForRole(updated, currentUser.role), reqId);
           return;
@@ -1074,6 +1973,1762 @@ export async function startMockServer(opts?: {
           sendJson(res, 200, { items: hbs.slice(0, limit) }, reqId);
           return;
         }
+
+        if (subAction === 'connections' && method === 'GET') {
+          const conns = connectionsByDevice.get(dev.id) ?? [];
+          sendJson(res, 200, pageOf(conns, sp), reqId);
+          return;
+        }
+      }
+
+      // /groups
+      if (subPath === '/groups') {
+        if (method === 'GET') {
+          const kind = sp.get('kind') as GroupKind | null;
+          const filtered = groups
+            .filter((g) => (!kind ? true : g.kind === kind))
+            .sort((a, b) => a.name.localeCompare(b.name));
+          sendJson(res, 200, { items: filtered }, reqId);
+          return;
+        }
+        if (method === 'POST') {
+          if (currentUser.role === 'viewer') {
+            sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (
+            !body ||
+            hasUnknownKeys(body, ['kind', 'name', 'note']) ||
+            !['device', 'account'].includes(String(body.kind)) ||
+            typeof body.name !== 'string' ||
+            body.name.trim().length < 1 ||
+            body.name.trim().length > 60
+          ) {
+            sendError(res, 400, 'VALIDATION', 'Invalid group payload', reqId);
+            return;
+          }
+          const kind = body.kind as GroupKind;
+          const name = body.name.trim();
+          const note = typeof body.note === 'string' ? body.note : '';
+          if (note.length > 500) {
+            sendError(res, 400, 'VALIDATION', 'Note too long', reqId);
+            return;
+          }
+          if (
+            groups.some(
+              (g) => g.kind === kind && g.name.toLowerCase() === name.toLowerCase(),
+            )
+          ) {
+            sendError(res, 409, 'NAME_TAKEN', 'Group name already exists', reqId);
+            return;
+          }
+          const nowIso = new Date().toISOString();
+          const created: Group = {
+            id: `grp-${kind}-${crypto.randomUUID().slice(0, 6)}`,
+            kind,
+            name,
+            note,
+            members: 0,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          groups.push(created);
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'group.created',
+            target_type: 'group',
+            target_id: created.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['groups']);
+          sendJson(res, 201, created, reqId);
+          return;
+        }
+      }
+
+      const grpMatch = /^\/groups\/([^/]+)$/.exec(subPath);
+      if (grpMatch) {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const gid = decodeURIComponent(grpMatch[1]!);
+        const idx = groups.findIndex((g) => g.id === gid);
+        if (idx < 0) {
+          sendError(res, 404, 'NOT_FOUND', 'Group not found', reqId);
+          return;
+        }
+        const grp = groups[idx]!;
+        if (method === 'PATCH') {
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (!body || hasUnknownKeys(body, ['name', 'note']) || Object.keys(body).length === 0) {
+            sendError(res, 400, 'VALIDATION', 'Invalid group patch', reqId);
+            return;
+          }
+          const nextName =
+            typeof body.name === 'string' ? body.name.trim() : grp.name;
+          if (nextName.length < 1 || nextName.length > 60) {
+            sendError(res, 400, 'VALIDATION', 'Invalid group name', reqId);
+            return;
+          }
+          if (
+            groups.some(
+              (g) =>
+                g.id !== grp.id &&
+                g.kind === grp.kind &&
+                g.name.toLowerCase() === nextName.toLowerCase(),
+            )
+          ) {
+            sendError(res, 409, 'NAME_TAKEN', 'Group name already exists', reqId);
+            return;
+          }
+          const nextNote = typeof body.note === 'string' ? body.note : grp.note;
+          const updated: Group = {
+            ...grp,
+            name: nextName,
+            note: nextNote,
+            updated_at: new Date().toISOString(),
+          };
+          groups[idx] = updated;
+          if (grp.kind === 'device') {
+            devices = devices.map((d) =>
+              d.group_id === grp.id ? { ...d, group_name: nextName } : d,
+            );
+          } else {
+            accounts = accounts.map((a) =>
+              a.group_id === grp.id ? { ...a, group_name: nextName } : a,
+            );
+          }
+          broadcastDataChanged(['groups', grp.kind === 'device' ? 'devices' : 'accounts']);
+          sendJson(res, 200, updated, reqId);
+          return;
+        }
+        if (method === 'DELETE') {
+          groups.splice(idx, 1);
+          if (grp.kind === 'device') {
+            devices = devices.map((d) =>
+              d.group_id === grp.id ? { ...d, group_id: null, group_name: null } : d,
+            );
+          } else {
+            accounts = accounts.map((a) =>
+              a.group_id === grp.id ? { ...a, group_id: null, group_name: null } : a,
+            );
+          }
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'group.deleted',
+            target_type: 'group',
+            target_id: grp.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['groups', grp.kind === 'device' ? 'devices' : 'accounts']);
+          res.writeHead(204, { 'x-request-id': reqId });
+          res.end();
+          return;
+        }
+      }
+
+      // Accounts helpers & endpoints
+      const getFilteredSortedAccounts = (): Account[] => {
+        const q = (sp.get('q') ?? '').trim().toLowerCase();
+        const status = sp.get('status') as AccessStatus | null;
+        const groupId = sp.get('group_id');
+        const source = sp.get('source') as Source | null;
+        const hasPages = sp.get('has_pages');
+        const updatedFrom = sp.get('updated_from');
+        const updatedTo = sp.get('updated_to');
+        const fromTs = updatedFrom ? new Date(updatedFrom).getTime() : null;
+        const toTs = updatedTo ? new Date(updatedTo).getTime() : null;
+        const idsParam = sp.get('ids');
+        const idsSet = idsParam
+          ? new Set(idsParam.split(',').map((s) => s.trim()).filter(Boolean))
+          : null;
+        const sort = (sp.get('sort') ?? 'updated_at') as AccountSortField;
+        const order = (sp.get('order') ?? 'desc') as SortOrder;
+
+        const list = accounts.filter((a) => {
+          if (idsSet && !idsSet.has(a.id)) return false;
+          if (q) {
+            const hay = `${a.uid} ${a.name} ${a.note}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          if (status && a.status !== status) return false;
+          if (groupId === 'none' && a.group_id !== null) return false;
+          if (groupId && groupId !== 'none' && a.group_id !== groupId) return false;
+          if (source && a.source !== source) return false;
+          if (hasPages === 'true' && a.pages_count === 0) return false;
+          if (hasPages === 'false' && a.pages_count > 0) return false;
+          if (fromTs !== null && !Number.isNaN(fromTs) && new Date(a.updated_at).getTime() < fromTs) {
+            return false;
+          }
+          if (toTs !== null && !Number.isNaN(toTs) && new Date(a.updated_at).getTime() > toTs) {
+            return false;
+          }
+          return true;
+        });
+
+        list.sort((a, b) => {
+          let cmp = 0;
+          if (sort === 'name') cmp = a.name.localeCompare(b.name);
+          else if (sort === 'uid') cmp = a.uid.localeCompare(b.uid);
+          else if (sort === 'pages_count') cmp = a.pages_count - b.pages_count;
+          else if (sort === 'created_at') cmp = a.created_at.localeCompare(b.created_at);
+          else if (sort === 'synced_at') cmp = (a.synced_at ?? '').localeCompare(b.synced_at ?? '');
+          else cmp = a.updated_at.localeCompare(b.updated_at);
+          return order === 'asc' ? cmp : -cmp;
+        });
+        return list;
+      };
+
+      if (subPath === '/accounts') {
+        if (method === 'GET') {
+          sendJson(res, 200, pageOf(getFilteredSortedAccounts(), sp), reqId);
+          return;
+        }
+        if (method === 'POST') {
+          if (currentUser.role === 'viewer') {
+            sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (
+            !body ||
+            hasUnknownKeys(body, ['uid', 'name', 'group_id', 'status', 'note']) ||
+            typeof body.uid !== 'string' ||
+            !UID_RE.test(body.uid) ||
+            typeof body.name !== 'string' ||
+            body.name.trim().length < 1 ||
+            body.name.trim().length > 120
+          ) {
+            sendError(res, 400, 'VALIDATION', 'Invalid account payload', reqId);
+            return;
+          }
+          if (accounts.some((a) => a.uid === body.uid)) {
+            sendError(res, 409, 'UID_EXISTS', 'Account UID already exists', reqId);
+            return;
+          }
+          const status: AccessStatus =
+            body.status !== undefined ? (body.status as AccessStatus) : 'PENDING';
+          if (!VALID_ACCESS_STATUSES.has(status)) {
+            sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+            return;
+          }
+          let grp: Group | null = null;
+          if (body.group_id !== undefined && body.group_id !== null) {
+            const found = groups.find(
+              (g) => g.id === body.group_id && g.kind === 'account',
+            );
+            if (!found) {
+              sendError(res, 404, 'NOT_FOUND', 'Account group not found', reqId);
+              return;
+            }
+            grp = found;
+          }
+          const nowIso = new Date().toISOString();
+          const created: Account = {
+            id: `acc-${crypto.randomUUID().slice(0, 8)}`,
+            uid: body.uid,
+            name: body.name.trim(),
+            group_id: grp?.id ?? null,
+            group_name: grp?.name ?? null,
+            pages_count: 0,
+            status,
+            note: typeof body.note === 'string' ? body.note : '',
+            source: 'manual',
+            synced_at: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          accounts.unshift(created);
+          recomputeGroupMembers();
+          addHistory(accountHistory, created.id, currentUser.username, 'created', [
+            { field: 'name', old: null, new: created.name },
+            { field: 'status', old: null, new: created.status },
+          ]);
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'account.created',
+            target_type: 'account',
+            target_id: created.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['accounts', 'groups']);
+          broadcastSse('overview.changed', buildOverview());
+          sendJson(res, 201, created, reqId);
+          return;
+        }
+      }
+
+      if (method === 'POST' && subPath === '/accounts/bulk') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+        if (
+          !body ||
+          hasUnknownKeys(body, ['ids', 'action', 'group_id', 'status']) ||
+          !Array.isArray(body.ids) ||
+          body.ids.length === 0 ||
+          body.ids.length > 500 ||
+          !['set_group', 'set_status', 'delete'].includes(String(body.action))
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid account bulk payload', reqId);
+          return;
+        }
+        const action = body.action as 'set_group' | 'set_status' | 'delete';
+        if (action === 'delete' && currentUser.role !== 'admin') {
+          sendError(res, 403, 'FORBIDDEN', 'Admin role required to delete', reqId);
+          return;
+        }
+        let targetGroup: Group | null = null;
+        if (action === 'set_group' && body.group_id !== null && body.group_id !== undefined) {
+          const found = groups.find((g) => g.id === body.group_id && g.kind === 'account');
+          if (!found) {
+            sendError(res, 404, 'NOT_FOUND', 'Account group not found', reqId);
+            return;
+          }
+          targetGroup = found;
+        }
+        if (
+          action === 'set_status' &&
+          !VALID_ACCESS_STATUSES.has(body.status as AccessStatus)
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+          return;
+        }
+
+        const ids = Array.from(new Set(body.ids.map(String)));
+        let changed = 0;
+        let skipped = 0;
+        const nowIso = new Date().toISOString();
+
+        for (const id of ids) {
+          const idx = accounts.findIndex((a) => a.id === id);
+          if (idx < 0) {
+            skipped += 1;
+            continue;
+          }
+          const acc = accounts[idx]!;
+          if (action === 'delete') {
+            accounts.splice(idx, 1);
+            pages = pages.map((p) =>
+              p.account_id === acc.id
+                ? { ...p, account_id: null, account_uid: null, account_name: null }
+                : p,
+            );
+            integrations = integrations.map((it) =>
+              it.account_id === acc.id
+                ? { ...it, account_id: null, account_name: null }
+                : it,
+            );
+            changed += 1;
+          } else if (action === 'set_group') {
+            const nextId = targetGroup?.id ?? null;
+            if (acc.group_id === nextId) {
+              skipped += 1;
+            } else {
+              accounts[idx] = {
+                ...acc,
+                group_id: nextId,
+                group_name: targetGroup?.name ?? null,
+                updated_at: nowIso,
+              };
+              addHistory(accountHistory, acc.id, currentUser.username, 'updated', [
+                { field: 'group', old: acc.group_name, new: targetGroup?.name ?? null },
+              ]);
+              changed += 1;
+            }
+          } else if (action === 'set_status') {
+            const st = body.status as AccessStatus;
+            if (acc.status === st) {
+              skipped += 1;
+            } else {
+              accounts[idx] = { ...acc, status: st, updated_at: nowIso };
+              addHistory(accountHistory, acc.id, currentUser.username, 'updated', [
+                { field: 'status', old: acc.status, new: st },
+              ]);
+              changed += 1;
+            }
+          }
+        }
+        recomputeGroupMembers();
+        recordActivity({
+          actor_type: 'user',
+          actor_id: currentUser.id,
+          actor_name: currentUser.username,
+          action: action === 'delete' ? 'accounts.deleted' : `accounts.bulk_${action}`,
+          details: { count: changed },
+          request_id: reqId,
+        });
+        broadcastDataChanged(
+          action === 'delete'
+            ? ['accounts', 'pages', 'groups']
+            : ['accounts', 'groups'],
+        );
+        broadcastSse('overview.changed', buildOverview());
+        sendJson(res, 200, { changed, skipped }, reqId);
+        return;
+      }
+
+      if (method === 'GET' && subPath === '/accounts/export.csv') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const list = getFilteredSortedAccounts();
+        const header = ['uid', 'name', 'status', 'group', 'note', 'source', 'updated_at'].join(',');
+        const rows = list.map((a) =>
+          [a.uid, a.name, a.status, a.group_name ?? '', a.note, a.source, a.updated_at]
+            .map(csvCell)
+            .join(','),
+        );
+        recordActivity({
+          actor_type: 'user',
+          actor_id: currentUser.id,
+          actor_name: currentUser.username,
+          action: 'accounts.exported',
+          details: { count: list.length },
+          request_id: reqId,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="accounts.csv"',
+          'x-request-id': reqId,
+        });
+        res.end([header, ...rows].join('\n'));
+        return;
+      }
+
+      const accMatch = /^\/accounts\/([^/]+)(?:\/(history))?$/.exec(subPath);
+      if (accMatch) {
+        const accId = decodeURIComponent(accMatch[1]!);
+        const subAction = accMatch[2];
+        const idx = accounts.findIndex((a) => a.id === accId);
+        if (idx < 0) {
+          sendError(res, 404, 'NOT_FOUND', 'Account not found', reqId);
+          return;
+        }
+        const acc = accounts[idx]!;
+        if (subAction === 'history' && method === 'GET') {
+          sendJson(res, 200, pageOf(accountHistory.get(acc.id) ?? [], sp), reqId);
+          return;
+        }
+        if (!subAction && method === 'GET') {
+          sendJson(res, 200, acc, reqId);
+          return;
+        }
+        if (!subAction && method === 'PATCH') {
+          if (currentUser.role === 'viewer') {
+            sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (
+            !body ||
+            hasUnknownKeys(body, ['name', 'group_id', 'status', 'note']) ||
+            Object.keys(body).length === 0
+          ) {
+            sendError(res, 400, 'VALIDATION', 'Invalid account patch', reqId);
+            return;
+          }
+          const diffs: ChangeEntry[] = [];
+          let nextName = acc.name;
+          if (body.name !== undefined) {
+            if (typeof body.name !== 'string' || body.name.trim().length < 1 || body.name.trim().length > 120) {
+              sendError(res, 400, 'VALIDATION', 'Invalid name', reqId);
+              return;
+            }
+            nextName = body.name.trim();
+            if (nextName !== acc.name) diffs.push({ field: 'name', old: acc.name, new: nextName });
+          }
+          let nextGroupId = acc.group_id;
+          let nextGroupName = acc.group_name;
+          if (body.group_id !== undefined) {
+            if (body.group_id === null) {
+              nextGroupId = null;
+              nextGroupName = null;
+            } else {
+              const g = groups.find((x) => x.id === body.group_id && x.kind === 'account');
+              if (!g) {
+                sendError(res, 404, 'NOT_FOUND', 'Account group not found', reqId);
+                return;
+              }
+              nextGroupId = g.id;
+              nextGroupName = g.name;
+            }
+            if (nextGroupName !== acc.group_name) {
+              diffs.push({ field: 'group', old: acc.group_name, new: nextGroupName });
+            }
+          }
+          let nextStatus = acc.status;
+          if (body.status !== undefined) {
+            if (!VALID_ACCESS_STATUSES.has(body.status as AccessStatus)) {
+              sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+              return;
+            }
+            nextStatus = body.status as AccessStatus;
+            if (nextStatus !== acc.status) {
+              diffs.push({ field: 'status', old: acc.status, new: nextStatus });
+            }
+          }
+          let nextNote = acc.note;
+          if (body.note !== undefined) {
+            if (typeof body.note !== 'string' || body.note.length > 500) {
+              sendError(res, 400, 'VALIDATION', 'Invalid note', reqId);
+              return;
+            }
+            nextNote = body.note;
+            if (nextNote !== acc.note) {
+              diffs.push({ field: 'note', old: acc.note || null, new: nextNote || null });
+            }
+          }
+          const updated: Account = {
+            ...acc,
+            name: nextName,
+            group_id: nextGroupId,
+            group_name: nextGroupName,
+            status: nextStatus,
+            note: nextNote,
+            updated_at: new Date().toISOString(),
+          };
+          accounts[idx] = updated;
+          pages = pages.map((p) =>
+            p.account_id === updated.id ? { ...p, account_name: updated.name } : p,
+          );
+          recomputeGroupMembers();
+          if (diffs.length > 0) {
+            addHistory(accountHistory, acc.id, currentUser.username, 'updated', diffs);
+          }
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'account.updated',
+            target_type: 'account',
+            target_id: acc.id,
+            details: { fields: Object.keys(body) },
+            request_id: reqId,
+          });
+          broadcastDataChanged(['accounts', 'groups']);
+          broadcastSse('overview.changed', buildOverview());
+          sendJson(res, 200, updated, reqId);
+          return;
+        }
+        if (!subAction && method === 'DELETE') {
+          if (currentUser.role !== 'admin') {
+            sendError(res, 403, 'FORBIDDEN', 'Admin role required', reqId);
+            return;
+          }
+          accounts.splice(idx, 1);
+          pages = pages.map((p) =>
+            p.account_id === acc.id
+              ? { ...p, account_id: null, account_uid: null, account_name: null }
+              : p,
+          );
+          integrations = integrations.map((it) =>
+            it.account_id === acc.id ? { ...it, account_id: null, account_name: null } : it,
+          );
+          recomputeGroupMembers();
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'account.deleted',
+            target_type: 'account',
+            target_id: acc.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['accounts', 'pages', 'groups']);
+          broadcastSse('overview.changed', buildOverview());
+          res.writeHead(204, { 'x-request-id': reqId });
+          res.end();
+          return;
+        }
+      }
+
+      // Pages helpers & endpoints
+      const getFilteredSortedPages = (): ManagedPage[] => {
+        const q = (sp.get('q') ?? '').trim().toLowerCase();
+        const status = sp.get('status') as AccessStatus | null;
+        const source = sp.get('source') as Source | null;
+        const accountId = sp.get('account_id');
+        const updatedFrom = sp.get('updated_from');
+        const updatedTo = sp.get('updated_to');
+        const fromTs = updatedFrom ? new Date(updatedFrom).getTime() : null;
+        const toTs = updatedTo ? new Date(updatedTo).getTime() : null;
+        const idsParam = sp.get('ids');
+        const idsSet = idsParam
+          ? new Set(idsParam.split(',').map((s) => s.trim()).filter(Boolean))
+          : null;
+        const sort = (sp.get('sort') ?? 'updated_at') as ManagedPageSortField;
+        const order = (sp.get('order') ?? 'desc') as SortOrder;
+
+        const list = pages.filter((p) => {
+          if (idsSet && !idsSet.has(p.id)) return false;
+          if (q) {
+            const hay = `${p.uid} ${p.name} ${p.note} ${p.account_uid ?? ''} ${p.account_name ?? ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          if (status && p.status !== status) return false;
+          if (source && p.source !== source) return false;
+          if (accountId === 'none' && p.account_id !== null) return false;
+          if (accountId && accountId !== 'none' && p.account_id !== accountId) return false;
+          if (fromTs !== null && !Number.isNaN(fromTs) && new Date(p.updated_at).getTime() < fromTs) {
+            return false;
+          }
+          if (toTs !== null && !Number.isNaN(toTs) && new Date(p.updated_at).getTime() > toTs) {
+            return false;
+          }
+          return true;
+        });
+
+        list.sort((a, b) => {
+          let cmp = 0;
+          if (sort === 'name') cmp = a.name.localeCompare(b.name);
+          else if (sort === 'uid') cmp = a.uid.localeCompare(b.uid);
+          else if (sort === 'created_at') cmp = a.created_at.localeCompare(b.created_at);
+          else if (sort === 'synced_at') cmp = (a.synced_at ?? '').localeCompare(b.synced_at ?? '');
+          else cmp = a.updated_at.localeCompare(b.updated_at);
+          return order === 'asc' ? cmp : -cmp;
+        });
+        return list;
+      };
+
+      if (subPath === '/pages') {
+        if (method === 'GET') {
+          sendJson(res, 200, pageOf(getFilteredSortedPages(), sp), reqId);
+          return;
+        }
+        if (method === 'POST') {
+          if (currentUser.role === 'viewer') {
+            sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (
+            !body ||
+            hasUnknownKeys(body, ['uid', 'name', 'account_id', 'status', 'note']) ||
+            typeof body.uid !== 'string' ||
+            !UID_RE.test(body.uid) ||
+            typeof body.name !== 'string' ||
+            body.name.trim().length < 1 ||
+            body.name.trim().length > 120
+          ) {
+            sendError(res, 400, 'VALIDATION', 'Invalid page payload', reqId);
+            return;
+          }
+          if (pages.some((p) => p.uid === body.uid)) {
+            sendError(res, 409, 'UID_EXISTS', 'Page UID already exists', reqId);
+            return;
+          }
+          const status: AccessStatus =
+            body.status !== undefined ? (body.status as AccessStatus) : 'PENDING';
+          if (!VALID_ACCESS_STATUSES.has(status)) {
+            sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+            return;
+          }
+          let acc: Account | null = null;
+          if (body.account_id !== undefined && body.account_id !== null) {
+            const found = accounts.find((a) => a.id === body.account_id);
+            if (!found) {
+              sendError(res, 404, 'NOT_FOUND', 'Account not found', reqId);
+              return;
+            }
+            acc = found;
+          }
+          const nowIso = new Date().toISOString();
+          const created: ManagedPage = {
+            id: `pg-${crypto.randomUUID().slice(0, 8)}`,
+            uid: body.uid,
+            name: body.name.trim(),
+            account_id: acc?.id ?? null,
+            account_uid: acc?.uid ?? null,
+            account_name: acc?.name ?? null,
+            status,
+            note: typeof body.note === 'string' ? body.note : '',
+            source: 'manual',
+            synced_at: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          pages.unshift(created);
+          recomputeAccountPageCounts();
+          addHistory(pageHistory, created.id, currentUser.username, 'created', [
+            { field: 'name', old: null, new: created.name },
+            { field: 'status', old: null, new: created.status },
+          ]);
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'page.created',
+            target_type: 'page',
+            target_id: created.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['pages', 'accounts']);
+          broadcastSse('overview.changed', buildOverview());
+          sendJson(res, 201, created, reqId);
+          return;
+        }
+      }
+
+      if (method === 'POST' && subPath === '/pages/bulk') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+        if (
+          !body ||
+          hasUnknownKeys(body, ['ids', 'action', 'account_id', 'status']) ||
+          !Array.isArray(body.ids) ||
+          body.ids.length === 0 ||
+          body.ids.length > 500 ||
+          !['set_account', 'set_status', 'delete'].includes(String(body.action))
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid page bulk payload', reqId);
+          return;
+        }
+        const action = body.action as 'set_account' | 'set_status' | 'delete';
+        if (action === 'delete' && currentUser.role !== 'admin') {
+          sendError(res, 403, 'FORBIDDEN', 'Admin role required to delete', reqId);
+          return;
+        }
+        let targetAcc: Account | null = null;
+        if (action === 'set_account' && body.account_id !== null && body.account_id !== undefined) {
+          const found = accounts.find((a) => a.id === body.account_id);
+          if (!found) {
+            sendError(res, 404, 'NOT_FOUND', 'Account not found', reqId);
+            return;
+          }
+          targetAcc = found;
+        }
+        if (
+          action === 'set_status' &&
+          !VALID_ACCESS_STATUSES.has(body.status as AccessStatus)
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+          return;
+        }
+
+        const ids = Array.from(new Set(body.ids.map(String)));
+        let changed = 0;
+        let skipped = 0;
+        const nowIso = new Date().toISOString();
+
+        for (const id of ids) {
+          const idx = pages.findIndex((p) => p.id === id);
+          if (idx < 0) {
+            skipped += 1;
+            continue;
+          }
+          const pg = pages[idx]!;
+          if (action === 'delete') {
+            pages.splice(idx, 1);
+            changed += 1;
+          } else if (action === 'set_account') {
+            const nextId = targetAcc?.id ?? null;
+            if (pg.account_id === nextId) {
+              skipped += 1;
+            } else {
+              pages[idx] = {
+                ...pg,
+                account_id: nextId,
+                account_uid: targetAcc?.uid ?? null,
+                account_name: targetAcc?.name ?? null,
+                updated_at: nowIso,
+              };
+              addHistory(pageHistory, pg.id, currentUser.username, 'updated', [
+                { field: 'account', old: pg.account_name, new: targetAcc?.name ?? null },
+              ]);
+              changed += 1;
+            }
+          } else if (action === 'set_status') {
+            const st = body.status as AccessStatus;
+            if (pg.status === st) {
+              skipped += 1;
+            } else {
+              pages[idx] = { ...pg, status: st, updated_at: nowIso };
+              addHistory(pageHistory, pg.id, currentUser.username, 'updated', [
+                { field: 'status', old: pg.status, new: st },
+              ]);
+              changed += 1;
+            }
+          }
+        }
+        recomputeAccountPageCounts();
+        recordActivity({
+          actor_type: 'user',
+          actor_id: currentUser.id,
+          actor_name: currentUser.username,
+          action: action === 'delete' ? 'pages.deleted' : `pages.bulk_${action}`,
+          details: { count: changed },
+          request_id: reqId,
+        });
+        broadcastDataChanged(['pages', 'accounts']);
+        broadcastSse('overview.changed', buildOverview());
+        sendJson(res, 200, { changed, skipped }, reqId);
+        return;
+      }
+
+      if (method === 'GET' && subPath === '/pages/export.csv') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const list = getFilteredSortedPages();
+        const header = [
+          'uid',
+          'name',
+          'status',
+          'account_uid',
+          'note',
+          'source',
+          'updated_at',
+        ].join(',');
+        const rows = list.map((p) =>
+          [p.uid, p.name, p.status, p.account_uid ?? '', p.note, p.source, p.updated_at]
+            .map(csvCell)
+            .join(','),
+        );
+        recordActivity({
+          actor_type: 'user',
+          actor_id: currentUser.id,
+          actor_name: currentUser.username,
+          action: 'pages.exported',
+          details: { count: list.length },
+          request_id: reqId,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="pages.csv"',
+          'x-request-id': reqId,
+        });
+        res.end([header, ...rows].join('\n'));
+        return;
+      }
+
+      const pageMatch = /^\/pages\/([^/]+)(?:\/(history))?$/.exec(subPath);
+      if (pageMatch) {
+        const pgId = decodeURIComponent(pageMatch[1]!);
+        const subAction = pageMatch[2];
+        const idx = pages.findIndex((p) => p.id === pgId);
+        if (idx < 0) {
+          sendError(res, 404, 'NOT_FOUND', 'Page not found', reqId);
+          return;
+        }
+        const pg = pages[idx]!;
+        if (subAction === 'history' && method === 'GET') {
+          sendJson(res, 200, pageOf(pageHistory.get(pg.id) ?? [], sp), reqId);
+          return;
+        }
+        if (!subAction && method === 'GET') {
+          sendJson(res, 200, pg, reqId);
+          return;
+        }
+        if (!subAction && method === 'PATCH') {
+          if (currentUser.role === 'viewer') {
+            sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+            return;
+          }
+          const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+          if (
+            !body ||
+            hasUnknownKeys(body, ['name', 'account_id', 'status', 'note']) ||
+            Object.keys(body).length === 0
+          ) {
+            sendError(res, 400, 'VALIDATION', 'Invalid page patch', reqId);
+            return;
+          }
+          const diffs: ChangeEntry[] = [];
+          let nextName = pg.name;
+          if (body.name !== undefined) {
+            if (typeof body.name !== 'string' || body.name.trim().length < 1 || body.name.trim().length > 120) {
+              sendError(res, 400, 'VALIDATION', 'Invalid name', reqId);
+              return;
+            }
+            nextName = body.name.trim();
+            if (nextName !== pg.name) diffs.push({ field: 'name', old: pg.name, new: nextName });
+          }
+          let nextAccId = pg.account_id;
+          let nextAccUid = pg.account_uid;
+          let nextAccName = pg.account_name;
+          if (body.account_id !== undefined) {
+            if (body.account_id === null) {
+              nextAccId = null;
+              nextAccUid = null;
+              nextAccName = null;
+            } else {
+              const found = accounts.find((a) => a.id === body.account_id);
+              if (!found) {
+                sendError(res, 404, 'NOT_FOUND', 'Account not found', reqId);
+                return;
+              }
+              nextAccId = found.id;
+              nextAccUid = found.uid;
+              nextAccName = found.name;
+            }
+            if (nextAccName !== pg.account_name) {
+              diffs.push({ field: 'account', old: pg.account_name, new: nextAccName });
+            }
+          }
+          let nextStatus = pg.status;
+          if (body.status !== undefined) {
+            if (!VALID_ACCESS_STATUSES.has(body.status as AccessStatus)) {
+              sendError(res, 400, 'VALIDATION', 'Invalid status', reqId);
+              return;
+            }
+            nextStatus = body.status as AccessStatus;
+            if (nextStatus !== pg.status) {
+              diffs.push({ field: 'status', old: pg.status, new: nextStatus });
+            }
+          }
+          let nextNote = pg.note;
+          if (body.note !== undefined) {
+            if (typeof body.note !== 'string' || body.note.length > 500) {
+              sendError(res, 400, 'VALIDATION', 'Invalid note', reqId);
+              return;
+            }
+            nextNote = body.note;
+            if (nextNote !== pg.note) {
+              diffs.push({ field: 'note', old: pg.note || null, new: nextNote || null });
+            }
+          }
+          const updated: ManagedPage = {
+            ...pg,
+            name: nextName,
+            account_id: nextAccId,
+            account_uid: nextAccUid,
+            account_name: nextAccName,
+            status: nextStatus,
+            note: nextNote,
+            updated_at: new Date().toISOString(),
+          };
+          pages[idx] = updated;
+          recomputeAccountPageCounts();
+          if (diffs.length > 0) {
+            addHistory(pageHistory, pg.id, currentUser.username, 'updated', diffs);
+          }
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'page.updated',
+            target_type: 'page',
+            target_id: pg.id,
+            details: { fields: Object.keys(body) },
+            request_id: reqId,
+          });
+          broadcastDataChanged(['pages', 'accounts']);
+          broadcastSse('overview.changed', buildOverview());
+          sendJson(res, 200, updated, reqId);
+          return;
+        }
+        if (!subAction && method === 'DELETE') {
+          if (currentUser.role !== 'admin') {
+            sendError(res, 403, 'FORBIDDEN', 'Admin role required', reqId);
+            return;
+          }
+          pages.splice(idx, 1);
+          recomputeAccountPageCounts();
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: 'page.deleted',
+            target_type: 'page',
+            target_id: pg.id,
+            request_id: reqId,
+          });
+          broadcastDataChanged(['pages', 'accounts']);
+          broadcastSse('overview.changed', buildOverview());
+          res.writeHead(204, { 'x-request-id': reqId });
+          res.end();
+          return;
+        }
+      }
+
+      // POST /imports (operator+)
+      if (method === 'POST' && subPath === '/imports') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+        if (
+          !body ||
+          hasUnknownKeys(body, ['kind', 'format', 'file_name', 'content', 'on_duplicate', 'dry_run']) ||
+          !['accounts', 'pages'].includes(String(body.kind)) ||
+          !['txt', 'csv', 'json'].includes(String(body.format)) ||
+          typeof body.file_name !== 'string' ||
+          typeof body.content !== 'string' ||
+          body.content.length < 1 ||
+          !['skip', 'update'].includes(String(body.on_duplicate)) ||
+          typeof body.dry_run !== 'boolean'
+        ) {
+          sendError(res, 400, 'VALIDATION', 'Invalid import request', reqId);
+          return;
+        }
+        const kind = body.kind as DataKind;
+        const format = body.format as ImportFormat;
+        const fileName = body.file_name;
+        const content = body.content;
+        const onDuplicate = body.on_duplicate as DuplicatePolicy;
+        const dryRun = body.dry_run;
+
+        // Global forbidden value scan (never echo value)
+        if (FORBIDDEN_VALUE_RE.test(content)) {
+          sendError(
+            res,
+            400,
+            'FORBIDDEN_FIELD',
+            'File contains forbidden credential or token data',
+            reqId,
+          );
+          return;
+        }
+
+        interface ParsedImportRow {
+          line: number;
+          uid?: string;
+          name?: string;
+          status?: string;
+          note?: string;
+          group?: string;
+          account_uid?: string;
+          hasStatus: boolean;
+          hasNote: boolean;
+          hasGroup: boolean;
+          hasAccountUid: boolean;
+          invalidRow?: boolean;
+        }
+
+        const parsedRows: ParsedImportRow[] = [];
+        const allowedFields =
+          kind === 'accounts'
+            ? new Set(['uid', 'name', 'status', 'note', 'group'])
+            : new Set(['uid', 'name', 'status', 'note', 'account_uid']);
+        const ignoredExportFields = new Set([
+          'id',
+          'source',
+          'updated_at',
+          'created_at',
+          'synced_at',
+          'pages_count',
+          'account_name',
+          'group_name',
+        ]);
+
+        if (format === 'txt') {
+          const lines = content.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const rawLine = lines[i]!.trim();
+            if (!rawLine) continue;
+            const parts = rawLine.split('|');
+            if (parts.length > 2) {
+              parsedRows.push({
+                line: i + 1,
+                invalidRow: true,
+                hasStatus: false,
+                hasNote: false,
+                hasGroup: false,
+                hasAccountUid: false,
+              });
+              continue;
+            }
+            const uid = parts[0]!.trim();
+            const name = parts[1]?.trim();
+            parsedRows.push({
+              line: i + 1,
+              uid,
+              name: name || uid,
+              hasStatus: false,
+              hasNote: false,
+              hasGroup: false,
+              hasAccountUid: false,
+            });
+          }
+        } else if (format === 'csv') {
+          const rows = parseCsvRows(content);
+          if (rows.length === 0) {
+            sendError(res, 400, 'UNREADABLE_FILE', 'Empty CSV file', reqId);
+            return;
+          }
+          const headers = rows[0]!.map((h) => h.trim().toLowerCase());
+          for (const h of headers) {
+            if (FORBIDDEN_KEY_RE.test(h)) {
+              sendError(
+                res,
+                400,
+                'FORBIDDEN_FIELD',
+                'CSV header contains forbidden field',
+                reqId,
+              );
+              return;
+            }
+            if (h && !allowedFields.has(h) && !ignoredExportFields.has(h)) {
+              sendError(res, 400, 'UNKNOWN_FIELD', `Unknown column: ${h}`, reqId);
+              return;
+            }
+          }
+          if (!headers.includes('uid')) {
+            sendError(res, 400, 'UNREADABLE_FILE', 'CSV missing uid header', reqId);
+            return;
+          }
+          for (let r = 1; r < rows.length; r++) {
+            const cols = rows[r]!;
+            const getCol = (key: string) => {
+              const idx = headers.indexOf(key);
+              return idx >= 0 ? (cols[idx] ?? '').trim() : undefined;
+            };
+            const uid = getCol('uid') ?? '';
+            const name = getCol('name');
+            parsedRows.push({
+              line: r + 1,
+              uid,
+              name: name && name.length > 0 ? name : uid,
+              status: getCol('status'),
+              note: getCol('note'),
+              group: getCol('group'),
+              account_uid: getCol('account_uid'),
+              hasStatus: headers.includes('status'),
+              hasNote: headers.includes('note'),
+              hasGroup: headers.includes('group'),
+              hasAccountUid: headers.includes('account_uid'),
+            });
+          }
+        } else {
+          let rawJson: unknown;
+          try {
+            rawJson = JSON.parse(content) as unknown;
+          } catch {
+            sendError(res, 400, 'UNREADABLE_FILE', 'Invalid JSON', reqId);
+            return;
+          }
+          if (!Array.isArray(rawJson)) {
+            sendError(res, 400, 'UNREADABLE_FILE', 'JSON must be an array of objects', reqId);
+            return;
+          }
+          for (let i = 0; i < rawJson.length; i++) {
+            const item = rawJson[i];
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              parsedRows.push({
+                line: i + 1,
+                invalidRow: true,
+                hasStatus: false,
+                hasNote: false,
+                hasGroup: false,
+                hasAccountUid: false,
+              });
+              continue;
+            }
+            const rec = item as Record<string, unknown>;
+            for (const key of Object.keys(rec)) {
+              const low = key.toLowerCase();
+              if (FORBIDDEN_KEY_RE.test(low)) {
+                sendError(
+                  res,
+                  400,
+                  'FORBIDDEN_FIELD',
+                  'JSON contains forbidden credential field',
+                  reqId,
+                );
+                return;
+              }
+              if (!allowedFields.has(low) && !ignoredExportFields.has(low)) {
+                sendError(res, 400, 'UNKNOWN_FIELD', `Unknown field: ${key}`, reqId);
+                return;
+              }
+            }
+            const uid = rec.uid !== undefined && rec.uid !== null ? String(rec.uid).trim() : '';
+            const rawName = rec.name !== undefined && rec.name !== null ? String(rec.name).trim() : '';
+            parsedRows.push({
+              line: i + 1,
+              uid,
+              name: rawName || uid,
+              status: rec.status !== undefined && rec.status !== null ? String(rec.status).trim() : undefined,
+              note: rec.note !== undefined && rec.note !== null ? String(rec.note) : undefined,
+              group: rec.group !== undefined && rec.group !== null ? String(rec.group).trim() : undefined,
+              account_uid:
+                rec.account_uid !== undefined && rec.account_uid !== null
+                  ? String(rec.account_uid).trim()
+                  : undefined,
+              hasStatus: 'status' in rec,
+              hasNote: 'note' in rec,
+              hasGroup: 'group' in rec,
+              hasAccountUid: 'account_uid' in rec,
+            });
+          }
+        }
+
+        if (parsedRows.length > 20_000) {
+          sendError(res, 400, 'TOO_MANY_ROWS', 'At most 20000 rows allowed', reqId);
+          return;
+        }
+
+        const seenInFile = new Set<string>();
+        const errors: RowError[] = [];
+        let createdCount = 0;
+        let updatedCount = 0;
+        let unchangedCount = 0;
+        let skippedCount = 0;
+        let failedCount = 0;
+
+        const nowIso = new Date().toISOString();
+        const runId = dryRun ? null : `run-${crypto.randomUUID().slice(0, 8)}`;
+
+        const ensureAccountGroup = (name: string): Group => {
+          const existing = groups.find(
+            (g) => g.kind === 'account' && g.name.toLowerCase() === name.toLowerCase(),
+          );
+          if (existing) return existing;
+          const created: Group = {
+            id: `grp-account-${crypto.randomUUID().slice(0, 6)}`,
+            kind: 'account',
+            name,
+            note: '',
+            members: 0,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          groups.push(created);
+          return created;
+        };
+
+        for (const row of parsedRows) {
+          if (row.invalidRow) {
+            failedCount += 1;
+            errors.push({ line: row.line, uid: null, code: 'INVALID_ROW' });
+            continue;
+          }
+          const uid = row.uid ?? '';
+          if (!UID_RE.test(uid)) {
+            failedCount += 1;
+            errors.push({ line: row.line, uid: uid || null, code: 'INVALID_UID' });
+            continue;
+          }
+          if (seenInFile.has(uid)) {
+            failedCount += 1;
+            errors.push({ line: row.line, uid, code: 'DUPLICATE_IN_FILE' });
+            continue;
+          }
+          seenInFile.add(uid);
+
+          const name = (row.name ?? uid).trim();
+          if (name.length < 1 || name.length > 120) {
+            failedCount += 1;
+            errors.push({ line: row.line, uid, code: 'INVALID_NAME' });
+            continue;
+          }
+          let status: AccessStatus | undefined;
+          if (row.hasStatus && row.status) {
+            const up = row.status.toUpperCase() as AccessStatus;
+            if (!VALID_ACCESS_STATUSES.has(up)) {
+              failedCount += 1;
+              errors.push({ line: row.line, uid, code: 'INVALID_STATUS' });
+              continue;
+            }
+            status = up;
+          }
+          if (row.hasNote && row.note && row.note.length > 500) {
+            failedCount += 1;
+            errors.push({ line: row.line, uid, code: 'INVALID_NOTE' });
+            continue;
+          }
+
+          if (kind === 'accounts') {
+            if (row.hasGroup && row.group && row.group.length > 60) {
+              failedCount += 1;
+              errors.push({ line: row.line, uid, code: 'INVALID_GROUP' });
+              continue;
+            }
+            const existingIdx = accounts.findIndex((a) => a.uid === uid);
+            if (existingIdx >= 0) {
+              if (onDuplicate === 'skip') {
+                skippedCount += 1;
+                continue;
+              }
+              const cur = accounts[existingIdx]!;
+              const nextName = name;
+              const nextStatus = status ?? cur.status;
+              const nextNote = row.hasNote ? (row.note ?? '') : cur.note;
+              const nextGroupName = row.hasGroup
+                ? row.group || null
+                : cur.group_name;
+              const changedFields: ChangeEntry[] = [];
+              if (nextName !== cur.name) changedFields.push({ field: 'name', old: cur.name, new: nextName });
+              if (nextStatus !== cur.status) changedFields.push({ field: 'status', old: cur.status, new: nextStatus });
+              if (nextNote !== cur.note) changedFields.push({ field: 'note', old: cur.note || null, new: nextNote || null });
+              if (nextGroupName !== cur.group_name) changedFields.push({ field: 'group', old: cur.group_name, new: nextGroupName });
+              if (changedFields.length === 0) {
+                unchangedCount += 1;
+                continue;
+              }
+              updatedCount += 1;
+              if (!dryRun) {
+                const grp = nextGroupName ? ensureAccountGroup(nextGroupName) : null;
+                accounts[existingIdx] = {
+                  ...cur,
+                  name: nextName,
+                  status: nextStatus,
+                  note: nextNote,
+                  group_id: grp?.id ?? null,
+                  group_name: grp?.name ?? null,
+                  source: 'import',
+                  synced_at: nowIso,
+                  updated_at: nowIso,
+                };
+                addHistory(accountHistory, cur.id, currentUser.username, 'imported', changedFields, runId);
+              }
+            } else {
+              createdCount += 1;
+              if (!dryRun) {
+                const grp = row.group ? ensureAccountGroup(row.group) : null;
+                const created: Account = {
+                  id: `acc-${crypto.randomUUID().slice(0, 8)}`,
+                  uid,
+                  name,
+                  group_id: grp?.id ?? null,
+                  group_name: grp?.name ?? null,
+                  pages_count: 0,
+                  status: status ?? 'PENDING',
+                  note: row.note ?? '',
+                  source: 'import',
+                  synced_at: nowIso,
+                  created_at: nowIso,
+                  updated_at: nowIso,
+                };
+                accounts.unshift(created);
+                addHistory(
+                  accountHistory,
+                  created.id,
+                  currentUser.username,
+                  'imported',
+                  [{ field: 'name', old: null, new: created.name }],
+                  runId,
+                );
+              }
+            }
+          } else {
+            let linkedAcc: Account | null = null;
+            if (row.hasAccountUid && row.account_uid) {
+              const found = accounts.find((a) => a.uid === row.account_uid);
+              if (!found) {
+                failedCount += 1;
+                errors.push({ line: row.line, uid, code: 'UNKNOWN_ACCOUNT' });
+                continue;
+              }
+              linkedAcc = found;
+            }
+            const existingIdx = pages.findIndex((p) => p.uid === uid);
+            if (existingIdx >= 0) {
+              if (onDuplicate === 'skip') {
+                skippedCount += 1;
+                continue;
+              }
+              const cur = pages[existingIdx]!;
+              const nextName = name;
+              const nextStatus = status ?? cur.status;
+              const nextNote = row.hasNote ? (row.note ?? '') : cur.note;
+              const nextAccId = row.hasAccountUid ? (linkedAcc?.id ?? null) : cur.account_id;
+              const nextAccUid = row.hasAccountUid ? (linkedAcc?.uid ?? null) : cur.account_uid;
+              const nextAccName = row.hasAccountUid ? (linkedAcc?.name ?? null) : cur.account_name;
+              const changedFields: ChangeEntry[] = [];
+              if (nextName !== cur.name) changedFields.push({ field: 'name', old: cur.name, new: nextName });
+              if (nextStatus !== cur.status) changedFields.push({ field: 'status', old: cur.status, new: nextStatus });
+              if (nextNote !== cur.note) changedFields.push({ field: 'note', old: cur.note || null, new: nextNote || null });
+              if (nextAccName !== cur.account_name) changedFields.push({ field: 'account', old: cur.account_name, new: nextAccName });
+              if (changedFields.length === 0) {
+                unchangedCount += 1;
+                continue;
+              }
+              updatedCount += 1;
+              if (!dryRun) {
+                pages[existingIdx] = {
+                  ...cur,
+                  name: nextName,
+                  status: nextStatus,
+                  note: nextNote,
+                  account_id: nextAccId,
+                  account_uid: nextAccUid,
+                  account_name: nextAccName,
+                  source: 'import',
+                  synced_at: nowIso,
+                  updated_at: nowIso,
+                };
+                addHistory(pageHistory, cur.id, currentUser.username, 'imported', changedFields, runId);
+              }
+            } else {
+              createdCount += 1;
+              if (!dryRun) {
+                const created: ManagedPage = {
+                  id: `pg-${crypto.randomUUID().slice(0, 8)}`,
+                  uid,
+                  name,
+                  account_id: linkedAcc?.id ?? null,
+                  account_uid: linkedAcc?.uid ?? null,
+                  account_name: linkedAcc?.name ?? null,
+                  status: status ?? 'PENDING',
+                  note: row.note ?? '',
+                  source: 'import',
+                  synced_at: nowIso,
+                  created_at: nowIso,
+                  updated_at: nowIso,
+                };
+                pages.unshift(created);
+                addHistory(
+                  pageHistory,
+                  created.id,
+                  currentUser.username,
+                  'imported',
+                  [{ field: 'name', old: null, new: created.name }],
+                  runId,
+                );
+              }
+            }
+          }
+        }
+
+        if (!dryRun && runId) {
+          recomputeGroupMembers();
+          recomputeAccountPageCounts();
+          const state: RunState =
+            failedCount === 0
+              ? 'SUCCESS'
+              : createdCount + updatedCount + unchangedCount + skippedCount > 0
+                ? 'PARTIAL'
+                : 'FAILED';
+          const run: SyncRun = {
+            id: runId,
+            source: 'import',
+            kind,
+            state,
+            actor_name: currentUser.username,
+            file_name: fileName,
+            integration_id: null,
+            started_at: nowIso,
+            finished_at: nowIso,
+            total: parsedRows.length,
+            created: createdCount,
+            updated: updatedCount,
+            unchanged: unchangedCount,
+            skipped: skippedCount,
+            failed: failedCount,
+            error_code: null,
+          };
+          syncRuns.unshift(run);
+          syncRunErrors.set(runId, errors.slice(0, 1000));
+          recordActivity({
+            actor_type: 'user',
+            actor_id: currentUser.id,
+            actor_name: currentUser.username,
+            action: `${kind}.imported`,
+            details: { run_id: runId, count: createdCount + updatedCount },
+            request_id: reqId,
+          });
+          broadcastDataChanged([kind, 'groups', 'sync']);
+          broadcastSse('overview.changed', buildOverview());
+        }
+
+        const result: ImportResult = {
+          run_id: runId,
+          dry_run: dryRun,
+          total: parsedRows.length,
+          created: createdCount,
+          updated: updatedCount,
+          unchanged: unchangedCount,
+          skipped: skippedCount,
+          failed: failedCount,
+          errors: errors.slice(0, 100),
+        };
+        sendJson(res, 200, result, reqId);
+        return;
+      }
+
+      // GET /sync/status
+      if (method === 'GET' && subPath === '/sync/status') {
+        const lastSeenDev = devices
+          .map((d) => d.last_seen_at)
+          .filter((v): v is string => Boolean(v))
+          .sort()
+          .at(-1) ?? null;
+        const lastAccSync = accounts
+          .map((a) => a.synced_at)
+          .filter((v): v is string => Boolean(v))
+          .sort()
+          .at(-1) ?? null;
+        const lastPageSync = pages
+          .map((p) => p.synced_at)
+          .filter((v): v is string => Boolean(v))
+          .sort()
+          .at(-1) ?? null;
+        const cutoff24h = Date.now() - 24 * 3_600_000;
+        const statusPayload: SyncStatus = {
+          devices: devicesEnabled
+            ? {
+                total: devices.filter((d) => d.approval !== 'REVOKED').length,
+                online: devices.filter((d) => d.approval === 'APPROVED' && d.status === 'ONLINE').length,
+                offline: devices.filter((d) => d.approval === 'APPROVED' && d.status === 'OFFLINE').length,
+                never_seen: devices.filter((d) => d.last_seen_at === null).length,
+                last_seen_at: lastSeenDev,
+              }
+            : null,
+          accounts: {
+            total: accounts.length,
+            never_synced: accounts.filter((a) => a.synced_at === null).length,
+            last_synced_at: lastAccSync,
+          },
+          pages: {
+            total: pages.length,
+            never_synced: pages.filter((p) => p.synced_at === null).length,
+            last_synced_at: lastPageSync,
+          },
+          running: syncRuns.filter((r) => r.state === 'RUNNING'),
+          last_import: syncRuns.find((r) => r.source === 'import') ?? null,
+          last_api: syncRuns.find((r) => r.source === 'api') ?? null,
+          failed_24h: syncRuns.filter(
+            (r) => r.state === 'FAILED' && new Date(r.started_at).getTime() >= cutoff24h,
+          ).length,
+        };
+        sendJson(res, 200, statusPayload, reqId);
+        return;
+      }
+
+      // GET /sync/runs
+      if (method === 'GET' && subPath === '/sync/runs') {
+        const source = sp.get('source');
+        const kind = sp.get('kind');
+        const state = sp.get('state');
+        const filtered = syncRuns.filter((r) => {
+          if (source && r.source !== source) return false;
+          if (kind && r.kind !== kind) return false;
+          if (state && r.state !== state) return false;
+          return true;
+        });
+        sendJson(res, 200, pageOf(filtered, sp), reqId);
+        return;
+      }
+
+      // GET /sync/runs/:id/errors
+      const runErrMatch = /^\/sync\/runs\/([^/]+)\/errors$/.exec(subPath);
+      if (runErrMatch && method === 'GET') {
+        const runId = decodeURIComponent(runErrMatch[1]!);
+        if (!syncRuns.some((r) => r.id === runId)) {
+          sendError(res, 404, 'NOT_FOUND', 'Sync run not found', reqId);
+          return;
+        }
+        sendJson(res, 200, pageOf(syncRunErrors.get(runId) ?? [], sp), reqId);
+        return;
+      }
+
+      // /integrations (admin)
+      if (subPath === '/integrations' || subPath.startsWith('/integrations/')) {
+        if (currentUser.role !== 'admin') {
+          sendError(res, 403, 'FORBIDDEN', 'Admin role required', reqId);
+          return;
+        }
+        if (method === 'GET' && subPath === '/integrations') {
+          sendJson(
+            res,
+            200,
+            {
+              configured: integrationsConfigured,
+              missing: integrationsConfigured
+                ? []
+                : ['META_APP_ID', 'META_APP_SECRET', 'INTEGRATION_KEY', 'PUBLIC_URL'],
+              redirect_uri: 'https://farmjob.example.com/api/v1/integrations/meta/callback',
+              items: integrations,
+            },
+            reqId,
+          );
+          return;
+        }
+        if (method === 'POST' && subPath === '/integrations/meta/authorize') {
+          if (!integrationsConfigured) {
+            sendError(res, 409, 'NOT_CONFIGURED', 'Meta integration is not configured', reqId);
+            return;
+          }
+          const state = crypto.randomBytes(12).toString('hex');
+          pendingOauthStates.set(state, {
+            sessionToken: storedSess.token,
+            createdAt: Date.now(),
+          });
+          sendJson(
+            res,
+            200,
+            {
+              url: `/api/v1/integrations/meta/callback?code=mock-oauth-code&state=${state}`,
+            },
+            reqId,
+          );
+          return;
+        }
+        const intMatch = /^\/integrations\/([^/]+)(?:\/(sync|disconnect))?$/.exec(subPath);
+        if (intMatch) {
+          const intId = decodeURIComponent(intMatch[1]!);
+          const action = intMatch[2];
+          const idx = integrations.findIndex((i) => i.id === intId);
+          if (idx < 0) {
+            sendError(res, 404, 'NOT_FOUND', 'Integration not found', reqId);
+            return;
+          }
+          const item = integrations[idx]!;
+          if (!action && method === 'PATCH') {
+            const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+            if (!body || hasUnknownKeys(body, ['account_id']) || !('account_id' in body)) {
+              sendError(res, 400, 'VALIDATION', 'account_id required', reqId);
+              return;
+            }
+            let linked: Account | null = null;
+            if (body.account_id !== null) {
+              const found = accounts.find((a) => a.id === body.account_id);
+              if (!found) {
+                sendError(res, 404, 'NOT_FOUND', 'Account not found', reqId);
+                return;
+              }
+              linked = found;
+            }
+            const updated: Integration = {
+              ...item,
+              account_id: linked?.id ?? null,
+              account_name: linked?.name ?? null,
+            };
+            integrations[idx] = updated;
+            recordActivity({
+              actor_type: 'user',
+              actor_id: currentUser.id,
+              actor_name: currentUser.username,
+              action: 'integration.linked',
+              target_type: 'integration',
+              target_id: item.id,
+              request_id: reqId,
+            });
+            broadcastDataChanged(['integrations']);
+            sendJson(res, 200, updated, reqId);
+            return;
+          }
+          if (action === 'sync' && method === 'POST') {
+            if (item.state !== 'CONNECTED') {
+              sendError(res, 409, 'INVALID_STATE', 'Integration is not connected', reqId);
+              return;
+            }
+            const nowIso = new Date().toISOString();
+            const run: SyncRun = {
+              id: `run-${crypto.randomUUID().slice(0, 8)}`,
+              source: 'api',
+              kind: 'pages',
+              state: 'SUCCESS',
+              actor_name: currentUser.username,
+              file_name: null,
+              integration_id: item.id,
+              started_at: nowIso,
+              finished_at: nowIso,
+              total: Math.max(1, item.pages_count),
+              created: 0,
+              updated: Math.max(1, item.pages_count),
+              unchanged: 0,
+              skipped: 0,
+              failed: 0,
+              error_code: null,
+            };
+            syncRuns.unshift(run);
+            integrations[idx] = { ...item, last_sync_at: nowIso, last_error: null };
+            recordActivity({
+              actor_type: 'user',
+              actor_id: currentUser.id,
+              actor_name: currentUser.username,
+              action: 'integration.synced',
+              target_type: 'integration',
+              target_id: item.id,
+              details: { run_id: run.id },
+              request_id: reqId,
+            });
+            broadcastDataChanged(['integrations', 'sync', 'pages']);
+            sendJson(res, 202, run, reqId);
+            return;
+          }
+          if (action === 'disconnect' && method === 'POST') {
+            const updated: Integration = {
+              ...item,
+              state: 'DISCONNECTED',
+              expires_at: null,
+            };
+            integrations[idx] = updated;
+            recordActivity({
+              actor_type: 'user',
+              actor_id: currentUser.id,
+              actor_name: currentUser.username,
+              action: 'integration.disconnected',
+              target_type: 'integration',
+              target_id: item.id,
+              request_id: reqId,
+            });
+            broadcastDataChanged(['integrations']);
+            sendJson(res, 200, updated, reqId);
+            return;
+          }
+        }
+      }
+
+      // GET /stats
+      if (method === 'GET' && subPath === '/stats') {
+        const rawDays = Number.parseInt(sp.get('days') ?? '30', 10);
+        if (![7, 30, 90].includes(rawDays)) {
+          sendError(res, 400, 'VALIDATION', 'days must be 7, 30, or 90', reqId);
+          return;
+        }
+        const bucketize = (vals: Array<string | null>) => {
+          const map = new Map<string | null, number>();
+          for (const v of vals) map.set(v, (map.get(v) ?? 0) + 1);
+          return Array.from(map.entries()).map(([key, count]) => ({ key, count }));
+        };
+        const activeDevs = devices.filter((d) => d.approval !== 'REVOKED');
+        const days = Array.from({ length: rawDays }).map((_, idx) => {
+          const d = new Date(baseNow - (rawDays - 1 - idx) * 86_400_000);
+          return {
+            day: d.toISOString().slice(0, 10),
+            devices_online: devicesEnabled ? Math.min(activeDevs.length, 6 + (idx % 5)) : 0,
+            device_events: devicesEnabled ? 40 + ((idx * 13) % 85) : 0,
+            account_changes: 2 + (idx % 6),
+            page_changes: 3 + ((idx * 3) % 9),
+          };
+        });
+        const stats: Stats = {
+          devices: devicesEnabled
+            ? {
+                by_group: bucketize(activeDevs.map((d) => d.group_name)),
+                by_model: bucketize(activeDevs.map((d) => d.model)),
+                by_os: bucketize(activeDevs.map((d) => d.os_version)),
+                by_app: bucketize(activeDevs.map((d) => d.app_version)),
+              }
+            : null,
+          accounts: {
+            by_status: bucketize(accounts.map((a) => a.status)),
+            by_group: bucketize(accounts.map((a) => a.group_name)),
+          },
+          pages: {
+            by_status: bucketize(pages.map((p) => p.status)),
+            without_account: pages.filter((p) => p.account_id === null).length,
+          },
+          days,
+        };
+        sendJson(res, 200, stats, reqId);
+        return;
+      }
+
+      // GET /permissions
+      if (method === 'GET' && subPath === '/permissions') {
+        sendJson(res, 200, { items: PERMISSIONS_MATRIX }, reqId);
+        return;
       }
 
       // Enrollment codes (operator+)
@@ -1098,8 +3753,7 @@ export async function startMockServer(opts?: {
             sendError(res, 400, 'VALIDATION', 'Invalid enrollment code payload', reqId);
             return;
           }
-          const ttl =
-            body.ttl_minutes === undefined ? 60 : Number(body.ttl_minutes);
+          const ttl = body.ttl_minutes === undefined ? 60 : Number(body.ttl_minutes);
           if (!Number.isInteger(ttl) || ttl < 5 || ttl > 1440) {
             sendError(res, 400, 'VALIDATION', 'Invalid ttl_minutes', reqId);
             return;
@@ -1117,7 +3771,6 @@ export async function startMockServer(opts?: {
             device_id: null,
           };
           enrollmentCodes.unshift(meta);
-          plainCodeMap.set(plain, id);
           recordActivity({
             actor_type: 'user',
             actor_id: currentUser.id,
@@ -1125,7 +3778,6 @@ export async function startMockServer(opts?: {
             action: 'enrollment_code.created',
             target_type: 'enrollment_code',
             target_id: id,
-            details: { label: meta.label, ttl_minutes: ttl },
             request_id: reqId,
           });
           const created: EnrollmentCodeCreated = { ...meta, code: plain };
@@ -1138,28 +3790,12 @@ export async function startMockServer(opts?: {
       if (method === 'GET' && subPath === '/alerts') {
         const stFilter = sp.get('state') as AlertState | null;
         const typeFilter = sp.get('type') as AlertType | null;
-        const page = Math.max(1, Number.parseInt(sp.get('page') ?? '1', 10) || 1);
-        const pageSize = Math.min(
-          100,
-          Math.max(1, Number.parseInt(sp.get('page_size') ?? '25', 10) || 25),
-        );
         const filtered = alerts.filter((a) => {
           if (stFilter && a.state !== stFilter) return false;
           if (typeFilter && a.type !== typeFilter) return false;
           return true;
         });
-        const start = (page - 1) * pageSize;
-        sendJson(
-          res,
-          200,
-          {
-            items: filtered.slice(start, start + pageSize),
-            total: filtered.length,
-            page,
-            page_size: pageSize,
-          },
-          reqId,
-        );
+        sendJson(res, 200, pageOf(filtered, sp), reqId);
         return;
       }
 
@@ -1207,6 +3843,7 @@ export async function startMockServer(opts?: {
       const getFilteredActivities = (): Activity[] => {
         const q = (sp.get('q') ?? '').trim().toLowerCase();
         const actorType = sp.get('actor_type') as ActorType | null;
+        const category = sp.get('category') as ActivityCategory | null;
         const action = (sp.get('action') ?? '').trim().toLowerCase();
         const deviceId = sp.get('device_id');
         const fromIso = sp.get('from');
@@ -1215,6 +3852,7 @@ export async function startMockServer(opts?: {
         const toTs = toIso ? new Date(toIso).getTime() : null;
 
         return activities.filter((act) => {
+          if (category && classifyActivityCategory(act.action) !== category) return false;
           if (actorType && act.actor_type !== actorType) return false;
           if (action && !act.action.toLowerCase().includes(action)) return false;
           if (deviceId && act.device_id !== deviceId) return false;
@@ -1232,30 +3870,11 @@ export async function startMockServer(opts?: {
         });
       };
 
-      // GET /activity
       if (method === 'GET' && subPath === '/activity') {
-        const list = getFilteredActivities();
-        const page = Math.max(1, Number.parseInt(sp.get('page') ?? '1', 10) || 1);
-        const pageSize = Math.min(
-          100,
-          Math.max(1, Number.parseInt(sp.get('page_size') ?? '25', 10) || 25),
-        );
-        const start = (page - 1) * pageSize;
-        sendJson(
-          res,
-          200,
-          {
-            items: list.slice(start, start + pageSize),
-            total: list.length,
-            page,
-            page_size: pageSize,
-          },
-          reqId,
-        );
+        sendJson(res, 200, pageOf(getFilteredActivities(), sp), reqId);
         return;
       }
 
-      // GET /activity/export.csv (admin)
       if (method === 'GET' && subPath === '/activity/export.csv') {
         if (currentUser.role !== 'admin') {
           sendError(res, 403, 'FORBIDDEN', 'Admin role required', reqId);
@@ -1310,15 +3929,7 @@ export async function startMockServer(opts?: {
           ...s,
           at: isoOffset(-(metricSamples.length - 1 - idx) * stepMinutes),
         }));
-        sendJson(
-          res,
-          200,
-          {
-            current: pts[pts.length - 1] ?? null,
-            items: pts,
-          },
-          reqId,
-        );
+        sendJson(res, 200, { current: pts[pts.length - 1] ?? null, items: pts }, reqId);
         return;
       }
 
@@ -1415,7 +4026,7 @@ export async function startMockServer(opts?: {
             actor_id: currentUser.id,
             actor_name: currentUser.username,
             action: 'settings.updated',
-            details: { version: settings.version },
+            details: { fields: Object.keys(body).filter((k) => k !== 'version') },
             request_id: reqId,
           });
           sendJson(res, 200, settings, reqId);
@@ -1468,7 +4079,7 @@ export async function startMockServer(opts?: {
             action: 'user.created',
             target_type: 'user',
             target_id: created.id,
-            details: { username: created.username, role: created.role },
+            details: { new_role: created.role },
             request_id: reqId,
           });
           sendJson(res, 201, toPublicUser(created), reqId);
@@ -1502,7 +4113,6 @@ export async function startMockServer(opts?: {
         const nextDisabled =
           body.disabled !== undefined ? Boolean(body.disabled) : target.disabled;
 
-        // Check LAST_ADMIN invariant
         const enabledAdminsAfter = users.filter((u) => {
           const r = u.id === target.id ? nextRole : u.role;
           const d = u.id === target.id ? nextDisabled : u.disabled;
@@ -1522,13 +4132,13 @@ export async function startMockServer(opts?: {
           return;
         }
 
+        const oldRole = target.role;
         target.role = nextRole;
         target.disabled = nextDisabled;
         if (typeof body.password === 'string') {
           target.password = body.password;
         }
 
-        // Delete target user's sessions per spec
         for (const [tok, s] of Array.from(sessions.entries())) {
           if (s.userId === target.id) {
             sessions.delete(tok);
@@ -1543,7 +4153,7 @@ export async function startMockServer(opts?: {
           action: 'user.updated',
           target_type: 'user',
           target_id: target.id,
-          details: { username: target.username, role: target.role, disabled: target.disabled },
+          details: { old_role: oldRole, new_role: target.role, disabled: target.disabled },
           request_id: reqId,
         });
         sendJson(res, 200, toPublicUser(target), reqId);
@@ -1599,6 +4209,12 @@ export async function startMockServer(opts?: {
     setEnvironment: (env: AppEnvironment) => {
       environment = env;
     },
+    setDevicesEnabled: (enabled: boolean) => {
+      devicesEnabled = enabled;
+    },
+    setIntegrationsConfigured: (configured: boolean) => {
+      integrationsConfigured = configured;
+    },
     bumpSettingsVersionExternally: (patch?: Partial<Settings>) => {
       settings = {
         ...settings,
@@ -1633,6 +4249,9 @@ export async function startMockServer(opts?: {
     emitSseEvent: (eventName: string, payload: unknown) => {
       broadcastSse(eventName, payload);
     },
+    emitDataChanged: (kinds: DataChange[]) => {
+      broadcastDataChanged(kinds);
+    },
     updateDeviceAndBroadcast: (id: string, patch: Partial<Device>) => {
       const idx = devices.findIndex((d) => d.id === id);
       if (idx < 0) return null;
@@ -1643,46 +4262,55 @@ export async function startMockServer(opts?: {
       };
       devices[idx] = updated;
       broadcastSse('device.updated', updated);
+      broadcastDataChanged(['devices']);
+      return updated;
+    },
+    updateAccountAndBroadcast: (id: string, patch: Partial<Account>) => {
+      const idx = accounts.findIndex((a) => a.id === id);
+      if (idx < 0) return null;
+      const updated: Account = {
+        ...accounts[idx]!,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      accounts[idx] = updated;
+      broadcastDataChanged(['accounts']);
       return updated;
     },
     openAlertAndBroadcast: (partial?: Partial<Alert>) => {
-      const created: Alert = {
-        id: `alt-live-${crypto.randomUUID().slice(0, 6)}`,
-        type: 'HOST_CPU',
+      const al: Alert = {
+        id: `alt-${crypto.randomUUID().slice(0, 6)}`,
+        type: partial?.type ?? 'HOST_CPU',
         state: 'OPEN',
-        severity: 'critical',
-        device_id: null,
-        device_name: null,
-        value: 96.4,
+        severity: partial?.severity ?? 'warning',
+        device_id: partial?.device_id ?? null,
+        device_name: partial?.device_name ?? null,
+        value: partial?.value ?? 92.5,
         opened_at: new Date().toISOString(),
         acked_at: null,
         acked_by: null,
         resolved_at: null,
-        ...partial,
       };
-      alerts.unshift(created);
-      broadcastSse('alert.updated', created);
+      alerts.unshift(al);
+      broadcastSse('alert.updated', al);
       broadcastSse('overview.changed', buildOverview());
-      return created;
+      return al;
     },
     close: async () => {
       for (const sub of Array.from(sseClients)) {
         sseClients.delete(sub);
         try {
-          sub.res.destroy();
+          sub.res.end();
         } catch {
           // ignore
         }
       }
-      server.closeAllConnections();
+      if ('closeAllConnections' in server) {
+        server.closeAllConnections();
+      }
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
     },
   };
-}
-
-if (import.meta.main) {
-  const srv = await startMockServer();
-  console.log(`Mock FarmJob API listening on ${srv.url}`);
 }

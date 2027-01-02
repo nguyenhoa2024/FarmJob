@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { save } from './routes/metadata.ts'
 import { resolve } from 'node:path'
 import { restore } from './store/backup.ts'
 import { open, password, iso } from './db.ts'
@@ -14,6 +16,7 @@ if (cmd === 'restore') {
 } else {
   if (extra.length || !['migrate', 'rollback', 'backup', 'purge', 'create-admin', 'seed-demo'].includes(cmd)) throw Error('Invalid command')
   if (cmd === 'backup' && !arg) throw Error('Expected backup <new-file>')
+  if (cmd === "seed-demo" && existsSync(config.dbPath)) throw Error("Already initialized")
   const store = open(config.dbPath)
   const { repo } = store
   try {
@@ -34,7 +37,14 @@ if (cmd === 'restore') {
         store.transaction(() => {
           if (demo && repo.hasUsers()) throw Error('Already initialized')
           repo.addUser(username, digest, 'admin', at)
-          if (demo && config.devicesEnabled) for (let i = 0; i < 5; i++)repo.demo(randomUUID(), randomUUID(), 'Demo ' + i, i ? 'APPROVED' : 'PENDING', at, at, i > 1 ? at : null)
+          if (demo) {
+            const group_id = randomUUID()
+            repo.demoGroup(group_id, at)
+            const account_id = save(repo, 'accounts', undefined, { uid: '00001', name: 'Mẫu tài khoản', group_id }, at, username)
+            save(repo, 'pages', undefined, { uid: '00002', name: 'Mẫu trang', account_id }, at, username)
+          }
+          if (demo && config.devicesEnabled) for (let i = 0; i < 5; i++)repo.demo(randomUUID(), randomUUID(), 'Mẫu máy ' + i, i ? 'APPROVED' : 'PENDING', at, at, i > 1 ? at : null)
+          if (demo && config.devicesEnabled) repo.demoDevices(randomUUID(), at)
         })
       }
     }

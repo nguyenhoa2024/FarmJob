@@ -224,6 +224,82 @@ export function CopyButton({
   );
 }
 
+export function InlineCopyButton({
+  value,
+  copyLabel,
+  copiedLabel,
+}: {
+  value: string;
+  copyLabel: string;
+  copiedLabel: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      title={copied ? copiedLabel : copyLabel}
+      aria-label={copied ? copiedLabel : copyLabel}
+      className="inline-flex min-h-10 min-w-10 lg:min-h-6 lg:min-w-6 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+    >
+      {copied ? (
+        <IconCheck width={13} height={13} className="text-[var(--status-ok)]" />
+      ) : (
+        <IconCopy width={13} height={13} />
+      )}
+    </button>
+  );
+}
+
+export function accessStatusTone(
+  status: 'AUTHORIZED' | 'PENDING' | 'EXPIRED' | 'REVOKED',
+): BadgeTone {
+  if (status === 'AUTHORIZED') return 'success';
+  if (status === 'PENDING') return 'warning';
+  if (status === 'EXPIRED') return 'warning';
+  return 'danger';
+}
+
+export function runStateTone(
+  state: 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED',
+): BadgeTone {
+  if (state === 'SUCCESS') return 'success';
+  if (state === 'RUNNING') return 'accent';
+  if (state === 'PARTIAL') return 'warning';
+  return 'danger';
+}
+
+export function integrationStateTone(
+  state: 'CONNECTED' | 'EXPIRED' | 'ERROR' | 'DISCONNECTED',
+): BadgeTone {
+  if (state === 'CONNECTED') return 'success';
+  if (state === 'EXPIRED') return 'warning';
+  if (state === 'ERROR') return 'danger';
+  return 'neutral';
+}
+
 export function CollapsibleFilterBar({
   activeCount,
   toggleLabel,
