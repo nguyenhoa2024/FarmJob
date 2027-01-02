@@ -2,7 +2,7 @@
 
 Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm.
 
-Commit gốc (hạ tầng và thiết bị): `d4feb36`. V4.0-V4.2 (tài khoản, Page, nhóm, import, tích hợp, tài liệu API, flow tests): `61d120b`. Tất cả các bộ test đã chạy lại trên commit cuối.
+Commit gốc (hạ tầng và thiết bị): `d4feb36`. V4.0-V4.2 (tài khoản, Page, nhóm, import, tích hợp, tài liệu API, flow tests): `61d120b`. V5.0 (Phone API, page-sync, jobs): `3a72e9b`. Tất cả các bộ test đã chạy lại trên commit cuối.
 
 | Loại | Kiểm tra | Kết quả |
 |---|---|---|
@@ -12,6 +12,7 @@ Commit gốc (hạ tầng và thiết bị): `d4feb36`. V4.0-V4.2 (tài khoản,
 | SERVER | HTTPS qua nginx thật: `NGINX=<đường dẫn> bash tools/ubuntu/test-proxy.sh` | 7/7 |
 | SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài từ 23,7 xuống 22,5 MiB |
 | API | Backend trên SQLite thật: `npm test` trong `backend/` | **46/46** |
+| API | Phone API (register, heartbeat, page-sync, jobs): `node --test test/phone.test.ts` trong `backend/` | **20/20** |
 | UI | Unit vitest: `npx vitest run` trong `frontend/` | **44/44** (8 files) |
 | UI | Playwright với máy chủ giả: `npm run e2e` trong `frontend/` | 7/7 |
 | UI | Luồng nghiệp vụ trên backend thật: `node tests/flows.ts` | **26/26** |
@@ -30,6 +31,30 @@ Commit gốc (hạ tầng và thiết bị): `d4feb36`. V4.0-V4.2 (tài khoản,
 | accounts: import wizard has format tabs | Import dialog hiện tab csv/txt/json |
 | integrations: unconfigured state shows missing vars, connect disabled | Tích hợp khi thiếu credential: hiện cảnh báo, không cho kết nối |
 | sync status and history pages load correctly | API `/sync/status` trả object, `/stats`, `/permissions` trả `{items:[...]}` |
+
+### Phone API V5.0 (trong 20/20)
+
+| Test | Phạm vi |
+|---|---|
+| register — creates a new device | Đăng ký thiết bị mới, nhận device_token |
+| register — validation fails without install_id | Validate required fields |
+| register — validation fails without name | Validate required fields |
+| register and approve — full flow | Đăng ký → duyệt → heartbeat thành công |
+| heartbeat — updates device info | Cập nhật thông tin thiết bị |
+| heartbeat — rejected without auth | 401 khi không có bearer token |
+| page-sync — syncs pages for an account | Đồng bộ pages, tạo sync run + items |
+| page-sync — duplicate sync_id is rejected | Trả DUPLICATE cho sync_id đã xử lý |
+| page-sync — missing pages marked STALE | Pages thiếu từ payload bị đánh dấu STALE |
+| sync-status — returns recent syncs | Trả lịch sử đồng bộ theo device |
+| page-sync — validation fails without sync_id | Validate required fields |
+| page-sync — validation fails without account | Validate required fields |
+| jobs — create and list via website API | Tạo job từ website, liệt kê jobs |
+| jobs — pull pending job from device | Pull job, claim với lease 5 phút |
+| jobs — report job result | Báo cáo kết quả SUCCESS |
+| jobs — cancel unclaimed job | Hủy job chưa claimed |
+| jobs — idempotency key prevents duplicates | Ngăn tạo job trùng |
+| website sync/page-runs endpoint | GET /sync/page-runs trả dữ liệu |
+| re-registration after revoke | Đăng ký lại sau khi bị thu hồi |
 
 Chức năng, backend, giao diện và công cụ vận hành đều được Codex hoặc Claude review. Người viết không tự nghiệm thu phần của mình.
 
