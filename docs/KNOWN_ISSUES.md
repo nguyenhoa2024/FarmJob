@@ -17,5 +17,7 @@ Chỉ ghi những điểm còn ảnh hưởng. Lỗi đã sửa nằm trong lị
 ## Chưa kiểm tra
 
 - Điện thoại thật: NOT_RUN. Không thuộc điều kiện hoàn thành của phạm vi hiện tại, xem [SCOPE](SCOPE.md).
-- Reverse proxy HTTPS và tên miền thật: NOT_RUN. Chủ máy tự cấu hình.
+- Tên miền và chứng chỉ thật: NOT_RUN. Mẫu nginx đã thử với nginx thật và chứng chỉ tự ký. Mẫu Caddy chưa chạy thử.
+- Chép backup sang máy khác thật: NOT_RUN. Lệnh đã thử với đích cục bộ và với một ssh giả.
+- GitHub Actions: NOT_RUN vì token trên máy thiếu quyền `workflow`. Phần lớn các bước đã chạy đạt trong một bản clone sạch. Chưa chạy bước shellcheck vì máy không có công cụ này.
 - Cài systemd unit và khởi động lại máy thật: NOT_RUN. Chủ máy thực hiện theo [DEPLOYMENT](DEPLOYMENT.md).
