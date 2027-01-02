@@ -1,6 +1,9 @@
 const data = '/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/'
 export function env(e = process.env) {
+  const environment = e.APP_ENV ?? "production"
+  if (environment !== "production" && environment !== "staging") throw Error("Invalid APP_ENV")
   return {
+    environment,
     devicesEnabled: e.DEVICES_ENABLED === 'true',
     backupDir: e.BACKUP_DIR || '/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/backups',
     host: e.HOST || '127.0.0.1',

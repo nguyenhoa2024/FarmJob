@@ -6,7 +6,7 @@ import type { Row } from './db.ts'
 export const spec = parse(readFileSync(new URL('../../docs/openapi.yaml', import.meta.url), 'utf8'))
 const validator = new Ajv({ strict: false, allowUnionTypes: true })
 formats.default(validator)
-function expand(schema: any): any {
+export function expand(schema: any): any {
   if (!schema || typeof schema !== 'object') return schema
   if (schema.$ref) return expand(schema.$ref.split('/').slice(1).reduce((o: Row, k: string) => o[k], spec))
   if (Array.isArray(schema)) return schema.map(expand)

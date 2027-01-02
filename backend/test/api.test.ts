@@ -18,7 +18,9 @@ test('migration cycle, backup and restore', async () => {
   const store = open(':memory:')
   const files = new Map<string, number>()
   try {
-    store.migrate(); store.migrate(true); store.migrate()
+    store.migrate(); store.migrate(true); store.migrate(true)
+    assert.equal(store.one("select count(*) n from migrations")!.n, 0)
+    store.migrate()
     store.addUser('test', 'digest', 'admin', iso(0))
     await store.backup(file)
     files.set(file, lstatSync(file).ino)

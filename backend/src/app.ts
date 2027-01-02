@@ -92,7 +92,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
   })
   const cookieOpts = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: c.cookieSecure }
   function session(user: Row, raw: string, created: number) {
-    return { modules: { devices: c.devicesEnabled }, user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
+    return { environment: c.environment, modules: { devices: c.devicesEnabled }, user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
   }
   const dummy = secret() + '.' + secret() + secret()
   for (const [path, ops] of Object.entries(spec.paths as Record<string, Row>)) {
@@ -214,7 +214,12 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
     checkStreams()
     if (dirty && streams.size) { broadcast('overview.changed', overview()); dirty = false }
   })
-  app.addHook('preClose', async () => { intervals.forEach(clearInterval); checkStreams(true) })
+  let draining = false
+  app.addHook('onSend', async (_req, reply, payload) => {
+    if (draining) reply.header('connection', 'close')
+    return payload
+  })
+  app.addHook('preClose', async () => { draining = true; intervals.forEach(clearInterval); checkStreams(true) })
   app.addHook('onClose', async () => store.db.close())
   return Object.assign(app, { store, detect, sample, streamCount: () => streams.size })
 }
