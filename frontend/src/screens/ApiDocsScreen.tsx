@@ -22,12 +22,12 @@ import {
   IconSearch,
 } from '../components/icons.tsx';
 
-function CodeBlock({ code, label }: { code: string; label: string }) {
+function CodeBlock({ code, label, copyLabel, copiedLabel }: { code: string; label: string; copyLabel: string; copiedLabel: string }) {
   return (
     <div className="relative rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)]">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">{label}</span>
-        <CopyButton text={code} />
+        <CopyButton value={code} copyLabel={copyLabel} copiedLabel={copiedLabel} />
       </div>
       <pre className="p-3 text-[12px] font-mono text-[var(--fg-secondary)] overflow-x-auto max-h-48 whitespace-pre">{code}</pre>
     </div>
@@ -269,7 +269,7 @@ export function ApiDocsScreen() {
                             <code className="font-mono text-[13px] font-semibold text-[var(--fg-primary)] break-all">
                               {op.path}
                             </code>
-                            <CopyButton text={`${parsed.baseUrl}${op.path}`} />
+                            <CopyButton value={`${parsed.baseUrl}${op.path}`} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
                             <Badge tone="neutral">
                               {t(`apiDocs.auth.${op.authKind}`)}
                             </Badge>
@@ -396,10 +396,10 @@ export function ApiDocsScreen() {
                           {op.requestExample || op.responseExample ? (
                             <div className="grid gap-3 sm:grid-cols-2">
                               {op.requestExample ? (
-                                <CodeBlock code={op.requestExample} label={t('apiDocs.requestExample')} />
+                                <CodeBlock code={op.requestExample} label={t('apiDocs.requestExample')} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
                               ) : null}
                               {op.responseExample ? (
-                                <CodeBlock code={op.responseExample} label={t('apiDocs.responseExample')} />
+                                <CodeBlock code={op.responseExample} label={t('apiDocs.responseExample')} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
                               ) : null}
                             </div>
                           ) : null}
