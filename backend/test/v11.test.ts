@@ -286,6 +286,7 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
     pending.delete('post /phone/jobs/report')
     Object.assign(headers, savedHeaders)
     // Website jobs/sync routes
+    await call('/jobs/interaction-stats')
     if (devicesEnabled) {
       const job = await call('/jobs', 'post', { device_id: reg.device_id, action: 'check_page', payload: {} })
       id = job.id

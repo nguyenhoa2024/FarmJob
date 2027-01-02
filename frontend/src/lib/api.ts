@@ -68,6 +68,7 @@ import type {
   Server,
   NvcProfile,
   FetchJobsResult,
+  InteractionStatsResponse,
 } from '../types/api.ts';
 
 export class ApiError extends Error {
@@ -755,6 +756,10 @@ export class ApiClient {
 
   async cancelJob(id: string): Promise<Job> {
     return this.request<Job>('DELETE', `/jobs/${encodeURIComponent(id)}`);
+  }
+
+  async getInteractionStats(signal?: AbortSignal): Promise<InteractionStatsResponse> {
+    return this.request<InteractionStatsResponse>('GET', '/jobs/interaction-stats', { signal });
   }
 
   // Integrations (Admin)

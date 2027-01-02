@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext.tsx';
-import { canManageIntegrations, canManageUsers, isAdmin } from '../lib/permissions.ts';
+import { canManageUsers } from '../lib/permissions.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { ThemeMode } from '../lib/theme.ts';
 import type { TranslationKey } from '../i18n/index.ts';
@@ -11,14 +11,8 @@ import {
   IconAccount,
   IconActivity,
   IconBell,
-  IconBook,
-  IconChart,
   IconClose,
-  IconDatabase,
   IconDevices,
-  IconFolder,
-  IconHistory,
-  IconLink,
   IconLock,
   IconLogout,
   IconMenu,
@@ -26,10 +20,8 @@ import {
   IconMoon,
   IconOverview,
   IconPages,
-  IconRefresh,
   IconServer,
   IconSettings,
-  IconShield,
   IconSidebarToggle,
   IconSun,
   IconUsers,
@@ -219,20 +211,6 @@ export function Layout({ children }: { children: ReactNode }) {
       section: 'overview',
       visible: true,
     },
-    {
-      path: '/stats',
-      labelKey: 'nav.stats',
-      icon: (p) => <IconChart {...p} />,
-      section: 'overview',
-      visible: true,
-    },
-    {
-      path: '/activity',
-      labelKey: 'nav.activity',
-      icon: (p) => <IconActivity {...p} />,
-      section: 'overview',
-      visible: true,
-    },
     // QUẢN LÝ
     {
       path: '/devices',
@@ -256,30 +234,9 @@ export function Layout({ children }: { children: ReactNode }) {
       visible: true,
     },
     {
-      path: '/device-groups',
-      labelKey: 'nav.deviceGroups',
-      icon: (p) => <IconFolder {...p} />,
-      section: 'management',
-      visible: devicesEnabled,
-    },
-    {
-      path: '/sync',
-      labelKey: 'nav.sync',
-      icon: (p) => <IconRefresh {...p} />,
-      section: 'management',
-      visible: true,
-    },
-    {
       path: '/jobs',
       labelKey: 'nav.jobs',
       icon: (p) => <IconActivity {...p} />,
-      section: 'management',
-      visible: true,
-    },
-    {
-      path: '/page-sync-history',
-      labelKey: 'nav.pageSyncHistory',
-      icon: (p) => <IconHistory {...p} />,
       section: 'management',
       visible: true,
     },
@@ -287,30 +244,9 @@ export function Layout({ children }: { children: ReactNode }) {
     {
       path: '/servers',
       labelKey: 'nav.servers',
-      icon: (p) => <IconLink {...p} />,
+      icon: (p) => <IconServer {...p} />,
       section: 'integrations',
       visible: role === 'admin',
-    },
-    {
-      path: '/integrations',
-      labelKey: 'nav.integrations',
-      icon: (p) => <IconLink {...p} />,
-      section: 'integrations',
-      visible: canManageIntegrations(role),
-    },
-    {
-      path: '/sync-history',
-      labelKey: 'nav.syncHistory',
-      icon: (p) => <IconHistory {...p} />,
-      section: 'integrations',
-      visible: true,
-    },
-    {
-      path: '/api-docs',
-      labelKey: 'nav.apiDocs',
-      icon: (p) => <IconBook {...p} />,
-      section: 'integrations',
-      visible: true,
     },
     // HỆ THỐNG
     {
@@ -321,37 +257,9 @@ export function Layout({ children }: { children: ReactNode }) {
       visible: canManageUsers(role),
     },
     {
-      path: '/permissions',
-      labelKey: 'nav.permissions',
-      icon: (p) => <IconShield {...p} />,
-      section: 'system',
-      visible: true,
-    },
-    {
       path: '/settings',
       labelKey: 'nav.settings',
       icon: (p) => <IconSettings {...p} />,
-      section: 'system',
-      visible: true,
-    },
-    {
-      path: '/backups',
-      labelKey: 'nav.backups',
-      icon: (p) => <IconDatabase {...p} />,
-      section: 'system',
-      visible: isAdmin(role),
-    },
-    {
-      path: '/system',
-      labelKey: 'nav.system',
-      icon: (p) => <IconServer {...p} />,
-      section: 'system',
-      visible: true,
-    },
-    {
-      path: '/audit',
-      labelKey: 'nav.audit',
-      icon: (p) => <IconLock {...p} />,
       section: 'system',
       visible: true,
     },

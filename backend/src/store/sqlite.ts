@@ -241,7 +241,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     },
     job: (id: Value) => namedOne('job', 'select * from jobs where id=?', id),
     jobAttempts: (jobId: Value) => namedAll('jobAttempts', 'select * from job_attempts where job_id=? order by attempt', jobId),
-    createJob: (id: Value, deviceId: Value, accountUid: Value, pageUid: Value, action: Value, payload: Value, priority: Value, idempotencyKey: Value, maxRetries: Value, created: Value) => namedRun('createJob', "insert into jobs(id,device_id,account_uid,page_uid,action,payload,status,priority,idempotency_key,max_retries,created_at) values(?,?,?,?,?,?,'QUEUED',?,?,?,?)", id, deviceId, accountUid, pageUid, action, payload, priority, idempotencyKey, maxRetries, created),
+    createJob: (id: Value, deviceId: Value, accountUid: Value, pageUid: Value, action: Value, payload: Value, priority: Value, idempotencyKey: Value, maxRetries: Value, created: Value, reward?: Value) => namedRun('createJob', "insert into jobs(id,device_id,account_uid,page_uid,action,payload,status,priority,idempotency_key,max_retries,reward,created_at) values(?,?,?,?,?,?,'QUEUED',?,?,?,?,?)", id, deviceId, accountUid, pageUid, action, payload, priority, idempotencyKey, maxRetries, reward ?? 0, created),
     jobByIdempotencyKey: (key: Value) => namedOne('jobByIdempotencyKey', 'select * from jobs where idempotency_key=?', key),
     cancelJob: (id: Value, at: Value) => namedRun('cancelJob', "update jobs set status='CANCELLED',completed_at=? where id=? and status in ('CREATED','QUEUED')", at, id),
     statusChecks: (q: Row) => {
@@ -277,6 +277,29 @@ export function open(path: string, slow: (name: string) => void = name => consol
     deleteServer: (id: Value) => namedRun('deleteServer', 'delete from servers where id=?', id),
     createJobWithSource: (id: Value, deviceId: Value, accountUid: Value, pageUid: Value, action: Value, payload: Value, priority: Value, idempotencyKey: Value, maxRetries: Value, source: Value, externalRef: Value, created: Value) => namedRun('createJobWithSource', "insert into jobs(id,device_id,account_uid,page_uid,action,payload,status,priority,idempotency_key,max_retries,source,external_job_ref,created_at) values(?,?,?,?,?,?,'QUEUED',?,?,?,?,?,?)", id, deviceId, accountUid, pageUid, action, payload, priority, idempotencyKey, maxRetries, source, externalRef, created),
     jobByExternalRef: (ref: Value, source: Value) => namedOne('jobByExternalRef', 'select * from jobs where external_job_ref=? and source=?', ref, source),
+    interactionStats: () => namedOne('interactionStats', `
+      select
+        coalesce(count(*),0) as total_jobs,
+        coalesce(sum(case when status='SUCCESS' then 1 else 0 end),0) as success_count,
+        coalesce(sum(case when status='FAILED' then 1 else 0 end),0) as failed_count,
+        coalesce(sum(case when status in ('CREATED','QUEUED','CLAIMED','RUNNING') then 1 else 0 end),0) as pending_count,
+        coalesce(sum(case when status='SUCCESS' then coalesce(reward,0) else 0 end),0) as total_reward,
+        coalesce(count(distinct page_uid),0) as unique_pages
+      from jobs where action like 'fb_%' or action='check_page'
+    `),
+    interactionsByAction: () => namedAll('interactionsByAction', `
+      select action,
+        coalesce(count(*),0) as total,
+        coalesce(sum(case when status='SUCCESS' then 1 else 0 end),0) as success,
+        coalesce(sum(case when status='SUCCESS' then coalesce(reward,0) else 0 end),0) as reward
+      from jobs where action like 'fb_%' or action='check_page'
+      group by action order by total desc
+    `),
+    recentInteractions: (limit: Value) => namedAll('recentInteractions', `
+      select id, action, page_uid, account_uid, status, reward, result_code, completed_at, device_id
+      from jobs where (action like 'fb_%' or action='check_page') and status in ('SUCCESS','FAILED','SKIPPED')
+      order by completed_at desc limit ?
+    `, limit),
   }
   return { db, run, one, all, transaction, migrate, backup, onlineBackup, purge, addUser, repo }
 

@@ -684,6 +684,41 @@ export interface JobCreate {
   priority?: number;
   idempotency_key?: string;
   max_retries?: number;
+  reward?: number;
+}
+
+export interface InteractionStats {
+  total_jobs: number;
+  success_count: number;
+  failed_count: number;
+  pending_count: number;
+  total_reward: number;
+  unique_pages: number;
+}
+
+export interface InteractionByAction {
+  action: string;
+  total: number;
+  success: number;
+  reward: number;
+}
+
+export interface RecentInteraction {
+  id: string;
+  action: string;
+  page_uid: string | null;
+  account_uid: string | null;
+  status: string;
+  reward: number;
+  result_code: string | null;
+  completed_at: string | null;
+  device_id: string | null;
+}
+
+export interface InteractionStatsResponse {
+  stats: InteractionStats;
+  by_action: InteractionByAction[];
+  recent: RecentInteraction[];
 }
 
 export interface Server {

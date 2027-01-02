@@ -90,6 +90,25 @@ export function metadata(c: Context) {
     return result
   }
   if (table === 'jobs') {
+    if (path === '/jobs/interaction-stats' && method === 'get') {
+      const raw = r.interactionStats() as Row | undefined
+      const stats = {
+        total_jobs: Number(raw?.total_jobs) || 0,
+        success_count: Number(raw?.success_count) || 0,
+        failed_count: Number(raw?.failed_count) || 0,
+        pending_count: Number(raw?.pending_count) || 0,
+        total_reward: Number(raw?.total_reward) || 0,
+        unique_pages: Number(raw?.unique_pages) || 0,
+      }
+      const byAction = r.interactionsByAction().map((r: Row) => ({
+        action: r.action, total: Number(r.total) || 0,
+        success: Number(r.success) || 0, reward: Number(r.reward) || 0,
+      }))
+      const recent = r.recentInteractions(20).map((r: Row) => ({
+        ...r, reward: Number(r.reward) || 0,
+      }))
+      return { stats, by_action: byAction, recent }
+    }
     if (method === 'get') {
       if (id) {
         const job = required(r.one('select * from jobs where id=?', id))
@@ -121,6 +140,7 @@ export function metadata(c: Context) {
       }
 
       const jobId = randomUUID()
+      const reward = Number(b.reward) || 0
       r.createJob(
         jobId, deviceId,
         b.account_uid ? String(b.account_uid) : null,
@@ -130,7 +150,8 @@ export function metadata(c: Context) {
         b.priority ?? 0,
         b.idempotency_key ?? null,
         b.max_retries ?? 3,
-        now
+        now,
+        reward,
       )
       audit('job.created', 'job', jobId)
       res.code(201)

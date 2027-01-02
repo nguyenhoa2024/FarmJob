@@ -14,6 +14,7 @@ import type {
   AccessStatus,
   CheckStatus,
   Device,
+  InteractionStatsResponse,
   ManagedPage,
   ManagedPageSortField,
   SortOrder,
@@ -63,6 +64,15 @@ const INTERACTION_LABELS: Record<InteractionAction, string> = {
   fb_share: 'Share',
   fb_reaction: 'Reaction',
   check_page: 'Kiểm tra Page',
+};
+
+const DEFAULT_REWARDS: Record<InteractionAction, number> = {
+  fb_like: 400,
+  fb_comment: 500,
+  fb_follow: 600,
+  fb_share: 500,
+  fb_reaction: 400,
+  check_page: 0,
 };
 
 const VALID_STATUSES = new Set<AccessStatus>([
@@ -180,6 +190,14 @@ export function PagesScreen() {
   const [interactionPriority, setInteractionPriority] = useState(0);
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [interactionDevices, setInteractionDevices] = useState<Device[]>([]);
+
+  // Interaction stats
+  const [iStats, setIStats] = useState<InteractionStatsResponse | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    apiClient.getInteractionStats(ac.signal).then(setIStats).catch(() => {});
+    return () => ac.abort();
+  }, []);
 
   const updateUrl = useCallback(
     (
@@ -491,12 +509,14 @@ export function PagesScreen() {
           payload,
           priority: interactionPriority,
           max_retries: 2,
+          reward: DEFAULT_REWARDS[interactionAction],
         });
         created++;
       }
       pushToast({ kind: 'success', message: t('pages.interaction.createdToast', { count: created }) });
       setInteractionOpen(false);
       setSelectedIds(new Set());
+      apiClient.getInteractionStats().then(setIStats).catch(() => {});
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -573,6 +593,36 @@ export function PagesScreen() {
 
   return (
     <div className="space-y-4">
+      {/* Interaction Stats Dashboard */}
+      {iStats ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.totalJobs')}</p>
+            <p className="text-lg font-bold tabular-nums">{iStats.stats.total_jobs}</p>
+          </div>
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.success')}</p>
+            <p className="text-lg font-bold tabular-nums text-[var(--status-ok)]">{iStats.stats.success_count}</p>
+          </div>
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.failed')}</p>
+            <p className="text-lg font-bold tabular-nums text-[var(--status-err)]">{iStats.stats.failed_count}</p>
+          </div>
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.pending')}</p>
+            <p className="text-lg font-bold tabular-nums text-[var(--status-warn)]">{iStats.stats.pending_count}</p>
+          </div>
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.totalReward')}</p>
+            <p className="text-lg font-bold tabular-nums">{(iStats.stats.total_reward).toLocaleString()}đ</p>
+          </div>
+          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.uniquePages')}</p>
+            <p className="text-lg font-bold tabular-nums">{iStats.stats.unique_pages}</p>
+          </div>
+        </div>
+      ) : null}
+
       {/* Header */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>

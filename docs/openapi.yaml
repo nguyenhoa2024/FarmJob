@@ -464,7 +464,35 @@ paths:
                 priority: {type: integer, default: 0}
                 idempotency_key: {type: string}
                 max_retries: {type: integer, default: 3}
+                reward: {type: integer, default: 0}
       responses: {'201': {description: Job}, '409': {description: 'DUPLICATE_KEY'}, '4XX': {$ref: '#/components/responses/Error'}}
+  /jobs/interaction-stats:
+    get:
+      summary: 'Interaction job statistics — totals, by action, recent completions.'
+      responses:
+        '200':
+          description: InteractionStats
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [stats, by_action, recent]
+                properties:
+                  stats:
+                    type: object
+                    additionalProperties: false
+                    required: [total_jobs, success_count, failed_count, pending_count, total_reward, unique_pages]
+                    properties:
+                      total_jobs: {type: integer}
+                      success_count: {type: integer}
+                      failed_count: {type: integer}
+                      pending_count: {type: integer}
+                      total_reward: {type: integer}
+                      unique_pages: {type: integer}
+                  by_action: {type: array, items: {type: object, properties: {action: {type: string}, total: {type: integer}, success: {type: integer}, reward: {type: integer}}}}
+                  recent: {type: array, items: {type: object, properties: {id: {type: string}, action: {type: string}, page_uid: {type: [string, 'null']}, account_uid: {type: [string, 'null']}, status: {type: string}, reward: {type: integer}, result_code: {type: [string, 'null']}, completed_at: {type: [string, 'null']}, device_id: {type: [string, 'null']}}}}
+        '4XX': {$ref: '#/components/responses/Error'}
   /jobs/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {summary: 'Job details with attempts.', responses: {'200': {description: JobDetail}, '4XX': {$ref: '#/components/responses/Error'}}}
