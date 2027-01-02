@@ -5,7 +5,7 @@ import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
 import { canExportActivity } from '../lib/permissions.ts';
 import { buildRoute } from '../lib/router.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
-import type { Activity, ActorType } from '../types/api.ts';
+import type { Activity, ActivityCategory, ActorType } from '../types/api.ts';
 import {
   Badge,
   Button,
@@ -35,7 +35,11 @@ function localInputToUtcIso(localVal: string): string {
   return d.toISOString();
 }
 
-export function ActivityScreen() {
+export function ActivityScreen({
+  category = 'operations',
+}: {
+  category?: ActivityCategory;
+}) {
   const {
     route,
     navigate,
@@ -47,6 +51,7 @@ export function ActivityScreen() {
     pushToast,
   } = useApp();
 
+  const basePath = category === 'audit' ? '/audit' : '/activity';
   const isMobile = useIsMobileLayout();
 
   const qParam = route.query.get('q') ?? '';
@@ -107,7 +112,7 @@ export function ActivityScreen() {
         overrides.page_size !== undefined ? overrides.page_size : pageSizeParam;
 
       navigate(
-        buildRoute('/activity', {
+        buildRoute(basePath, {
           q: nextQ || undefined,
           actor_type: nextActor || undefined,
           action: nextAction || undefined,
@@ -121,6 +126,7 @@ export function ActivityScreen() {
       );
     },
     [
+      basePath,
       devicesEnabled,
       qParam,
       actorParam,
@@ -161,6 +167,7 @@ export function ActivityScreen() {
         {
           q: qParam || undefined,
           actor_type: actorParam || undefined,
+          category,
           action: actionParam || undefined,
           device_id: deviceIdParam || undefined,
           from: fromParam || undefined,
@@ -170,7 +177,17 @@ export function ActivityScreen() {
         },
         signal,
       ),
-    [qParam, actorParam, actionParam, deviceIdParam, fromParam, toParam, pageParam, pageSizeParam],
+    [
+      category,
+      qParam,
+      actorParam,
+      actionParam,
+      deviceIdParam,
+      fromParam,
+      toParam,
+      pageParam,
+      pageSizeParam,
+    ],
   );
   const { loading, loadErr, reload, ready, view } = useLiveLoad(
     true,
@@ -188,6 +205,7 @@ export function ActivityScreen() {
       const { csvText, filename } = await apiClient.exportActivityCsv({
         q: qParam || undefined,
         actor_type: actorParam || undefined,
+        category,
         action: actionParam || undefined,
         device_id: deviceIdParam || undefined,
         from: fromParam || undefined,
@@ -219,7 +237,7 @@ export function ActivityScreen() {
     setQInput('');
     setActionInput('');
     setDeviceIdInput('');
-    navigate('/activity');
+    navigate(basePath);
   };
 
   const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
@@ -231,8 +249,12 @@ export function ActivityScreen() {
     <div className="space-y-4">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight">{t('activity.title')}</h1>
-          <p className="text-[13px] text-[var(--fg-muted)]">{t('activity.subtitle')}</p>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {category === 'audit' ? t('audit.title') : t('activity.title')}
+          </h1>
+          <p className="text-[13px] text-[var(--fg-muted)]">
+            {category === 'audit' ? t('audit.subtitle') : t('activity.subtitle')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {allowExport ? (

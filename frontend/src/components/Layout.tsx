@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext.tsx';
-import {
-  canManageEnrollmentCodes,
-  canManageUsers,
-  isAdmin,
-} from '../lib/permissions.ts';
+import { canManageIntegrations, canManageUsers, isAdmin } from '../lib/permissions.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { ThemeMode } from '../lib/theme.ts';
 import type { TranslationKey } from '../i18n/index.ts';
@@ -12,28 +8,34 @@ import { ChangePasswordDialog } from './ChangePasswordDialog.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Badge, Button } from './ui.tsx';
 import {
+  IconAccount,
   IconActivity,
-  IconAlert,
-  IconBoard,
+  IconBell,
   IconBook,
+  IconChart,
   IconClose,
   IconDatabase,
   IconDevices,
-  IconKey,
+  IconFolder,
+  IconHistory,
+  IconLink,
   IconLock,
   IconLogout,
   IconMenu,
   IconMonitor,
   IconMoon,
   IconOverview,
+  IconPages,
+  IconRefresh,
   IconServer,
   IconSettings,
+  IconShield,
   IconSidebarToggle,
   IconSun,
   IconUsers,
 } from './icons.tsx';
 
-type NavSectionId = 'server' | 'devices' | 'admin';
+type NavSectionId = 'overview' | 'management' | 'integrations' | 'system';
 
 interface NavItem {
   path: string;
@@ -156,18 +158,15 @@ export function Layout({ children }: { children: ReactNode }) {
     });
   };
 
-  // Close mobile drawer on route change
   useEffect(() => {
     setDrawerOpen(false);
   }, [route.fullRoute]);
 
-  // The wide layout hides the drawer, so it must not keep the page locked
   const narrow = useIsMobileLayout();
   useEffect(() => {
     if (!narrow) setDrawerOpen(false);
   }, [narrow]);
 
-  // Accessible mobile drawer focus trap & Escape handler
   useEffect(() => {
     if (!drawerOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -212,84 +211,127 @@ export function Layout({ children }: { children: ReactNode }) {
   const role = session?.user.role;
 
   const allNavItems: NavItem[] = [
-    // Server & Operations (always on)
+    // TỔNG QUAN
     {
       path: '/overview',
       labelKey: 'nav.overview',
       icon: (p) => <IconOverview {...p} />,
-      section: 'server',
+      section: 'overview',
       visible: true,
     },
     {
-      path: '/system',
-      labelKey: 'nav.system',
-      icon: (p) => <IconServer {...p} />,
-      section: 'server',
-      visible: true,
-    },
-    {
-      path: '/alerts',
-      labelKey: 'nav.alerts',
-      icon: (p) => <IconAlert {...p} />,
-      section: 'server',
+      path: '/stats',
+      labelKey: 'nav.stats',
+      icon: (p) => <IconChart {...p} />,
+      section: 'overview',
       visible: true,
     },
     {
       path: '/activity',
       labelKey: 'nav.activity',
       icon: (p) => <IconActivity {...p} />,
-      section: 'server',
+      section: 'overview',
       visible: true,
     },
-    // Optional Devices Module (only when Session.modules.devices === true)
+    // QUẢN LÝ
     {
       path: '/devices',
       labelKey: 'nav.devices',
       icon: (p) => <IconDevices {...p} />,
-      section: 'devices',
+      section: 'management',
       visible: devicesEnabled,
     },
     {
-      path: '/enrollment-codes',
-      labelKey: 'nav.enrollmentCodes',
-      icon: (p) => <IconKey {...p} />,
-      section: 'devices',
-      visible: devicesEnabled && canManageEnrollmentCodes(role),
-    },
-    // Administration & Platform
-    {
-      path: '/backups',
-      labelKey: 'nav.backups',
-      icon: (p) => <IconDatabase {...p} />,
-      section: 'admin',
-      visible: isAdmin(role),
+      path: '/accounts',
+      labelKey: 'nav.accounts',
+      icon: (p) => <IconAccount {...p} />,
+      section: 'management',
+      visible: true,
     },
     {
-      path: '/users',
-      labelKey: 'nav.users',
-      icon: (p) => <IconUsers {...p} />,
-      section: 'admin',
-      visible: canManageUsers(role),
+      path: '/pages',
+      labelKey: 'nav.pages',
+      icon: (p) => <IconPages {...p} />,
+      section: 'management',
+      visible: true,
     },
     {
-      path: '/settings',
-      labelKey: 'nav.settings',
-      icon: (p) => <IconSettings {...p} />,
-      section: 'admin',
+      path: '/device-groups',
+      labelKey: 'nav.deviceGroups',
+      icon: (p) => <IconFolder {...p} />,
+      section: 'management',
+      visible: devicesEnabled,
+    },
+    {
+      path: '/sync',
+      labelKey: 'nav.sync',
+      icon: (p) => <IconRefresh {...p} />,
+      section: 'management',
+      visible: true,
+    },
+    // TÍCH HỢP
+    {
+      path: '/integrations',
+      labelKey: 'nav.integrations',
+      icon: (p) => <IconLink {...p} />,
+      section: 'integrations',
+      visible: canManageIntegrations(role),
+    },
+    {
+      path: '/sync-history',
+      labelKey: 'nav.syncHistory',
+      icon: (p) => <IconHistory {...p} />,
+      section: 'integrations',
       visible: true,
     },
     {
       path: '/api-docs',
       labelKey: 'nav.apiDocs',
       icon: (p) => <IconBook {...p} />,
-      section: 'admin',
+      section: 'integrations',
+      visible: true,
+    },
+    // HỆ THỐNG
+    {
+      path: '/users',
+      labelKey: 'nav.users',
+      icon: (p) => <IconUsers {...p} />,
+      section: 'system',
+      visible: canManageUsers(role),
+    },
+    {
+      path: '/permissions',
+      labelKey: 'nav.permissions',
+      icon: (p) => <IconShield {...p} />,
+      section: 'system',
       visible: true,
     },
     {
-      path: '/ai',
-      labelKey: 'nav.aiBoard',
-      icon: (p) => <IconBoard {...p} />,
-      section: 'admin',
+      path: '/settings',
+      labelKey: 'nav.settings',
+      icon: (p) => <IconSettings {...p} />,
+      section: 'system',
+      visible: true,
+    },
+    {
+      path: '/backups',
+      labelKey: 'nav.backups',
+      icon: (p) => <IconDatabase {...p} />,
+      section: 'system',
+      visible: isAdmin(role),
+    },
+    {
+      path: '/system',
+      labelKey: 'nav.system',
+      icon: (p) => <IconServer {...p} />,
+      section: 'system',
+      visible: true,
+    },
+    {
+      path: '/audit',
+      labelKey: 'nav.audit',
+      icon: (p) => <IconLock {...p} />,
+      section: 'system',
       visible: true,
     },
   ];
@@ -297,23 +339,37 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const isActivePath = (itemPath: string) => {
     if (itemPath === '/devices') {
-      return route.path === '/devices' || route.path.startsWith('/devices/');
+      return (
+        route.path === '/devices' ||
+        route.path.startsWith('/devices/') ||
+        route.path === '/enrollment-codes'
+      );
+    }
+    if (itemPath === '/accounts') {
+      return route.path === '/accounts' || route.path.startsWith('/accounts/');
+    }
+    if (itemPath === '/pages') {
+      return route.path === '/pages' || route.path.startsWith('/pages/');
     }
     if (itemPath === '/api-docs') {
-      return route.path.includes('api');
+      return route.path === '/api-docs' || route.path.includes('api');
     }
     return route.path === itemPath;
   };
 
   const renderNavLinks = (isCollapsedRail: boolean) => {
     const sections: Array<{ id: NavSectionId; title: string }> = [
-      { id: 'server', title: t('nav.section.server') },
-      { id: 'devices', title: t('nav.section.devices') },
-      { id: 'admin', title: t('nav.section.admin') },
+      { id: 'overview', title: t('nav.section.overview') },
+      { id: 'management', title: t('nav.section.management') },
+      { id: 'integrations', title: t('nav.section.integrations') },
+      { id: 'system', title: t('nav.section.system') },
     ];
 
     return (
-      <nav aria-label={t('shell.mainNav')} className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+      <nav
+        aria-label={t('shell.mainNav')}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-3"
+      >
         {sections.map((sec) => {
           const items = navItems.filter((i) => i.section === sec.id);
           if (items.length === 0) return null;
@@ -327,10 +383,6 @@ export function Layout({ children }: { children: ReactNode }) {
               {items.map((item) => {
                 const active = isActivePath(item.path);
                 const label = t(item.labelKey);
-                const showAlertCount = item.path === '/alerts' && openAlertsCount > 0;
-                const collapsedLabel = showAlertCount
-                  ? `${label} (${openAlertsCount})`
-                  : label;
                 return (
                   <a
                     key={item.path}
@@ -339,32 +391,19 @@ export function Layout({ children }: { children: ReactNode }) {
                       ev.preventDefault();
                       navigate(item.path);
                     }}
-                    title={isCollapsedRail ? collapsedLabel : undefined}
-                    aria-label={isCollapsedRail ? collapsedLabel : undefined}
+                    title={isCollapsedRail ? label : undefined}
+                    aria-label={isCollapsedRail ? label : undefined}
                     aria-current={active ? 'page' : undefined}
                     className={`flex min-h-10 lg:min-h-8 items-center rounded-md text-[13px] font-medium transition-colors ${
-                      isCollapsedRail ? 'justify-center gap-1 px-1' : 'gap-2.5 px-2.5'
+                      isCollapsedRail ? 'justify-center px-1' : 'gap-2.5 px-2.5'
                     } ${
                       active
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                     }`}
                   >
-                    <span className="shrink-0">{item.icon({ width: 16, height: 16 })}</span>
+                    <span className="shrink-0">{item.icon({ width: 15, height: 15 })}</span>
                     {!isCollapsedRail ? <span className="truncate">{label}</span> : null}
-                    {showAlertCount ? (
-                      <span
-                        data-testid="nav-alerts-count"
-                        aria-label={t('alerts.navOpenCount', { count: openAlertsCount })}
-                        className={
-                          isCollapsedRail
-                            ? 'text-xs font-semibold tabular-nums text-[var(--status-err)]'
-                            : 'ml-auto inline-flex min-w-5 items-center justify-center rounded-full border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-1.5 text-xs font-semibold tabular-nums text-[var(--status-err)]'
-                        }
-                      >
-                        {openAlertsCount > 99 ? '99+' : openAlertsCount}
-                      </span>
-                    ) : null}
                   </a>
                 );
               })}
@@ -392,6 +431,8 @@ export function Layout({ children }: { children: ReactNode }) {
     sseDotCls = 'bg-[var(--status-err)]';
   }
 
+  const alertsActive = route.path === '/alerts';
+
   return (
     <div className="min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--fg-primary)] flex">
       <a
@@ -401,7 +442,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {t('shell.skipToContent')}
       </a>
 
-      {/* Desktop Collapsible Sidebar (sticky viewport height so footer stays visible) */}
+      {/* Desktop Collapsible Sidebar */}
       <aside
         aria-label={t('shell.sidebar')}
         className={`hidden lg:flex lg:flex-col lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
@@ -409,7 +450,7 @@ export function Layout({ children }: { children: ReactNode }) {
         }`}
       >
         <div
-          className={`flex min-h-12 items-center border-b border-[var(--border-subtle)] px-3 py-2 ${
+          className={`flex min-h-12 shrink-0 items-center border-b border-[var(--border-subtle)] px-3 py-2 ${
             collapsed ? 'justify-center' : 'justify-between gap-2'
           }`}
         >
@@ -444,7 +485,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {renderNavLinks(collapsed)}
 
         {session ? (
-          <div className="border-t border-[var(--border-subtle)] p-2 space-y-1">
+          <div className="shrink-0 border-t border-[var(--border-subtle)] p-2 space-y-1">
             {!collapsed ? (
               <div className="flex items-center justify-between gap-2 px-2 py-1">
                 <span className="truncate text-[13px] font-semibold text-[var(--fg-primary)]">
@@ -481,7 +522,7 @@ export function Layout({ children }: { children: ReactNode }) {
         ) : null}
       </aside>
 
-      {/* Mobile / Tablet Slide-over Drawer (includes Language & Theme switches!) */}
+      {/* Mobile / Tablet Slide-over Drawer */}
       {drawerOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden" role="presentation">
           <div
@@ -499,7 +540,7 @@ export function Layout({ children }: { children: ReactNode }) {
             aria-label={t('app.name')}
             className="relative z-10 flex h-full w-76 max-w-[86vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
           >
-            <div className="flex min-h-13 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+            <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-solid)] text-xs font-bold text-white">
                   FJ
@@ -528,12 +569,12 @@ export function Layout({ children }: { children: ReactNode }) {
 
             {renderNavLinks(false)}
 
-            <div className="border-t border-[var(--border-subtle)] px-3 py-2.5">
+            <div className="shrink-0 border-t border-[var(--border-subtle)] px-3 py-2.5">
               <ThemeLangControls fullWidth />
             </div>
 
             {session ? (
-              <div className="border-t border-[var(--border-subtle)] p-3 space-y-1.5">
+              <div className="shrink-0 border-t border-[var(--border-subtle)] p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 px-1 pb-1">
                   <span className="truncate text-[13px] font-semibold">
                     {session.user.username}
@@ -568,7 +609,6 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top header: Menu + Title (+ Staging badge) + SSE status */}
         <header className="sticky top-0 z-30 flex min-h-12 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -602,7 +642,36 @@ export function Layout({ children }: { children: ReactNode }) {
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
+            {/* Alerts Bell Link in Header (keeps data-testid="nav-alerts-count") */}
+            <a
+              href="#/alerts"
+              onClick={(ev) => {
+                ev.preventDefault();
+                navigate('/alerts');
+              }}
+              aria-label={t('alerts.headerBellLabel', { count: openAlertsCount })}
+              aria-current={alertsActive ? 'page' : undefined}
+              title={t('alerts.headerBellLabel', { count: openAlertsCount })}
+              data-testid="header-alerts-bell"
+              className={`relative inline-flex min-h-10 min-w-10 lg:min-h-8 lg:min-w-8 items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors ${
+                alertsActive
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+              }`}
+            >
+              <IconBell width={15} height={15} />
+              {openAlertsCount > 0 ? (
+                <span
+                  data-testid="nav-alerts-count"
+                  aria-label={t('alerts.navOpenCount', { count: openAlertsCount })}
+                  className="inline-flex min-w-5 items-center justify-center rounded-full border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-1.5 text-xs font-semibold tabular-nums text-[var(--status-err)]"
+                >
+                  {openAlertsCount > 99 ? '99+' : openAlertsCount}
+                </span>
+              ) : null}
+            </a>
+
             {/* Realtime SSE Connection Status */}
             <div className="flex items-center gap-1.5" data-testid="sse-status">
               <Badge tone={sseTone}>
@@ -621,7 +690,6 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : null}
             </div>
 
-            {/* Language & Theme controls shown in top bar on md+ (in Drawer on mobile!) */}
             <div className="hidden md:block">
               <ThemeLangControls />
             </div>

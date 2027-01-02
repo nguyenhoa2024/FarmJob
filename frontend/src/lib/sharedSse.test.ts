@@ -96,11 +96,15 @@ function server() {
     const text = `event: activity.created\ndata: ${JSON.stringify({ id, action: 'x' })}\n\n`;
     for (const c of open) c.enqueue(new TextEncoder().encode(text));
   };
+  const pushDataChanged = (kinds: string[]) => {
+    const text = `event: data.changed\ndata: ${JSON.stringify({ kinds })}\n\n`;
+    for (const c of open) c.enqueue(new TextEncoder().encode(text));
+  };
   const drop = () => {
     for (const c of open) c.close();
     open.clear();
   };
-  return { fetchFn, push, drop, count: () => open.size, total: () => total };
+  return { fetchFn, push, pushDataChanged, drop, count: () => open.size, total: () => total };
 }
 
 describe('SharedSse', () => {
@@ -111,14 +115,18 @@ describe('SharedSse', () => {
   function tabs(n: number, key = 's', b = browser(), srv = server()) {
     const list = Array.from({ length: n }, () => {
       const seen: number[] = [];
-      const tab = { seen, state: '', reloads: 0, drops: 0, channel: null as (ChannelLike & { deaf?: boolean }) | null, sse: null as unknown as SharedSse };
+      const changed: string[] = [];
+      const tab = { seen, changed, state: '', reloads: 0, drops: 0, channel: null as (ChannelLike & { deaf?: boolean }) | null, sse: null as unknown as SharedSse };
       tab.sse = new SharedSse(
         key,
         {
           fetchFn: srv.fetchFn,
           random: () => 0,
           onStateChange: (s) => (tab.state = s),
-          onBatch: (p) => seen.push(...p.activities.map((a) => a.id)),
+          onBatch: (p) => {
+            seen.push(...p.activities.map((a) => a.id));
+            changed.push(...Array.from(p.dataChanges));
+          },
           onReconnected: () => (tab.reloads += 1),
           onStreamError: () => (tab.drops += 1),
         },
@@ -225,5 +233,17 @@ describe('SharedSse', () => {
     expect(srv.count()).toBe(2);
     a.stop();
     c.stop();
+  });
+
+  it('relays data.changed events across all tabs', async () => {
+    const { list, srv } = tabs(3);
+    for (const t of list) t.sse.start();
+    await settle();
+    srv.pushDataChanged(['accounts', 'pages']);
+    await settle();
+    for (const t of list) {
+      expect(t.changed.sort()).toEqual(['accounts', 'pages']);
+    }
+    for (const t of list) t.sse.stop();
   });
 });

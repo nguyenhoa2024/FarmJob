@@ -5,14 +5,85 @@ export type AlertState = 'OPEN' | 'ACKED' | 'RESOLVED';
 export type AlertType = 'DEVICE_OFFLINE' | 'HOST_CPU' | 'HOST_MEMORY' | 'HOST_DISK';
 export type AlertSeverity = 'warning' | 'critical';
 export type ActorType = 'user' | 'device' | 'system';
+export type ActivityCategory = 'operations' | 'audit';
 export type MetricRange = '1h' | '6h' | '24h' | '7d';
 export type DeviceSortField =
   | 'name'
   | 'last_seen_at'
   | 'created_at'
   | 'app_version'
-  | 'battery_level';
+  | 'battery_level'
+  | 'os_version'
+  | 'model';
+export type AccountSortField =
+  | 'updated_at'
+  | 'created_at'
+  | 'synced_at'
+  | 'name'
+  | 'uid'
+  | 'pages_count';
+export type ManagedPageSortField =
+  | 'updated_at'
+  | 'created_at'
+  | 'synced_at'
+  | 'name'
+  | 'uid';
 export type SortOrder = 'asc' | 'desc';
+
+export type AccessStatus = 'AUTHORIZED' | 'PENDING' | 'EXPIRED' | 'REVOKED';
+export type Source = 'manual' | 'import' | 'api';
+export type GroupKind = 'device' | 'account';
+export type DataKind = 'accounts' | 'pages';
+export type DataChange =
+  | 'accounts'
+  | 'pages'
+  | 'groups'
+  | 'devices'
+  | 'sync'
+  | 'integrations';
+export type RunState = 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED';
+export type ImportFormat = 'txt' | 'csv' | 'json';
+export type DuplicatePolicy = 'skip' | 'update';
+export type RowErrorCode =
+  | 'INVALID_UID'
+  | 'DUPLICATE_IN_FILE'
+  | 'UNKNOWN_ACCOUNT'
+  | 'INVALID_NAME'
+  | 'INVALID_STATUS'
+  | 'INVALID_NOTE'
+  | 'INVALID_GROUP'
+  | 'INVALID_ROW';
+
+export type IntegrationState = 'CONNECTED' | 'EXPIRED' | 'ERROR' | 'DISCONNECTED';
+export type StatsDays = 7 | 30 | 90;
+
+export type PermissionKey =
+  | 'devices.view'
+  | 'devices.edit'
+  | 'devices.export'
+  | 'enrollment.manage'
+  | 'groups.manage'
+  | 'accounts.view'
+  | 'accounts.edit'
+  | 'accounts.import'
+  | 'accounts.export'
+  | 'accounts.delete'
+  | 'pages.view'
+  | 'pages.edit'
+  | 'pages.import'
+  | 'pages.export'
+  | 'pages.delete'
+  | 'sync.view'
+  | 'integrations.manage'
+  | 'alerts.view'
+  | 'alerts.ack'
+  | 'activity.view'
+  | 'activity.export'
+  | 'system.view'
+  | 'settings.view'
+  | 'settings.edit'
+  | 'users.manage'
+  | 'backups.manage';
 
 export type AiTaskPriority = 'P0' | 'P1' | 'P2';
 export type AiTaskState =
@@ -84,6 +155,16 @@ export interface Device {
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
+  group_id: string | null;
+  group_name: string | null;
+}
+
+export interface Connection {
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number;
+  app_version: string;
+  network: string | null;
 }
 
 export interface Heartbeat {
@@ -188,12 +269,278 @@ export interface OverviewDevicesSummary {
   outdated: number;
 }
 
+export interface AccessStatusCounts {
+  total: number;
+  authorized: number;
+  pending: number;
+  expired: number;
+  revoked: number;
+}
+
 export interface Overview {
   devices: OverviewDevicesSummary | null;
   alerts_open: number;
   versions: VersionBucket[];
   events_24h: EventHourBucket[];
   metrics: MetricSample | null;
+  accounts: AccessStatusCounts;
+  pages: AccessStatusCounts;
+  sync_failed_24h: number;
+}
+
+export interface Group {
+  id: string;
+  kind: GroupKind;
+  name: string;
+  note: string;
+  members: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupCreate {
+  kind: GroupKind;
+  name: string;
+  note?: string;
+}
+
+export interface GroupPatch {
+  name?: string;
+  note?: string;
+}
+
+export interface DeviceBulkRequest {
+  ids: string[];
+  action: 'set_group' | 'approve' | 'revoke';
+  group_id?: string | null;
+}
+
+export interface BulkResult {
+  changed: number;
+  skipped: number;
+}
+
+export interface Account {
+  id: string;
+  uid: string;
+  name: string;
+  group_id: string | null;
+  group_name: string | null;
+  pages_count: number;
+  status: AccessStatus;
+  note: string;
+  source: Source;
+  synced_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountCreate {
+  uid: string;
+  name: string;
+  group_id?: string | null;
+  status?: AccessStatus;
+  note?: string;
+}
+
+export interface AccountPatch {
+  name?: string;
+  group_id?: string | null;
+  status?: AccessStatus;
+  note?: string;
+}
+
+export interface AccountBulkRequest {
+  ids: string[];
+  action: 'set_group' | 'set_status' | 'delete';
+  group_id?: string | null;
+  status?: AccessStatus;
+}
+
+export interface ManagedPage {
+  id: string;
+  uid: string;
+  name: string;
+  account_id: string | null;
+  account_uid: string | null;
+  account_name: string | null;
+  status: AccessStatus;
+  note: string;
+  source: Source;
+  synced_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ManagedPageCreate {
+  uid: string;
+  name: string;
+  account_id?: string | null;
+  status?: AccessStatus;
+  note?: string;
+}
+
+export interface ManagedPagePatch {
+  name?: string;
+  account_id?: string | null;
+  status?: AccessStatus;
+  note?: string;
+}
+
+export interface ManagedPageBulkRequest {
+  ids: string[];
+  action: 'set_account' | 'set_status' | 'delete';
+  account_id?: string | null;
+  status?: AccessStatus;
+}
+
+export type ChangeField = 'name' | 'group' | 'account' | 'status' | 'note';
+export type ChangeAction = 'created' | 'updated' | 'imported' | 'synced';
+
+export interface ChangeEntry {
+  field: ChangeField;
+  old: string | null;
+  new: string | null;
+}
+
+export interface Change {
+  id: number;
+  at: string;
+  actor_name: string;
+  action: ChangeAction;
+  run_id: string | null;
+  changes: ChangeEntry[];
+}
+
+export interface ImportRequest {
+  kind: DataKind;
+  format: ImportFormat;
+  file_name: string;
+  content: string;
+  on_duplicate: DuplicatePolicy;
+  dry_run: boolean;
+}
+
+export interface RowError {
+  line: number;
+  uid: string | null;
+  code: RowErrorCode;
+}
+
+export interface ImportResult {
+  run_id: string | null;
+  dry_run: boolean;
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  failed: number;
+  errors: RowError[];
+}
+
+export interface SyncRun {
+  id: string;
+  source: 'import' | 'api';
+  kind: DataKind;
+  state: RunState;
+  actor_name: string;
+  file_name: string | null;
+  integration_id: string | null;
+  started_at: string;
+  finished_at: string | null;
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  failed: number;
+  error_code: string | null;
+}
+
+export interface Freshness {
+  total: number;
+  never_synced: number;
+  last_synced_at: string | null;
+}
+
+export interface SyncStatus {
+  devices: {
+    total: number;
+    online: number;
+    offline: number;
+    never_seen: number;
+    last_seen_at: string | null;
+  } | null;
+  accounts: Freshness;
+  pages: Freshness;
+  running: SyncRun[];
+  last_import: SyncRun | null;
+  last_api: SyncRun | null;
+  failed_24h: number;
+}
+
+export interface Integration {
+  id: string;
+  provider: 'meta';
+  external_id: string;
+  name: string;
+  state: IntegrationState;
+  scopes: string[];
+  account_id: string | null;
+  account_name: string | null;
+  pages_count: number;
+  connected_at: string;
+  expires_at: string | null;
+  last_sync_at: string | null;
+  last_error: string | null;
+}
+
+export interface IntegrationsResponse {
+  configured: boolean;
+  missing: string[];
+  redirect_uri: string | null;
+  items: Integration[];
+}
+
+export interface AuthorizeResponse {
+  url: string;
+}
+
+export interface KeyCountBucket {
+  key: string | null;
+  count: number;
+}
+
+export interface StatsDayBucket {
+  day: string;
+  devices_online: number;
+  device_events: number;
+  account_changes: number;
+  page_changes: number;
+}
+
+export interface Stats {
+  devices: {
+    by_group: KeyCountBucket[];
+    by_model: KeyCountBucket[];
+    by_os: KeyCountBucket[];
+    by_app: KeyCountBucket[];
+  } | null;
+  accounts: {
+    by_status: KeyCountBucket[];
+    by_group: KeyCountBucket[];
+  };
+  pages: {
+    by_status: KeyCountBucket[];
+    without_account: number;
+  };
+  days: StatsDayBucket[];
+}
+
+export interface Permission {
+  key: PermissionKey;
+  roles: Role[];
 }
 
 export interface AiTask {
@@ -252,4 +599,5 @@ export interface SseBatchPatch {
   activities: Activity[];
   metricsSample: MetricSample | null;
   overview: Overview | null;
+  dataChanges: Set<DataChange>;
 }
