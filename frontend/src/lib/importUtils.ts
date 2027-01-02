@@ -176,7 +176,8 @@ export function formatDurationSeconds(seconds: number): string {
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
-export function shortenId(value: string, head = 8, tail = 4): string {
+export function shortenId(value: string | null | undefined, head = 8, tail = 4): string {
+  if (!value) return '—';
   if (value.length <= head + tail + 1) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
 }

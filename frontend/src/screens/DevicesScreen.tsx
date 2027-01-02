@@ -1162,21 +1162,23 @@ export function DevicesScreen() {
                     ) : null}
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)] font-mono">
-                    <span title={dev.install_id}>{shortenId(dev.install_id)}</span>
-                    <InlineCopyButton
-                      value={dev.install_id}
-                      copyLabel={t('common.copy')}
-                      copiedLabel={t('common.copied')}
-                    />
-                  </div>
+                  {dev.install_id ? (
+                    <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)] font-mono">
+                      <span title={dev.install_id}>{shortenId(dev.install_id)}</span>
+                      <InlineCopyButton
+                        value={dev.install_id}
+                        copyLabel={t('common.copy')}
+                        copiedLabel={t('common.copied')}
+                      />
+                    </div>
+                  ) : null}
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--fg-secondary)]">
                     <span>
-                      {dev.model} · <span className="font-mono">iOS {dev.os_version}</span>
+                      {dev.model ?? '—'}{dev.os_version ? ` · iOS ${dev.os_version}` : ''}
                     </span>
                     <span className="font-mono tabular-nums">
-                      v{dev.app_version} ({dev.app_build})
+                      {dev.app_version ? `v${dev.app_version}` : '—'}{dev.app_build ? ` (${dev.app_build})` : ''}
                     </span>
                   </div>
 
@@ -1356,19 +1358,23 @@ export function DevicesScreen() {
 
                       {visibleCols.has('deviceId') ? (
                         <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <span
-                              className="font-mono text-xs text-[var(--fg-secondary)]"
-                              title={dev.install_id}
-                            >
-                              {shortenId(dev.install_id)}
-                            </span>
-                            <InlineCopyButton
-                              value={dev.install_id}
-                              copyLabel={t('common.copy')}
-                              copiedLabel={t('common.copied')}
-                            />
-                          </div>
+                          {dev.install_id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <span
+                                className="font-mono text-xs text-[var(--fg-secondary)]"
+                                title={dev.install_id}
+                              >
+                                {shortenId(dev.install_id)}
+                              </span>
+                              <InlineCopyButton
+                                value={dev.install_id}
+                                copyLabel={t('common.copy')}
+                                copiedLabel={t('common.copied')}
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[var(--fg-muted)]">—</span>
+                          )}
                         </td>
                       ) : null}
 

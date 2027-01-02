@@ -307,13 +307,15 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             </dt>
             <dd className="mt-1 flex items-center gap-2">
               <span className="truncate font-mono text-xs text-[var(--fg-primary)]">
-                {device.install_id}
+                {device.install_id ?? '—'}
               </span>
-              <CopyButton
-                value={device.install_id}
-                copyLabel={t('common.copy')}
-                copiedLabel={t('common.copied')}
-              />
+              {device.install_id ? (
+                <CopyButton
+                  value={device.install_id}
+                  copyLabel={t('common.copy')}
+                  copiedLabel={t('common.copied')}
+                />
+              ) : null}
             </dd>
           </div>
 
@@ -343,7 +345,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             <dt className="text-xs text-[var(--fg-muted)]">
               {t('deviceDetail.field.model')}
             </dt>
-            <dd className="mt-1 font-medium text-[var(--fg-primary)]">{device.model}</dd>
+            <dd className="mt-1 font-medium text-[var(--fg-primary)]">{device.model ?? '—'}</dd>
           </div>
 
           <div>
@@ -351,7 +353,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               {t('deviceDetail.field.osVersion')}
             </dt>
             <dd className="mt-1 font-mono text-[var(--fg-primary)]">
-              iOS {device.os_version}
+              {device.os_version ? `iOS ${device.os_version}` : '—'}
             </dd>
           </div>
 
@@ -360,7 +362,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
               {t('deviceDetail.field.appVersion')}
             </dt>
             <dd className="mt-1 font-mono text-[var(--fg-primary)]">
-              {device.app_version} ({device.app_build})
+              {device.app_version ?? '—'}{device.app_build ? ` (${device.app_build})` : ''}
             </dd>
           </div>
 
