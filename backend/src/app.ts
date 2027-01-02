@@ -90,6 +90,8 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
     }
     fail(404, 'NOT_FOUND')
   })
+  // Cookies do not know ports: on one host name, staging would otherwise sign production out.
+  const sessionCookie = c.environment === 'staging' ? 'fj_session_staging' : 'fj_session'
   const cookieOpts = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: c.cookieSecure }
   function session(user: Row, raw: string, created: number) {
     return { environment: c.environment, modules: { devices: c.devicesEnabled }, user: publicUser(user), csrf_token: hash('csrf:' + raw), expires_at: iso(Math.min(created + 604800000, clock() + 43200000)) }
@@ -102,7 +104,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
       app.route({
         method: method.toUpperCase() as 'GET' | 'POST' | 'PATCH', url: '/api/v1' + path.replace('{id}', ':id'), handler: async (req: FastifyRequest, res: FastifyReply) => {
           const b = req.body as Row, q = req.query as Row, id = (req.params as Row).id
-          const raw = req.cookies.fj_session ?? '', sid = hash(raw)
+          const raw = req.cookies[sessionCookie] ?? '', sid = hash(raw)
           const bearer = req.headers.authorization?.match(/^Bearer ([^ ]+)$/i)?.[1]
           function authorize(): Row {
             if (!security.length) return {}
@@ -182,7 +184,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             const s = settings()
             const ctx: Context = {
               devicesEnabled: c.devicesEnabled, path, method, repo, service, actor, auth, s, req, res, b, q, id, at, clock, audit,
-              raw, sid, digest, verified, session, cookieOpts, coordinatorDbPath: c.coordinatorDbPath,
+              raw, sid, digest, verified, session, sessionCookie, cookieOpts, coordinatorDbPath: c.coordinatorDbPath,
               changed: () => { dirty = true }, notify: (name, row) => pending.push([name, row])
             }
             if (path.startsWith('/auth/') || path.startsWith('/users')) return users(ctx)

@@ -101,12 +101,14 @@ rollback)
   switch "$back" "$from"; echo "active: $back. Restart the FarmJob process." ;;
 backup) backup ;;
 copy-backups) # adds files, never changes or deletes any at the destination
+  same=; if [[ ${3:-} == --same-disk ]]; then same=1; fi
   dest=${2:-${OFFSITE_DEST:-}}; if [[ $dest == --if-configured ]]; then dest=${OFFSITE_DEST:-}; [[ -n $dest ]] || { echo "OFFSITE_DEST is not set: backups stay on this disk only"; exit 0; }; fi
   [[ $dest == /* || $dest =~ ^[A-Za-z0-9._@-]+:/ && $dest != -* ]] || fail "destination must be /path or user@host:/path"
-  if [[ $dest == /* ]]; then [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"; [[ $(stat -c %d "$dest") != $(stat -c %d "$BACKUP_DIR") ]] || echo "warning: $dest is on the same disk as the backups" >&2; fi
+  if [[ $dest == /* ]]; then [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"; [[ $(stat -c %d "$dest") != $(stat -c %d "$BACKUP_DIR") ]] || [[ -n $same ]] || fail "$dest is on the same disk as the backups. Is the other disk mounted? To copy anyway: copy-backups $dest --same-disk"; fi
   args=(-rt --chmod=F600 --timeout=300 -e "${RSYNC_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}" --include='/farmjob-*.db' --exclude='*')
   rsync "${args[@]}" --ignore-existing -- "$BACKUP_DIR/" "$dest/" || fail "copy failed"
-  diff=$(rsync "${args[@]}" --checksum --dry-run --out-format=%n -- "$BACKUP_DIR/" "$dest/" | grep '\.db$' || true); [[ -z $diff ]] || fail "different at the destination: $diff"
+  diff=$(rsync "${args[@]}" --checksum --dry-run --out-format=%n -- "$BACKUP_DIR/" "$dest/") || fail "copied, but the comparison failed: do not rely on this copy"
+  diff=$(grep '\.db$' <<<"$diff" || true); [[ -z $diff ]] || fail "different at the destination: $diff"
   echo "$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' | wc -l) backups are at $dest and identical" ;;
 restore)
   src=$(realpath -e -- "${2:?backup file}"); out=$(dirname "$DB_PATH")/restored-$(stamp).db
@@ -133,7 +135,7 @@ check) # read-only
   b=$(linked "$previous"); [[ -n $b ]] && say ok "rollback goes to $b" || say warn "no previous release to roll back to"
   free=$(df -Pm "$home" | awk 'NR==2{print $4}'); (( free > 2048 )) && say ok "$((free / 1024)) GB free" || say FAIL "only $free MB free"
   last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'farmjob-*.db' -printf '%T@\n' 2>/dev/null | sort -n | tail -1); if [[ -z $last ]]; then say warn "no backup yet"; elif (( $(date +%s) - ${last%.*} > 129600 )); then say warn "the newest backup is older than 36 hours"; else say ok "newest backup is $(( ($(date +%s) - ${last%.*}) / 3600 )) hours old"; fi
-  [[ -n ${OFFSITE_DEST:-} ]] && say ok "backups are copied to $OFFSITE_DEST" || say warn "OFFSITE_DEST is not set: a broken disk takes the backups with it"
+  [[ -n ${OFFSITE_DEST:-} ]] && say ok "OFFSITE_DEST is $OFFSITE_DEST (try it with copy-backups)" || say warn "OFFSITE_DEST is not set: a broken disk takes the backups with it"
   for u in farmjob.service farmjob-backup.service farmjob-backup.timer; do
     f=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$u; if [[ ! -e $f ]]; then say warn "$u is not installed"; elif cmp -s "$f" "$(dirname "$(realpath "$0")")/systemd/$u"; then say ok "$u is installed"; else say warn "$u differs from the one of this version"; fi
   done

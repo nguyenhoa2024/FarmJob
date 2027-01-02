@@ -14,7 +14,7 @@ for n in $A $B $C; do
   d=$home/build/releases/$n; mkdir -p "$d/web" "$d/docs" "$d/backend"; echo "$n" >"$d/COMMIT"; cp "$root/docs/openapi.yaml" "$d/docs/"
   cp -r "$root"/backend/{src,migrations,package.json} "$d/backend/"; ln -s "$root/backend/node_modules" "$d/backend/node_modules"
 done
-echo 'CREATE TABLE extra(x TEXT);' >"$home/build/releases/$C/backend/migrations/002.up.sql"; echo 'DROP TABLE extra;' >"$home/build/releases/$C/backend/migrations/002.down.sql"
+echo 'CREATE TABLE extra(x TEXT);' >"$home/build/releases/$C/backend/migrations/003.up.sql"; echo 'DROP TABLE extra;' >"$home/build/releases/$C/backend/migrations/003.down.sql"
 n=0; ok() { n=$((n+1)); echo "ok $n - $1"; }; bad() { echo "FAIL - $1"; exit 1; }
 active() { basename "$(readlink "$home/build/state/current")"; }
 run() { (cd "$home/build/state/current/backend" && DB_PATH=$1 node src/cli.ts "${@:2}"); }
@@ -85,9 +85,14 @@ printf 'DB_PATH=%s  \r\n' "$new" >"$home/config/backend.env"; was=$(ls "$home/ba
 (unset DB_PATH; "$ctl" activate $to >/dev/null) || bad "trailing blanks"; [[ $(active) == "$to" && $(ls "$home/backups" | wc -l) == $((was+1)) ]] || bad "backup skipped because of trailing blanks"
 echo "DB_PATH=$home/data/typo.db" >"$home/config/backend.env"; if (unset DB_PATH; "$ctl" activate "$cur" >/dev/null 2>&1); then bad "upgrade without a database"; fi; [[ $(active) == "$to" ]] || bad "switched without backup"; ok "an unclear or wrong DB_PATH never skips the backup"
 rm "$home/config/backend.env"; export BACKUP_DIR=$home/backups; mkdir "$home/off"; count=$(ls "$BACKUP_DIR"/farmjob-*.db | wc -l); echo other >"$home/off/keep.txt"; echo note >"$BACKUP_DIR/note.txt"
-"$ctl" copy-backups "$home/off" >/dev/null 2>&1 || bad "local copy"; [[ $(ls "$home/off"/farmjob-*.db | wc -l) == "$count" && ! -e $home/off/note.txt && -e $home/off/keep.txt ]] || bad "copied files"
-f=$(ls "$home/off"/farmjob-*.db | head -n 1); [[ $(stat -c %a "$f") == 600 ]] || bad "copy is not private"; echo damaged >"$f"; if "$ctl" copy-backups "$home/off" >/dev/null 2>&1; then bad "damaged copy passed"; fi; [[ $(cat "$f") == damaged ]] || bad "destination was overwritten"
+if "$ctl" copy-backups "$home/off" >/dev/null 2>&1; then bad "same disk passed as off-site"; fi; [[ ! -e $(ls "$home/off"/farmjob-*.db 2>/dev/null | head -n 1) ]] || bad "copied to the same disk"; "$ctl" copy-backups "$home/off" --same-disk >/dev/null 2>&1 || bad "local copy"; [[ $(ls "$home/off"/farmjob-*.db | wc -l) == "$count" && ! -e $home/off/note.txt && -e $home/off/keep.txt ]] || bad "copied files"
+f=$(ls "$home/off"/farmjob-*.db | head -n 1); [[ $(stat -c %a "$f") == 600 ]] || bad "copy is not private"; echo damaged >"$f"; if "$ctl" copy-backups "$home/off" --same-disk >/dev/null 2>&1; then bad "damaged copy passed"; fi; [[ $(cat "$f") == damaged ]] || bad "destination was overwritten"
 printf '#!/bin/sh\n[ "$1" != -l ] || shift 2; shift; exec "$@"\n' >"$home/rsh"; chmod +x "$home/rsh"; mkdir "$home/remote"; RSYNC_RSH=$home/rsh "$ctl" copy-backups "me@host:$home/remote" >/dev/null || bad "remote copy"; [[ $(ls "$home/remote" | wc -l) == "$count" ]] || bad "remote files"
+printf '#!/bin/sh\necho x >>"%s"; [ "$(wc -l <"%s")" -lt 2 ] || exit 255\n[ "$1" != -l ] || shift 2; shift; exec "$@"\n' "$home/calls" "$home/calls" >"$home/rsh"; if RSYNC_RSH=$home/rsh "$ctl" copy-backups "me@host:$home/remote" >/dev/null 2>&1; then bad "lost connection during the comparison passed"; fi; [[ $(wc -l <"$home/calls") == 2 ]] || bad "comparison was not reached"
 if "$ctl" copy-backups "$home/not-mounted" >/dev/null 2>&1; then bad "missing disk passed"; fi; [[ ! -e $home/not-mounted ]] || bad "made the mount point"; "$ctl" copy-backups --if-configured >/dev/null || bad "unset destination fails the daily backup"; ok "off-site copy: local and remote, compared, never overwrites"
-[[ $n == 19 ]] || bad "only $n checks ran"
+real=$home/real; mkdir -p "$real" "$home/st/data"; echo REAL >"$real/backend.env"; echo DATA >"$real/devices.db"; tried=0
+for link in "config $real" "data/staging.db $real/devices.db" "data/coordinator.db $real/devices.db" "config/backend.env $real/backend.env"; do
+  set -- $link; [[ $1 != config/* ]] || mkdir "$home/st/config"; ln -s "$2" "$home/st/$1"; if STAGING_HOME=$home/st "$root/tools/ubuntu/staging.sh" start >/dev/null 2>&1; then bad "staging followed $1"; fi; tried=$((tried+1)); rm "$home/st/$1"; [[ ! -d $home/st/config ]] || rmdir "$home/st/config"
+done; [[ $tried == 4 && $(cat "$real/backend.env" "$real/devices.db") == $'REAL\nDATA' && $(ls "$real" | wc -l) == 2 ]] || bad "staging changed real files"; ok "staging refuses links to other settings or data"
+[[ $n == 20 ]] || bad "only $n checks ran"
 echo "$n checks passed"
