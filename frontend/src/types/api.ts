@@ -686,6 +686,32 @@ export interface JobCreate {
   max_retries?: number;
 }
 
+export interface Server {
+  id: string;
+  name: string;
+  type: string;
+  base_url: string;
+  enabled: number;
+  has_api_key: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NvcProfile {
+  username: string;
+  displayName: string;
+  walletXu: number;
+  lockedXu: number;
+  debtXu: number;
+}
+
+export interface FetchJobsResult {
+  fetched: number;
+  created: number;
+  stopReason: string | null;
+  retryAfterMs: number | null;
+}
+
 export type SseConnectionState =
   | 'connecting'
   | 'connected'

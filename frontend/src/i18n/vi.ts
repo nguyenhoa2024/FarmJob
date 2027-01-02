@@ -15,6 +15,7 @@ export const vi = {
   'nav.pages': 'Page được cấp quyền',
   'nav.deviceGroups': 'Nhóm thiết bị',
   'nav.sync': 'Trạng thái đồng bộ',
+  'nav.servers': 'Server Job',
   'nav.integrations': 'Kết nối API được cấp quyền',
   'nav.syncHistory': 'Lịch sử đồng bộ',
   'nav.apiDocs': 'API Documentation',

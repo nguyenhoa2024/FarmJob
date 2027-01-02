@@ -27,6 +27,7 @@ import { PermissionsScreen } from './screens/PermissionsScreen.tsx';
 import { JobsScreen } from './screens/JobsScreen.tsx';
 import { PageSyncHistoryScreen } from './screens/PageSyncHistoryScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { ServersScreen } from './screens/ServersScreen.tsx';
 
 function AppRouter() {
   const {
@@ -124,6 +125,8 @@ function AppRouter() {
       screen = <AiBoardScreen />;
     } else if (route.path === '/users') {
       screen = <UsersScreen />;
+    } else if (route.path === '/servers') {
+      screen = <ServersScreen />;
     } else if (route.path === '/settings') {
       screen = <SettingsScreen />;
     } else {

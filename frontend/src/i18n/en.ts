@@ -17,6 +17,7 @@ export const en: Record<TranslationKey, string> = {
   'nav.pages': 'Authorized Pages',
   'nav.deviceGroups': 'Device Groups',
   'nav.sync': 'Sync Status',
+  'nav.servers': 'Job Servers',
   'nav.integrations': 'Authorized API Connections',
   'nav.syncHistory': 'Sync History',
   'nav.apiDocs': 'API Documentation',

@@ -76,7 +76,7 @@ test('API integration', async t => {
         }
         await call(method, path, {}, undefined, 401)
         if (op.security?.[0].device) continue
-        const adminOnly = path.startsWith('/integrations') || verb === 'delete' && !path.startsWith('/groups') || path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
+        const adminOnly = path.startsWith('/integrations') || path.startsWith('/servers') || verb === 'delete' && !path.startsWith('/groups') || path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || path === '/settings' && verb === 'patch'
         const operatorOnly = path === '/enrollment-codes' || path.endsWith('/export.csv') || verb !== 'get' && !path.startsWith('/auth')
         for (const role of ['viewer', 'operator', 'admin']) {
           const forbidden = role !== 'admin' && (adminOnly || role === 'viewer' && operatorOnly)

@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createDecipheriv } from 'node:crypto'
+import * as nvc from '../adapters/nhiemvucheo.ts'
 import { hash, secret, iso, type Row } from '../db.ts'
 import { fail, type Context } from './context.ts'
 
@@ -362,6 +363,29 @@ export function phone(ctx: Context) {
         job_id: jobId, status: resultStatus, result_code: resultCode,
       })
       changed()
+
+      if (job.source === 'nhiemvucheo' && job.external_job_ref && (resultStatus === 'SUCCESS' || resultStatus === 'SKIPPED')) {
+        const srv = repo.all('select * from servers where type=? and enabled=1', 'nhiemvucheo')[0] as any
+        if (srv?.api_key_cipher) {
+          const integrationKey = (ctx as any).integrationKey as string | undefined
+          if (integrationKey) {
+            try {
+              const key = Buffer.from(integrationKey, 'base64')
+              const d = createDecipheriv('aes-256-gcm', key, srv.api_key_cipher.slice(0, 12))
+              d.setAAD(Buffer.from(srv.id)); d.setAuthTag(srv.api_key_cipher.slice(12, 28))
+              const apiKey = Buffer.concat([d.update(srv.api_key_cipher.slice(28)), d.final()]).toString()
+              const uid = job.account_uid
+              const payload = JSON.parse(String(job.payload || '{}'))
+              if (uid) {
+                const fn = resultStatus === 'SUCCESS'
+                  ? nvc.completeJob(uid, job.external_job_ref, apiKey, { reaction: payload.reaction, commentPos: payload.commentPos })
+                  : nvc.skipJob(uid, job.external_job_ref, apiKey)
+                fn.catch(() => {})
+              }
+            } catch {}
+          }
+        }
+      }
 
       return { job_id: jobId, status: resultStatus, acknowledged: true }
     }

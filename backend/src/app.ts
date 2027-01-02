@@ -23,6 +23,7 @@ import { env } from './config.ts'
 import { access, permissions } from './routes/permissions.ts'
 import { metadata } from './routes/metadata.ts'
 import { reports } from './routes/reports.ts'
+import { servers as serversRoute } from './routes/servers.ts'
 import { guard } from './import.ts'
 type Options = { config?: Partial<ReturnType<typeof env>>, clock?: () => number, loops?: boolean, readMetrics?: () => Row, logStream?: { write: (line: string) => void } }
 export function buildApp({ config, clock = Date.now, loops = true, readMetrics, logStream }: Options = {}) {
@@ -224,9 +225,10 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             if (path === '/stats' || path.startsWith('/sync/')) return reports(ctx)
             if (/^\/(accounts|pages|groups|imports|jobs)/.test(path)) return metadata(ctx)
             if (path.startsWith('/auth/') || path.startsWith('/users')) return users(ctx)
-            if (path.startsWith('/phone/')) return phone(ctx)
+            if (path.startsWith('/phone/')) return phone({ ...ctx, integrationKey: c.integrationKey ?? '' } as any)
             if (path.startsWith('/device') || path === '/enrollment-codes') return devices(ctx)
             if (path.startsWith('/alerts') || path.startsWith('/activity')) return alerts(ctx)
+            if (path.startsWith('/servers')) return serversRoute({ ...ctx, integrationKey: c.integrationKey ?? '' } as any)
             return dashboard(ctx)
           })
           if (method !== 'get' && !b?.dry_run) {
@@ -238,6 +240,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
               case 'phone': invalidate('devices', 'accounts', 'pages', 'sync'); break
               case 'accounts': case 'pages': invalidate('accounts', 'pages', 'groups', 'integrations'); break
               case 'jobs': invalidate('jobs'); break
+              case 'servers': invalidate('jobs'); break
             }
           }
           return answer

@@ -65,6 +65,9 @@ import type {
   SyncStatus,
   SystemMetricsResponse,
   User,
+  Server,
+  NvcProfile,
+  FetchJobsResult,
 } from '../types/api.ts';
 
 export class ApiError extends Error {
@@ -922,6 +925,35 @@ export class ApiClient {
   // AI coordinator tasks
   async getAiTasks(signal?: AbortSignal): Promise<AiTasksResponse> {
     return this.request<AiTasksResponse>('GET', '/ai/tasks', { signal });
+  }
+
+  // Servers (NhiemVuCheo integration)
+  async getServers(signal?: AbortSignal): Promise<ItemsResponse<Server>> {
+    return this.request<ItemsResponse<Server>>('GET', '/servers', { signal });
+  }
+  async createServer(body: { name: string; type?: string; base_url?: string; api_key?: string }): Promise<Server> {
+    return this.request('POST', '/servers', { body });
+  }
+  async getServer(id: string, signal?: AbortSignal): Promise<Server> {
+    return this.request('GET', `/servers/${encodeURIComponent(id)}`, { signal });
+  }
+  async patchServer(id: string, patch: { name?: string; base_url?: string; enabled?: boolean; api_key?: string }): Promise<Server> {
+    return this.request('PATCH', `/servers/${encodeURIComponent(id)}`, { body: patch });
+  }
+  async deleteServer(id: string): Promise<void> {
+    return this.request('DELETE', `/servers/${encodeURIComponent(id)}`);
+  }
+  async fetchServerJobs(serverId: string, body: { uid: string; device_id: string; category?: string; limit?: number }): Promise<FetchJobsResult> {
+    return this.request('POST', `/servers/${encodeURIComponent(serverId)}/fetch-jobs`, { body });
+  }
+  async completeServerJob(serverId: string, jobId: string, uid?: string): Promise<unknown> {
+    return this.request('POST', `/servers/${encodeURIComponent(serverId)}/complete-job`, { body: { job_id: jobId, uid } });
+  }
+  async skipServerJob(serverId: string, jobId: string, uid?: string): Promise<unknown> {
+    return this.request('POST', `/servers/${encodeURIComponent(serverId)}/skip-job`, { body: { job_id: jobId, uid } });
+  }
+  async getServerProfile(serverId: string, signal?: AbortSignal): Promise<NvcProfile> {
+    return this.request('GET', `/servers/${encodeURIComponent(serverId)}/profile`, { signal });
   }
 }
 

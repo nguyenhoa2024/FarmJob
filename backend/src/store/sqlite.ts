@@ -236,6 +236,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
       if (q.account_uid) { clauses.push('account_uid=?'); args.push(q.account_uid) }
       if (q.status) { clauses.push('status=?'); args.push(q.status) }
       if (q.action) { clauses.push('action=?'); args.push(q.action) }
+      if (q.source) { clauses.push('source=?'); args.push(q.source) }
       return page('jobs', clauses, args, q.sort === 'priority' ? 'priority desc,created_at desc' : 'created_at desc', q)
     },
     job: (id: Value) => namedOne('job', 'select * from jobs where id=?', id),
@@ -268,6 +269,14 @@ export function open(path: string, slow: (name: string) => void = name => consol
     hourly: (hour: Value) => namedOne('hourly', 'select count from hourly where hour=?', hour),
     hasUsers: () => namedOne('hasUsers', 'select id from users'),
     demo: (id: Value, install: Value, name: Value, approval: Value, created: Value, updated: Value, seen: Value) => namedRun('demo', "insert into devices(id,install_id,name,model,os_version,app_version,app_build,approval,created_at,updated_at,last_seen_at) values(?,?,?,'iPhone','18','1.0','1',?,?,?,?)", id, install, name, approval, created, updated, seen),
+    servers: () => namedAll('servers', 'select id,name,type,base_url,enabled,created_at,updated_at from servers order by created_at'),
+    server: (id: Value) => namedOne('server', 'select * from servers where id=?', id),
+    createServer: (id: Value, name: Value, type: Value, baseUrl: Value, cipher: Value, created: Value) => namedRun('createServer', 'insert into servers(id,name,type,base_url,api_key_cipher,enabled,created_at,updated_at) values(?,?,?,?,?,1,?,?)', id, name, type, baseUrl, cipher, created, created),
+    updateServer: (name: Value, baseUrl: Value, enabled: Value, updated: Value, id: Value) => namedRun('updateServer', 'update servers set name=?,base_url=?,enabled=?,updated_at=? where id=?', name, baseUrl, enabled, updated, id),
+    updateServerKey: (cipher: Value, updated: Value, id: Value) => namedRun('updateServerKey', 'update servers set api_key_cipher=?,updated_at=? where id=?', cipher, updated, id),
+    deleteServer: (id: Value) => namedRun('deleteServer', 'delete from servers where id=?', id),
+    createJobWithSource: (id: Value, deviceId: Value, accountUid: Value, pageUid: Value, action: Value, payload: Value, priority: Value, idempotencyKey: Value, maxRetries: Value, source: Value, externalRef: Value, created: Value) => namedRun('createJobWithSource', "insert into jobs(id,device_id,account_uid,page_uid,action,payload,status,priority,idempotency_key,max_retries,source,external_job_ref,created_at) values(?,?,?,?,?,?,'QUEUED',?,?,?,?,?,?)", id, deviceId, accountUid, pageUid, action, payload, priority, idempotencyKey, maxRetries, source, externalRef, created),
+    jobByExternalRef: (ref: Value, source: Value) => namedOne('jobByExternalRef', 'select * from jobs where external_job_ref=? and source=?', ref, source),
   }
   return { db, run, one, all, transaction, migrate, backup, onlineBackup, purge, addUser, repo }
 

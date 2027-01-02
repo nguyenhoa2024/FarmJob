@@ -310,6 +310,23 @@ for (const devicesEnabled of [true, false]) test('response contract devices=' + 
       id = syncResult.run_id
       await call('/sync/page-runs/{id}')
     }
+    // Server management
+    const srv = await call('/servers', 'post', { name: 'test-nvc' })
+    id = srv.id
+    await call('/servers')
+    await call('/servers/{id}')
+    await call('/servers/{id}', 'patch', { name: 'renamed' })
+    // Action endpoints fail with NO_API_KEY (no INTEGRATION_KEY in test env)
+    await call('/servers/{id}/fetch-jobs', 'post', { uid: '1', device_id: 'x' }, 400)
+    pending.delete('post /servers/{id}/fetch-jobs')
+    await call('/servers/{id}/complete-job', 'post', { job_id: 'x' }, 400)
+    pending.delete('post /servers/{id}/complete-job')
+    await call('/servers/{id}/skip-job', 'post', { job_id: 'x' }, 400)
+    pending.delete('post /servers/{id}/skip-job')
+    await call('/servers/{id}/profile', 'get', undefined, 400)
+    pending.delete('get /servers/{id}/profile')
+    await call('/servers/{id}', 'delete')
+
     id = (await call('/accounts', 'post', { uid: '99999', name: 'TempAcct' })).id
     await call('/accounts/{id}/pages')
     await call('/accounts/{id}', 'delete')

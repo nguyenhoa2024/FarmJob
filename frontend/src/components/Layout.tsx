@@ -285,6 +285,13 @@ export function Layout({ children }: { children: ReactNode }) {
     },
     // TÍCH HỢP
     {
+      path: '/servers',
+      labelKey: 'nav.servers',
+      icon: (p) => <IconLink {...p} />,
+      section: 'integrations',
+      visible: role === 'admin',
+    },
+    {
       path: '/integrations',
       labelKey: 'nav.integrations',
       icon: (p) => <IconLink {...p} />,

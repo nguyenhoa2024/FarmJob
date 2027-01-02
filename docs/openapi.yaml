@@ -442,6 +442,7 @@ paths:
         - {name: account_uid, in: query, schema: {type: string}}
         - {name: status, in: query, schema: {type: string, enum: [CREATED, QUEUED, CLAIMED, RUNNING, SUCCESS, FAILED, RETRYING, SKIPPED, CANCELLED, EXPIRED]}}
         - {name: action, in: query, schema: {type: string}}
+        - {name: source, in: query, schema: {type: string, enum: [manual, nhiemvucheo]}}
         - {$ref: '#/components/parameters/page'}
         - {$ref: '#/components/parameters/page_size'}
       responses: {'200': {description: JobList}, '4XX': {$ref: '#/components/responses/Error'}}
@@ -470,6 +471,43 @@ paths:
     delete:
       summary: 'operator+. Cancel a CREATED or QUEUED job.'
       responses: {'200': {description: Job}, '409': {description: 'INVALID_STATE'}, '4XX': {$ref: '#/components/responses/Error'}}
+  /servers:
+    get:
+      summary: 'admin. List configured job source servers.'
+      responses: {'200': {description: ServerList, content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/Server'}}}, additionalProperties: false, required: [items]}}}}, '4XX': {$ref: '#/components/responses/Error'}}
+    post:
+      summary: 'admin. Add a new job source server.'
+      requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, minLength: 1, maxLength: 80}, type: {type: string, enum: [nhiemvucheo], default: nhiemvucheo}, base_url: {type: string, default: 'https://nhiemvucheo.com'}, api_key: {type: string}}}}}}
+      responses: {'201': {description: Server}, '4XX': {$ref: '#/components/responses/Error'}}
+  /servers/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: 'admin. Server details.', responses: {'200': {description: Server}, '4XX': {$ref: '#/components/responses/Error'}}}
+    patch:
+      summary: 'admin. Update server config.'
+      requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, base_url: {type: string}, enabled: {type: boolean}, api_key: {type: string}}}}}}
+      responses: {'200': {description: Server}, '4XX': {$ref: '#/components/responses/Error'}}
+    delete: {summary: 'admin. Delete a server.', responses: {'200': {description: Deleted}, '4XX': {$ref: '#/components/responses/Error'}}}
+  /servers/{id}/fetch-jobs:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 'admin. Fetch jobs from server for a UID and assign to a device.'
+      requestBody: {content: {application/json: {schema: {type: object, required: [uid, device_id], properties: {uid: {type: string}, device_id: {type: string}, category: {type: string}, limit: {type: integer, minimum: 1, maximum: 50, default: 10}}}}}}
+      responses: {'200': {description: FetchResult, content: {application/json: {schema: {type: object, properties: {fetched: {type: integer}, created: {type: integer}, stopReason: {type: [string, 'null']}, retryAfterMs: {type: [integer, 'null']}}}}}}, '4XX': {$ref: '#/components/responses/Error'}}
+  /servers/{id}/complete-job:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 'admin. Report job completion to external server.'
+      requestBody: {content: {application/json: {schema: {type: object, required: [job_id], properties: {job_id: {type: string}, uid: {type: string}}}}}}
+      responses: {'200': {description: CompleteResult}, '4XX': {$ref: '#/components/responses/Error'}}
+  /servers/{id}/skip-job:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      summary: 'admin. Report job skip to external server.'
+      requestBody: {content: {application/json: {schema: {type: object, required: [job_id], properties: {job_id: {type: string}, uid: {type: string}}}}}}
+      responses: {'200': {description: SkipResult}, '4XX': {$ref: '#/components/responses/Error'}}
+  /servers/{id}/profile:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: 'admin. Get NVC account profile (balance, etc).', responses: {'200': {description: NvcProfile}, '4XX': {$ref: '#/components/responses/Error'}}}
   /sync/status:
     get:
       summary: 'Freshness of every data source.'
@@ -598,6 +636,7 @@ components:
     GroupKind: {"enum": ["device", "account"]}
     DataKind: {"enum": ["accounts", "pages"]}
     DataChange: {"enum": ["accounts", "pages", "groups", "devices", "sync", "integrations", "jobs"]}
+    Server: {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": "string"}, "base_url": {"type": "string"}, "enabled": {"type": "integer"}, "has_api_key": {"type": "boolean"}, "created_at": {"type": "string"}, "updated_at": {"type": "string"}}, "additionalProperties": false, "required": ["id", "name", "type", "base_url", "enabled", "has_api_key"]}
     RunState: {"enum": ["RUNNING", "SUCCESS", "PARTIAL", "FAILED"]}
     Group: {"type": "object", "properties": {"id": {"type": "string"}, "kind": {"$ref": "#/components/schemas/GroupKind"}, "name": {"type": "string"}, "note": {"type": "string"}, "members": {"type": "integer"}, "created_at": {"type": "string"}, "updated_at": {"type": "string"}}, "additionalProperties": false, "required": ["id", "kind", "name", "note", "members", "created_at", "updated_at"]}
     GroupList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Group"}}}, "additionalProperties": false, "required": ["items"]}
