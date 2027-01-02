@@ -13,6 +13,7 @@ import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type {
   AccessStatus,
   CheckStatus,
+  Device,
   ManagedPage,
   ManagedPageSortField,
   SortOrder,
@@ -48,6 +49,21 @@ import {
   IconTrash,
   IconUpload,
 } from '../components/icons.tsx';
+
+const INTERACTION_ACTIONS = [
+  'fb_like', 'fb_comment', 'fb_follow', 'fb_share',
+  'fb_reaction', 'check_page',
+] as const;
+type InteractionAction = typeof INTERACTION_ACTIONS[number];
+
+const INTERACTION_LABELS: Record<InteractionAction, string> = {
+  fb_like: 'Like',
+  fb_comment: 'Comment',
+  fb_follow: 'Follow',
+  fb_share: 'Share',
+  fb_reaction: 'Reaction',
+  check_page: 'Kiểm tra Page',
+};
 
 const VALID_STATUSES = new Set<AccessStatus>([
   'AUTHORIZED',
@@ -154,6 +170,16 @@ export function PagesScreen() {
   const [deleteTarget, setDeleteTarget] = useState<ManagedPage | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+
+  // Interaction job creation dialog
+  const [interactionOpen, setInteractionOpen] = useState(false);
+  const [interactionAction, setInteractionAction] = useState<InteractionAction>('fb_like');
+  const [interactionDeviceId, setInteractionDeviceId] = useState('');
+  const [interactionComment, setInteractionComment] = useState('');
+  const [interactionPostUrl, setInteractionPostUrl] = useState('');
+  const [interactionPriority, setInteractionPriority] = useState(0);
+  const [interactionBusy, setInteractionBusy] = useState(false);
+  const [interactionDevices, setInteractionDevices] = useState<Device[]>([]);
 
   const updateUrl = useCallback(
     (
@@ -425,6 +451,60 @@ export function PagesScreen() {
       });
     } finally {
       setExporting(false);
+    }
+  };
+
+  const openInteractionDialog = async () => {
+    setInteractionOpen(true);
+    setInteractionAction('fb_like');
+    setInteractionComment('');
+    setInteractionPostUrl('');
+    setInteractionPriority(0);
+    setInteractionDeviceId('');
+    try {
+      const res = await apiClient.getDevices({ approval: 'APPROVED', page_size: 100 });
+      setInteractionDevices(res.items);
+      if (res.items.length > 0) setInteractionDeviceId(res.items[0].id);
+    } catch { setInteractionDevices([]); }
+  };
+
+  const handleCreateInteractions = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (selectedIds.size === 0 || !interactionDeviceId) return;
+    setInteractionBusy(true);
+    try {
+      const selectedPages = items.filter(p => selectedIds.has(p.id));
+      let created = 0;
+      for (const page of selectedPages) {
+        const payload: Record<string, unknown> = {};
+        if (interactionPostUrl) payload.post_url = interactionPostUrl;
+        if (interactionAction === 'fb_comment' && interactionComment) payload.comment = interactionComment;
+        if (interactionAction === 'fb_reaction') payload.reaction = 'LIKE';
+        payload.page_uid = page.uid;
+        payload.page_name = page.name;
+
+        await apiClient.createJob({
+          device_id: interactionDeviceId,
+          account_uid: page.account_uid ?? undefined,
+          page_uid: page.uid,
+          action: interactionAction,
+          payload,
+          priority: interactionPriority,
+          max_retries: 2,
+        });
+        created++;
+      }
+      pushToast({ kind: 'success', message: t('pages.interaction.createdToast', { count: created }) });
+      setInteractionOpen(false);
+      setSelectedIds(new Set());
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+    } finally {
+      setInteractionBusy(false);
     }
   };
 
@@ -703,6 +783,16 @@ export function PagesScreen() {
               onClick={() => void handleBulkAction('set_status')}
             >
               {t('pages.bulk.setStatus')}
+            </Button>
+
+            <Button
+              compact
+              variant="primary"
+              disabled={bulkBusy}
+              onClick={() => void openInteractionDialog()}
+            >
+              <IconPlus width={13} height={13} />
+              <span>{t('pages.interaction.createBtn')}</span>
             </Button>
 
             {allowExport ? (
@@ -1238,6 +1328,105 @@ export function PagesScreen() {
         onClose={() => setImportOpen(false)}
         onCompleted={() => reload(true)}
       />
+
+      {/* Interaction Job Creation Dialog */}
+      <Dialog
+        open={interactionOpen}
+        onClose={() => setInteractionOpen(false)}
+        title={t('pages.interaction.title')}
+        width="lg"
+      >
+        <form onSubmit={(ev) => void handleCreateInteractions(ev)} className="space-y-4">
+          <p className="text-[13px] text-[var(--fg-muted)]">
+            {t('pages.interaction.desc', { count: selectedIds.size })}
+          </p>
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium">{t('pages.interaction.action')}</label>
+            <select
+              value={interactionAction}
+              onChange={e => setInteractionAction(e.target.value as InteractionAction)}
+              className={`${SELECT_CLS} w-full`}
+            >
+              {INTERACTION_ACTIONS.map(a => (
+                <option key={a} value={a}>{INTERACTION_LABELS[a]}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium">{t('pages.interaction.device')}</label>
+            {interactionDevices.length === 0 ? (
+              <p className="text-xs text-[var(--status-err)]">{t('pages.interaction.noDevices')}</p>
+            ) : (
+              <select
+                value={interactionDeviceId}
+                onChange={e => setInteractionDeviceId(e.target.value)}
+                className={`${SELECT_CLS} w-full`}
+              >
+                {interactionDevices.map(d => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} — {d.model || 'N/A'} {d.status === 'ONLINE' ? '🟢' : '⚪'}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {interactionAction === 'fb_comment' ? (
+            <div className="space-y-1.5">
+              <label className="block text-[13px] font-medium">{t('pages.interaction.comment')}</label>
+              <textarea
+                value={interactionComment}
+                onChange={e => setInteractionComment(e.target.value)}
+                rows={3}
+                className={`${INPUT_CLS} w-full`}
+                placeholder={t('pages.interaction.commentPlaceholder')}
+              />
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium">{t('pages.interaction.postUrl')}</label>
+            <input
+              type="text"
+              value={interactionPostUrl}
+              onChange={e => setInteractionPostUrl(e.target.value)}
+              className={`${INPUT_CLS} w-full`}
+              placeholder="https://facebook.com/..."
+            />
+            <p className="text-xs text-[var(--fg-muted)]">{t('pages.interaction.postUrlHint')}</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium">{t('pages.interaction.priority')}</label>
+            <select
+              value={interactionPriority}
+              onChange={e => setInteractionPriority(Number(e.target.value))}
+              className={`${SELECT_CLS} w-full`}
+            >
+              <option value={0}>{t('pages.interaction.priorityNormal')}</option>
+              <option value={1}>{t('pages.interaction.priorityHigh')}</option>
+              <option value={2}>{t('pages.interaction.priorityUrgent')}</option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <Button type="button" onClick={() => setInteractionOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={interactionBusy || !interactionDeviceId || selectedIds.size === 0}
+            >
+              {interactionBusy
+                ? t('pages.interaction.creating')
+                : t('pages.interaction.createBtn')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }
