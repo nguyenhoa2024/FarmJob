@@ -32,8 +32,6 @@ import {
   ErrorState,
   INPUT_CLS,
   InlineCopyButton,
-  PANEL_CLS,
-  Pagination,
   SELECT_CLS,
   TableSkeleton,
 } from '../components/ui.tsx';
@@ -47,6 +45,8 @@ import {
   IconSearch,
   IconTrash,
 } from '../components/icons.tsx';
+import { DataGrid, type DataGridColumn } from '../components/DataGrid.tsx';
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu.tsx';
 
 const ENGINE_SCAN_PORT = 46960;
 
@@ -176,7 +176,7 @@ export function DevicesScreen() {
   const orderParam: SortOrder = orderRaw === 'asc' ? 'asc' : 'desc';
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
   const sizeRaw = Number.parseInt(route.query.get('page_size') ?? '25', 10) || 25;
-  const pageSizeParam = [10, 25, 50, 100].includes(sizeRaw) ? sizeRaw : 25;
+  const pageSizeParam = [10, 25, 50, 100, 200, 500].includes(sizeRaw) ? sizeRaw : 25;
 
   const [searchInput, setSearchInput] = useState(qParam);
   useEffect(() => {
@@ -236,6 +236,9 @@ export function DevicesScreen() {
   );
   const [colsOpen, setColsOpen] = useState(false);
   const colsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Context menu
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; device: Device } | null>(null);
 
   const updateUrlParams = useCallback(
     (
@@ -401,24 +404,6 @@ export function DevicesScreen() {
     const defaults = new Set(DEFAULT_VISIBLE_SET);
     setVisibleCols(defaults);
     saveVisibleColumns(defaults);
-  };
-
-  const pageIds = items.map((d) => d.id);
-  const allOnPageSelected =
-    pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
-  const someOnPageSelected =
-    pageIds.some((id) => selectedIds.has(id)) && !allOnPageSelected;
-
-  const toggleSelectAllPage = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allOnPageSelected) {
-        for (const id of pageIds) next.delete(id);
-      } else {
-        for (const id of pageIds) next.add(id);
-      }
-      return next;
-    });
   };
 
   const toggleSelectRow = (id: string) => {
@@ -754,15 +739,248 @@ export function DevicesScreen() {
     navigate('/devices');
   };
 
-  const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
-  const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
   usePageInRange(ready, pageParam, totalPages, (p) => updateUrlParams({ page: p }, true));
 
+  const handleInlineNoteEdit = async (dev: Device, value: string) => {
+    try {
+      const updated = await apiClient.patchDevice(dev.id, { note: value });
+      setItems((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    } catch (err) {
+      pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
+    }
+  };
+
+  const gridColumns = useMemo((): DataGridColumn<Device>[] => {
+    const cols: DataGridColumn<Device>[] = [
+      {
+        key: 'name',
+        header: t('devices.col.name'),
+        width: 180,
+        minWidth: 120,
+        sortable: true,
+        render: (dev) => (
+          <div className="flex items-center gap-1.5">
+            <a
+              href={`#/devices/${encodeURIComponent(dev.id)}`}
+              onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); navigate(`/devices/${encodeURIComponent(dev.id)}`); }}
+              className="font-medium text-[var(--accent)] hover:underline truncate"
+            >
+              {dev.name}
+            </a>
+            {dev.deleted_at ? <Badge tone="danger">deleted</Badge> : null}
+          </div>
+        ),
+      },
+    ];
+
+    if (visibleCols.has('deviceId')) {
+      cols.push({
+        key: 'install_id',
+        header: t('devices.col.deviceId'),
+        width: 130,
+        minWidth: 80,
+        render: (dev) => dev.install_id ? (
+          <div className="inline-flex items-center gap-1">
+            <span className="font-mono text-xs text-[var(--fg-secondary)]" title={dev.install_id}>{shortenId(dev.install_id)}</span>
+            <InlineCopyButton value={dev.install_id} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
+          </div>
+        ) : <span className="text-xs text-[var(--fg-muted)]">—</span>,
+      });
+    }
+    if (visibleCols.has('model')) {
+      cols.push({
+        key: 'model',
+        header: t('devices.col.model'),
+        width: 100,
+        minWidth: 60,
+        sortable: true,
+        render: (dev) => <span className="text-[var(--fg-secondary)]">{dev.model || '—'}</span>,
+      });
+    }
+    if (visibleCols.has('ios')) {
+      cols.push({
+        key: 'os_version',
+        header: t('devices.col.ios'),
+        width: 80,
+        minWidth: 60,
+        sortable: true,
+        render: (dev) => <span className="font-mono text-xs text-[var(--fg-secondary)]">{dev.os_version || '—'}</span>,
+      });
+    }
+    if (visibleCols.has('appVersion')) {
+      cols.push({
+        key: 'app_version',
+        header: t('devices.col.appVersion'),
+        width: 120,
+        minWidth: 80,
+        sortable: true,
+        render: (dev) => (
+          <span>
+            <span className="font-mono tabular-nums text-[var(--fg-primary)]">{dev.app_version}</span>
+            <span className="ml-1 font-mono text-xs text-[var(--fg-muted)]">({dev.app_build})</span>
+            {dev.outdated ? <Badge tone="warning" className="ml-1.5">{t('device.outdatedBadge')}</Badge> : null}
+          </span>
+        ),
+      });
+    }
+    if (visibleCols.has('group')) {
+      cols.push({
+        key: 'group',
+        header: t('devices.col.group'),
+        width: 110,
+        minWidth: 60,
+        render: (dev) => dev.group_name ? <Badge tone="neutral">{dev.group_name}</Badge> : <span className="text-[var(--fg-muted)]">—</span>,
+      });
+    }
+    if (visibleCols.has('status')) {
+      cols.push({
+        key: 'status',
+        header: t('devices.col.status'),
+        width: 130,
+        minWidth: 80,
+        render: (dev) => {
+          let approvalTone: 'success' | 'warning' | 'danger' = 'success';
+          if (dev.approval === 'PENDING') approvalTone = 'warning';
+          else if (dev.approval === 'REVOKED') approvalTone = 'danger';
+          return (
+            <div className="inline-flex items-center gap-1.5">
+              <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>{t(`status.${dev.status}`)}</Badge>
+              {dev.approval !== 'APPROVED' ? <Badge tone={approvalTone}>{t(`approval.${dev.approval}`)}</Badge> : null}
+            </div>
+          );
+        },
+      });
+    }
+    if (visibleCols.has('lastSeen')) {
+      cols.push({
+        key: 'last_seen_at',
+        header: t('devices.col.lastSeen'),
+        width: 120,
+        minWidth: 80,
+        sortable: true,
+        render: (dev) => <span className="tabular-nums text-[var(--fg-muted)]" title={fmtDateTime(dev.last_seen_at)}>{fmtRelative(dev.last_seen_at)}</span>,
+      });
+    }
+    if (visibleCols.has('note')) {
+      cols.push({
+        key: 'note',
+        header: t('devices.col.note'),
+        width: 150,
+        minWidth: 80,
+        editable: allowModify,
+        onEdit: (dev, value) => void handleInlineNoteEdit(dev, value),
+        render: (dev) => <span className="text-xs text-[var(--fg-muted)]">{dev.note || '—'}</span>,
+      });
+    }
+    if (visibleCols.has('battery')) {
+      cols.push({
+        key: 'battery_level',
+        header: t('devices.col.battery'),
+        width: 80,
+        minWidth: 60,
+        sortable: true,
+        render: (dev) => <span className="font-mono tabular-nums text-[var(--fg-secondary)]">{formatBattery(dev.battery_level)}</span>,
+      });
+    }
+    if (visibleCols.has('disk')) {
+      cols.push({
+        key: 'disk',
+        header: t('devices.col.disk'),
+        width: 80,
+        minWidth: 60,
+        render: (dev) => <span className="font-mono tabular-nums text-[var(--fg-secondary)]">{formatDiskMb(dev.free_disk_mb)}</span>,
+      });
+    }
+    if (visibleCols.has('network')) {
+      cols.push({
+        key: 'network',
+        header: t('devices.col.network'),
+        width: 90,
+        minWidth: 60,
+        render: (dev) => <span className="text-[var(--fg-secondary)]">{dev.network ?? '—'}</span>,
+      });
+    }
+    if (visibleCols.has('lastIp')) {
+      cols.push({
+        key: 'last_ip',
+        header: t('devices.col.lastIp'),
+        width: 120,
+        minWidth: 80,
+        render: (dev) => <span className="font-mono text-[var(--fg-secondary)]">{showIpValues ? (dev.last_ip ?? '—') : t('deviceDetail.field.lastIpRedacted')}</span>,
+      });
+    }
+    if (visibleCols.has('installId')) {
+      cols.push({
+        key: 'installId',
+        header: t('devices.col.installId'),
+        width: 130,
+        minWidth: 80,
+        render: (dev) => <span className="font-mono text-xs text-[var(--fg-muted)]">{dev.install_id || '—'}</span>,
+      });
+    }
+    if (visibleCols.has('lastSync')) {
+      cols.push({
+        key: 'lastSync',
+        header: t('devices.col.lastSync'),
+        width: 120,
+        minWidth: 80,
+        render: (dev) => <span className="tabular-nums text-[var(--fg-muted)]">{fmtDateTime(dev.last_sync_at)}</span>,
+      });
+    }
+    if (visibleCols.has('syncPages')) {
+      cols.push({
+        key: 'syncPages',
+        header: t('devices.col.syncPages'),
+        width: 80,
+        minWidth: 50,
+        render: (dev) => <span className="tabular-nums text-[var(--fg-secondary)]">{dev.sync_page_count}</span>,
+      });
+    }
+    if (visibleCols.has('accountUid')) {
+      cols.push({
+        key: 'accountUid',
+        header: t('devices.col.accountUid'),
+        width: 130,
+        minWidth: 80,
+        render: (dev) => <span className="font-mono text-xs text-[var(--fg-secondary)]">{dev.account_uid ?? '—'}</span>,
+      });
+    }
+
+    return cols;
+  }, [visibleCols, t, navigate, allowModify, showIpValues, fmtRelative, fmtDateTime]);
+
+  const ctxMenuItems = useMemo((): ContextMenuItem[] => {
+    if (!ctxMenu) return [];
+    const dev = ctxMenu.device;
+    const list: ContextMenuItem[] = [
+      { key: 'view', label: t('common.details'), onClick: () => navigate(`/devices/${encodeURIComponent(dev.id)}`) },
+    ];
+    if (allowModify && !dev.deleted_at) {
+      list.push({ key: 'edit', label: t('common.edit'), icon: <IconEdit width={14} height={14} />, onClick: () => openInlineEdit(dev) });
+    }
+    list.push({ key: 'copy-id', label: `${t('common.copy')} ID`, onClick: () => void navigator.clipboard.writeText(dev.id) });
+    if (allowModify && dev.approval === 'PENDING') {
+      list.push({ key: 'approve', label: t('devices.bulk.approve'), onClick: () => {
+        void apiClient.approveDevice(dev.id).then(() => { pushToast({ kind: 'success', message: 'Approved' }); reload(true); });
+      } });
+    }
+    if (allowModify) {
+      list.push({ key: 'div-del', label: '', divider: true, onClick: () => {} });
+      if (dev.deleted_at) {
+        list.push({ key: 'restore', label: t('devices.restoreBtn'), onClick: () => void handleRestoreDevice(dev.id) });
+      } else {
+        list.push({ key: 'delete', label: t('devices.deleteBtn'), icon: <IconTrash width={14} height={14} />, danger: true, onClick: () => setDeleteTarget(dev) });
+      }
+    }
+    return list;
+  }, [ctxMenu, allowModify, t, navigate, reload, pushToast]);
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-full overflow-hidden">
+      {ctxMenu ? <ContextMenu items={ctxMenuItems} x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)} /> : null}
       {/* Header */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="shrink-0 px-4 py-2 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('devices.title')}</h1>
           <p className="text-[13px] text-[var(--fg-muted)]">{t('devices.subtitle')}</p>
@@ -875,6 +1093,7 @@ export function DevicesScreen() {
       </div>
 
       {/* Filters Toolbar */}
+      <div className="shrink-0 px-4">
       <CollapsibleFilterBar
         activeCount={activeFilterCount}
         toggleLabel={t('common.filters')}
@@ -1022,19 +1241,22 @@ export function DevicesScreen() {
           </select>
         </div>
       </CollapsibleFilterBar>
+      </div>
 
+      <div className="shrink-0 px-4">
       <FilterChips
         chips={filterChips}
         resetLabel={t('common.resetFilters')}
         removeAriaFormatter={(label) => t('common.removeFilter', { label })}
         onResetAll={resetAllFilters}
       />
+      </div>
 
       {/* Bulk Action Bar (operator+) */}
       {allowModify && selectedIds.size > 0 ? (
         <div
           data-testid="devices-bulk-bar"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5"
+          className="shrink-0 mx-4 flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold text-[var(--fg-primary)] tabular-nums">
@@ -1116,7 +1338,7 @@ export function DevicesScreen() {
       ) : null}
 
       {/* Data Panel */}
-      <div className={PANEL_CLS} {...view}>
+      <div className="flex-1 min-h-0 border-t border-[var(--border-subtle)]" {...view}>
         {loading && items.length === 0 ? (
           <TableSkeleton rows={6} cols={isMobile ? 2 : 7} />
         ) : items.length === 0 ? (
@@ -1282,367 +1504,37 @@ export function DevicesScreen() {
             })}
           </div>
         ) : (
-          /* Desktop Dense Table (>= 768px) */
-          <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
-                <tr>
-                  {allowModify ? (
-                    <th className="w-10 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        aria-label={t('common.selectAllPage')}
-                        checked={allOnPageSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = someOnPageSelected;
-                        }}
-                        onChange={toggleSelectAllPage}
-                        className="accent-[var(--accent)]"
-                      />
-                    </th>
-                  ) : null}
-                  <th className="w-12 px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('common.stt')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('devices.col.name')}
-                  </th>
-                  {visibleCols.has('deviceId') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.deviceId')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('model') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.model')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('ios') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.ios')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('appVersion') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.appVersion')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('group') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.group')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('status') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.status')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('lastSeen') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.lastSeen')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('note') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.note')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('battery') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.battery')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('disk') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.disk')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('network') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.network')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('lastIp') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.lastIp')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('installId') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.installId')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('lastSync') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.lastSync')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('syncPages') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.syncPages')}
-                    </th>
-                  ) : null}
-                  {visibleCols.has('accountUid') ? (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                      {t('devices.col.accountUid')}
-                    </th>
-                  ) : null}
-                  {allowModify ? (
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
-                      {t('common.actions')}
-                    </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((dev, idx) => {
-                  const stt = (pageParam - 1) * pageSizeParam + idx + 1;
-                  let approvalTone: 'success' | 'warning' | 'danger' = 'success';
-                  if (dev.approval === 'PENDING') approvalTone = 'warning';
-                  else if (dev.approval === 'REVOKED') approvalTone = 'danger';
-                  const checked = selectedIds.has(dev.id);
-
-                  return (
-                    <tr
-                      key={dev.id}
-                      data-device-row={dev.id}
-                      className={`hover:bg-[var(--bg-hover)] ${
-                        checked ? 'bg-[var(--accent-soft)]' : ''
-                      }`}
-                    >
-                      {allowModify ? (
-                        <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            aria-label={t('common.selectRow', { name: dev.name })}
-                            onChange={() => toggleSelectRow(dev.id)}
-                            className="accent-[var(--accent)]"
-                          />
-                        </td>
-                      ) : null}
-
-                      <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-[var(--fg-muted)]">
-                        {stt}
-                      </td>
-
-                      <td className="px-3 py-2.5 max-w-56">
-                        <a
-                          href={`#/devices/${encodeURIComponent(dev.id)}`}
-                          onClick={(ev) => {
-                            ev.preventDefault();
-                            navigate(`/devices/${encodeURIComponent(dev.id)}`);
-                          }}
-                          title={dev.name}
-                          className="inline-flex min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
-                        >
-                          <span className="truncate">{dev.name}</span>
-                        </a>
-                      </td>
-
-                      {visibleCols.has('deviceId') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {dev.install_id ? (
-                            <div className="inline-flex items-center gap-1">
-                              <span
-                                className="font-mono text-xs text-[var(--fg-secondary)]"
-                                title={dev.install_id}
-                              >
-                                {shortenId(dev.install_id)}
-                              </span>
-                              <InlineCopyButton
-                                value={dev.install_id}
-                                copyLabel={t('common.copy')}
-                                copiedLabel={t('common.copied')}
-                              />
-                            </div>
-                          ) : (
-                            <span className="text-xs text-[var(--fg-muted)]">—</span>
-                          )}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('model') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
-                          {dev.model}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('ios') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-secondary)]">
-                          {dev.os_version}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('appVersion') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <span className="font-mono tabular-nums text-[var(--fg-primary)]">
-                            {dev.app_version}
-                          </span>
-                          <span className="ml-1 font-mono text-xs text-[var(--fg-muted)]">
-                            ({dev.app_build})
-                          </span>
-                          {dev.outdated ? (
-                            <Badge tone="warning" className="ml-1.5">
-                              {t('device.outdatedBadge')}
-                            </Badge>
-                          ) : null}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('group') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
-                          {dev.group_name ? (
-                            <Badge tone="neutral">{dev.group_name}</Badge>
-                          ) : (
-                            <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
-                          )}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('status') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
-                              {t(`status.${dev.status}`)}
-                            </Badge>
-                            {dev.approval !== 'APPROVED' ? (
-                              <Badge tone={approvalTone}>
-                                {t(`approval.${dev.approval}`)}
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('lastSeen') ? (
-                        <td
-                          className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-muted)] tabular-nums"
-                          title={fmtDateTime(dev.last_seen_at)}
-                        >
-                          {fmtRelative(dev.last_seen_at)}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('note') ? (
-                        <td
-                          className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
-                          title={dev.note || undefined}
-                        >
-                          {dev.note || t('common.none')}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('battery') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono tabular-nums text-[var(--fg-secondary)]">
-                          {formatBattery(dev.battery_level)}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('disk') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono tabular-nums text-[var(--fg-secondary)]">
-                          {formatDiskMb(dev.free_disk_mb)}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('network') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-[var(--fg-secondary)]">
-                          {dev.network ?? t('common.none')}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('lastIp') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[var(--fg-secondary)]">
-                          {showIpValues
-                            ? dev.last_ip ?? t('common.none')
-                            : t('deviceDetail.field.lastIpRedacted')}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('installId') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-muted)]">
-                          {dev.install_id}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('lastSync') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-muted)]">
-                          {fmtDateTime(dev.last_sync_at)}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('syncPages') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-secondary)]">
-                          {dev.sync_page_count}
-                        </td>
-                      ) : null}
-
-                      {visibleCols.has('accountUid') ? (
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-secondary)]">
-                          {dev.account_uid ?? '—'}
-                        </td>
-                      ) : null}
-
-                      {allowModify ? (
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            {dev.deleted_at ? (
-                              <Button
-                                compact
-                                variant="primary"
-                                aria-label={`${t('devices.restoreBtn')} ${dev.name}`}
-                                onClick={() => void handleRestoreDevice(dev.id)}
-                              >
-                                <span>{t('devices.restoreBtn')}</span>
-                              </Button>
-                            ) : (
-                              <>
-                                <Button
-                                  compact
-                                  variant="ghost"
-                                  aria-label={`${t('common.edit')} ${dev.name}`}
-                                  onClick={() => openInlineEdit(dev)}
-                                >
-                                  <IconEdit width={13} height={13} />
-                                  <span>{t('common.edit')}</span>
-                                </Button>
-                                <Button
-                                  compact
-                                  variant="ghost"
-                                  aria-label={`${t('devices.deleteBtn')} ${dev.name}`}
-                                  onClick={() => setDeleteTarget(dev)}
-                                >
-                                  <IconTrash width={13} height={13} />
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          /* Desktop: DataGrid */
+          <DataGrid<Device>
+            columns={gridColumns}
+            data={items}
+            rowKey={(d) => d.id}
+            total={total}
+            page={pageParam}
+            pageSize={pageSizeParam}
+            onPageChange={(p) => updateUrlParams({ page: p })}
+            onPageSizeChange={(sz) => updateUrlParams({ page_size: sz, page: 1 })}
+            sortField={sortParam}
+            sortOrder={orderParam}
+            onSort={(field) => {
+              const f = field as DeviceSortField;
+              if (f === sortParam) {
+                updateUrlParams({ order: orderParam === 'asc' ? 'desc' : 'asc', page: 1 });
+              } else {
+                updateUrlParams({ sort: f, order: 'desc', page: 1 });
+              }
+            }}
+            selectedIds={allowModify ? selectedIds : undefined}
+            onSelectionChange={allowModify ? setSelectedIds : undefined}
+            loading={loading}
+            onRowContextMenu={(dev, ev) => setCtxMenu({ x: ev.clientX, y: ev.clientY, device: dev })}
+            onRowClick={(dev) => navigate(`/devices/${encodeURIComponent(dev.id)}`)}
+            emptyMessage={t('devices.emptyTitle')}
+            pageSizeOptions={[10, 25, 50, 100, 200, 500]}
+            stickyHeader
+            className="h-full"
+          />
         )}
-
-        <Pagination
-          page={pageParam}
-          pageSize={pageSizeParam}
-          total={total}
-          summaryText={
-            total === 0
-              ? t('pagination.empty')
-              : t('pagination.summary', { from: fromIdx, to: toIdx, total })
-          }
-          pageOfText={t('pagination.pageOf', { page: pageParam, totalPages })}
-          prevLabel={t('pagination.prev')}
-          nextLabel={t('pagination.next')}
-          perPageFormatter={(sz) => t('pagination.perPage', { size: sz })}
-          onPageChange={(nextPage) => updateUrlParams({ page: nextPage })}
-          onPageSizeChange={(nextSize) => updateUrlParams({ page_size: nextSize, page: 1 })}
-        />
       </div>
 
       {/* Inline Rename / Group / Note Dialog */}
