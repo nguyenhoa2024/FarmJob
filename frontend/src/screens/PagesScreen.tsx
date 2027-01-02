@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { onDataChanged, useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
@@ -35,7 +35,6 @@ import {
   INPUT_CLS,
   InlineCopyButton,
   PANEL_CLS,
-  Pagination,
   SELECT_CLS,
   TableSkeleton,
   accessStatusTone,
@@ -50,6 +49,8 @@ import {
   IconTrash,
   IconUpload,
 } from '../components/icons.tsx';
+import { DataGrid, type DataGridColumn } from '../components/DataGrid.tsx';
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu.tsx';
 
 const INTERACTION_ACTIONS = [
   'fb_like', 'fb_comment', 'fb_follow', 'fb_share',
@@ -127,7 +128,7 @@ export function PagesScreen() {
   const orderParam: SortOrder = route.query.get('order') === 'asc' ? 'asc' : 'desc';
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
   const sizeRaw = Number.parseInt(route.query.get('page_size') ?? '25', 10) || 25;
-  const pageSizeParam = [10, 25, 50, 100].includes(sizeRaw) ? sizeRaw : 25;
+  const pageSizeParam = [10, 25, 50, 100, 200, 500].includes(sizeRaw) ? sizeRaw : 25;
 
   const [searchInput, setSearchInput] = useState(qParam);
   useEffect(() => setSearchInput(qParam), [qParam]);
@@ -193,6 +194,9 @@ export function PagesScreen() {
   const [interactionPriority, setInteractionPriority] = useState(0);
   const [interactionBusy, setInteractionBusy] = useState(false);
   const [interactionDevices, setInteractionDevices] = useState<Device[]>([]);
+
+  // Context menu
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; page: ManagedPage } | null>(null);
 
   // Interaction stats
   const [iStats, setIStats] = useState<InteractionStatsResponse | null>(null);
@@ -297,24 +301,7 @@ export function PagesScreen() {
     onDataChanged(['pages', 'accounts']),
   );
 
-  const pageIds = items.map((p) => p.id);
   for (const p of items) selectedPagesCache.current.set(p.id, p);
-  const allOnPageSelected =
-    pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
-  const someOnPageSelected =
-    pageIds.some((id) => selectedIds.has(id)) && !allOnPageSelected;
-
-  const toggleSelectAllPage = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allOnPageSelected) {
-        for (const id of pageIds) { next.delete(id); selectedPagesCache.current.delete(id); }
-      } else {
-        for (const id of pageIds) next.add(id);
-      }
-      return next;
-    });
-  };
 
   const toggleSelectRow = (id: string) => {
     setSelectedIds((prev) => {
@@ -599,16 +586,180 @@ export function PagesScreen() {
     navigate('/pages');
   };
 
-  const fromIdx = total === 0 ? 0 : (pageParam - 1) * pageSizeParam + 1;
-  const toIdx = Math.min(total, pageParam * pageSizeParam);
   const totalPages = Math.max(1, Math.ceil(total / pageSizeParam));
   usePageInRange(ready, pageParam, totalPages, (p) => updateUrl({ page: p }, true));
 
+  const handleInlineNoteEdit = useCallback(async (pg: ManagedPage, field: 'note' | 'note2' | 'note3', value: string) => {
+    try {
+      await apiClient.patchPage(pg.id, { [field]: value });
+      reload(true);
+    } catch (err) {
+      pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
+    }
+  }, [reload, pushToast, tError]);
+
+  const handleGridSelection = useCallback((ids: Set<string>) => {
+    setSelectedIds(ids);
+    for (const pg of items) {
+      if (ids.has(pg.id)) selectedPagesCache.current.set(pg.id, pg);
+    }
+  }, [items]);
+
+  const gridColumns = useMemo((): DataGridColumn<ManagedPage>[] => [
+    {
+      key: 'uid',
+      header: t('pages.col.uid'),
+      width: 150,
+      minWidth: 100,
+      sortable: true,
+      render: (pg) => (
+        <div className="inline-flex items-center gap-1">
+          <span className="font-mono text-xs">{pg.uid}</span>
+          <InlineCopyButton value={pg.uid} copyLabel={t('common.copy')} copiedLabel={t('common.copied')} />
+        </div>
+      ),
+    },
+    {
+      key: 'name',
+      header: t('pages.col.name'),
+      width: 200,
+      minWidth: 120,
+      sortable: true,
+      render: (pg) => (
+        <a
+          href={`#/pages/${encodeURIComponent(pg.id)}`}
+          onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); navigate(`/pages/${encodeURIComponent(pg.id)}`); }}
+          className="font-medium text-[var(--accent)] hover:underline truncate block"
+        >
+          {pg.name}
+        </a>
+      ),
+    },
+    {
+      key: 'account',
+      header: t('pages.col.account'),
+      width: 160,
+      minWidth: 100,
+      render: (pg) => pg.account_id ? (
+        <a
+          href={`#/accounts/${encodeURIComponent(pg.account_id)}`}
+          onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); navigate(`/accounts/${encodeURIComponent(pg.account_id!)}`); }}
+          className="text-[var(--accent)] hover:underline truncate block"
+        >
+          {pg.account_name ?? pg.account_uid}
+        </a>
+      ) : <span className="text-[var(--fg-muted)]">—</span>,
+    },
+    {
+      key: 'check_status',
+      header: t('pages.checkStatus'),
+      width: 100,
+      minWidth: 80,
+      render: (pg) => <Badge tone={checkStatusTone(pg.check_status)}>{t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}</Badge>,
+    },
+    {
+      key: 'status',
+      header: t('pages.col.status'),
+      width: 110,
+      minWidth: 80,
+      render: (pg) => <Badge tone={accessStatusTone(pg.status)}>{t(`accessStatus.${pg.status}` as TranslationKey)}</Badge>,
+    },
+    {
+      key: 'note',
+      header: `${t('pages.col.note')} 1`,
+      width: 150,
+      minWidth: 80,
+      editable: allowEdit,
+      onEdit: (pg, value) => void handleInlineNoteEdit(pg, 'note', value),
+      render: (pg) => <span className="text-xs text-[var(--fg-muted)]">{pg.note || '—'}</span>,
+    },
+    {
+      key: 'note2',
+      header: `${t('pages.col.note')} 2`,
+      width: 150,
+      minWidth: 80,
+      editable: allowEdit,
+      onEdit: (pg, value) => void handleInlineNoteEdit(pg, 'note2', value),
+      render: (pg) => <span className="text-xs text-[var(--fg-muted)]">{pg.note2 || '—'}</span>,
+    },
+    {
+      key: 'note3',
+      header: `${t('pages.col.note')} 3`,
+      width: 150,
+      minWidth: 80,
+      editable: allowEdit,
+      onEdit: (pg, value) => void handleInlineNoteEdit(pg, 'note3', value),
+      render: (pg) => <span className="text-xs text-[var(--fg-muted)]">{pg.note3 || '—'}</span>,
+    },
+    {
+      key: 'source',
+      header: t('pages.col.source'),
+      width: 80,
+      minWidth: 60,
+      render: (pg) => <Badge tone="neutral">{t(`source.${pg.source}` as TranslationKey)}</Badge>,
+    },
+    {
+      key: 'synced_at',
+      header: t('pages.sort.synced_at'),
+      width: 120,
+      minWidth: 80,
+      sortable: true,
+      render: (pg) => (
+        <span className="tabular-nums text-xs text-[var(--fg-muted)]" title={pg.synced_at ? fmtDateTime(pg.synced_at) : undefined}>
+          {pg.synced_at ? fmtRelative(pg.synced_at) : '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'updated_at',
+      header: t('pages.col.updatedAt'),
+      width: 120,
+      minWidth: 80,
+      sortable: true,
+      render: (pg) => (
+        <span className="tabular-nums text-xs text-[var(--fg-muted)]" title={fmtDateTime(pg.updated_at)}>
+          {fmtRelative(pg.updated_at)}
+        </span>
+      ),
+    },
+  ], [t, navigate, allowEdit, handleInlineNoteEdit, fmtRelative, fmtDateTime]);
+
+  const ctxMenuItems = useMemo((): ContextMenuItem[] => {
+    if (!ctxMenu) return [];
+    const pg = ctxMenu.page;
+    const list: ContextMenuItem[] = [];
+    if (allowEdit) {
+      list.push({ key: 'edit', label: t('common.edit'), icon: <IconEdit width={14} height={14} />, onClick: () => openEditDialog(pg) });
+    }
+    list.push({ key: 'copy-uid', label: `${t('common.copy')} UID`, onClick: () => void navigator.clipboard.writeText(pg.uid) });
+    if (allowEdit) {
+      list.push({ key: 'interact', label: t('pages.interaction.createBtn'), icon: <IconPlus width={14} height={14} />, onClick: () => {
+        setSelectedIds(new Set([pg.id]));
+        selectedPagesCache.current.set(pg.id, pg);
+        void openInteractionDialog();
+      } });
+    }
+    if (allowExport) {
+      list.push({ key: 'export', label: t('common.exportCsv'), icon: <IconDownload width={14} height={14} />, onClick: () => {
+        setSelectedIds(new Set([pg.id]));
+        void handleExport(true);
+      } });
+    }
+    if (allowDelete) {
+      list.push({ key: 'div-del', label: '', divider: true, onClick: () => {} });
+      list.push({ key: 'delete', label: t('common.delete'), icon: <IconTrash width={14} height={14} />, danger: true, onClick: () => setDeleteTarget(pg) });
+    }
+    return list;
+  }, [ctxMenu, allowEdit, allowDelete, allowExport, t]);
+
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* Context Menu */}
+      {ctxMenu ? <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={ctxMenuItems} onClose={() => setCtxMenu(null)} /> : null}
+
       {/* KPI Bar */}
       {iStats ? (
-        <div className="flex flex-wrap gap-4 text-sm">
+        <div className="flex flex-wrap gap-4 text-sm px-4 py-2 shrink-0">
           <span className="tabular-nums"><b>{iStats.stats.total_jobs}</b> jobs</span>
           <span className="tabular-nums text-[var(--status-ok)]"><b>{iStats.stats.success_count}</b> OK</span>
           <span className="tabular-nums text-[var(--status-err)]"><b>{iStats.stats.failed_count}</b> fail</span>
@@ -620,7 +771,7 @@ export function PagesScreen() {
 
       {/* Interaction Log — realtime console view */}
       {iStats && iStats.recent.length > 0 ? (
-        <section className={PANEL_CLS}>
+        <section className={`${PANEL_CLS} mx-4 shrink-0`}>
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
               Log tương tác
@@ -695,7 +846,7 @@ export function PagesScreen() {
       ) : null}
 
       {/* Header */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between px-4 py-2 shrink-0">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('pages.title')}</h1>
           <p className="text-[13px] text-[var(--fg-muted)]">{t('pages.subtitle')}</p>
@@ -726,6 +877,7 @@ export function PagesScreen() {
       </div>
 
       {/* Filters Toolbar */}
+      <div className="px-4 shrink-0">
       <CollapsibleFilterBar
         activeCount={activeFilterCount}
         toggleLabel={t('common.filters')}
@@ -855,12 +1007,13 @@ export function PagesScreen() {
         removeAriaFormatter={(label) => t('common.removeFilter', { label })}
         onResetAll={resetAllFilters}
       />
+      </div>
 
       {/* Bulk Bar */}
       {allowEdit && selectedIds.size > 0 ? (
         <div
           data-testid="pages-bulk-bar"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 mx-4 shrink-0"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold tabular-nums">
@@ -943,43 +1096,46 @@ export function PagesScreen() {
       ) : null}
 
       {loadErr ? (
-        <ErrorState
-          message={tError(loadErr)}
-          requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
-          retryLabel={t('common.retry')}
-          requestIdLabel={t('common.requestId')}
-          onRetry={() => reload()}
-        />
+        <div className="px-4 shrink-0">
+          <ErrorState
+            message={tError(loadErr)}
+            requestId={loadErr instanceof ApiError ? loadErr.requestId : null}
+            retryLabel={t('common.retry')}
+            requestIdLabel={t('common.requestId')}
+            onRetry={() => reload()}
+          />
+        </div>
       ) : null}
 
       {/* Data Table / Mobile Rows */}
-      <div className={PANEL_CLS} {...view}>
-        {loading && items.length === 0 ? (
-          <TableSkeleton rows={5} cols={isMobile ? 2 : 8} />
-        ) : items.length === 0 ? (
-          <EmptyState
-            title={t('pages.emptyTitle')}
-            description={t('pages.emptyDesc')}
-            action={
-              activeFilterCount > 0 ? (
-                <Button onClick={resetAllFilters}>{t('common.resetFilters')}</Button>
-              ) : allowEdit ? (
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="primary" onClick={openCreateDialog}>
-                    <IconPlus width={14} height={14} />
-                    <span>{t('pages.createBtn')}</span>
-                  </Button>
-                  {allowImport ? (
-                    <Button onClick={() => setImportOpen(true)}>
-                      <IconUpload width={14} height={14} />
-                      <span>{t('common.import')}</span>
+      {isMobile ? (
+        <div className={`${PANEL_CLS} mx-4 flex-1 overflow-y-auto`} {...view}>
+          {loading && items.length === 0 ? (
+            <TableSkeleton rows={5} cols={2} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              title={t('pages.emptyTitle')}
+              description={t('pages.emptyDesc')}
+              action={
+                activeFilterCount > 0 ? (
+                  <Button onClick={resetAllFilters}>{t('common.resetFilters')}</Button>
+                ) : allowEdit ? (
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button variant="primary" onClick={openCreateDialog}>
+                      <IconPlus width={14} height={14} />
+                      <span>{t('pages.createBtn')}</span>
                     </Button>
-                  ) : null}
-                </div>
-              ) : undefined
-            }
-          />
-        ) : isMobile ? (
+                    {allowImport ? (
+                      <Button onClick={() => setImportOpen(true)}>
+                        <IconUpload width={14} height={14} />
+                        <span>{t('common.import')}</span>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : undefined
+              }
+            />
+          ) : (
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="pages-mobile-list">
             {items.map((pg, idx) => {
               const stt = (pageParam - 1) * pageSizeParam + idx + 1;
@@ -1087,238 +1243,32 @@ export function PagesScreen() {
               );
             })}
           </div>
-        ) : (
-          <div className="overflow-x-auto max-w-full">
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
-                <tr>
-                  {allowEdit ? (
-                    <th className="w-10 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        aria-label={t('common.selectAllPage')}
-                        checked={allOnPageSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = someOnPageSelected;
-                        }}
-                        onChange={toggleSelectAllPage}
-                        className="accent-[var(--accent)]"
-                      />
-                    </th>
-                  ) : null}
-                  <th className="w-12 px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('common.stt')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.uid')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.name')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.account')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.checkStatus')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.permissionStatus')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.status')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.lastChecked')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.source')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.updatedAt')}
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.note')} 1
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.note')} 2
-                  </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.note')} 3
-                  </th>
-                  {allowEdit || allowDelete ? (
-                    <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
-                      {t('common.actions')}
-                    </th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((pg, idx) => {
-                  const stt = (pageParam - 1) * pageSizeParam + idx + 1;
-                  const checked = selectedIds.has(pg.id);
-                  return (
-                    <tr
-                      key={pg.id}
-                      data-page-row={pg.id}
-                      className={`hover:bg-[var(--bg-hover)] ${
-                        checked ? 'bg-[var(--accent-soft)]' : ''
-                      }`}
-                    >
-                      {allowEdit ? (
-                        <td className="px-3 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            aria-label={t('common.selectRow', { name: pg.name })}
-                            onChange={() => toggleSelectRow(pg.id)}
-                            className="accent-[var(--accent)]"
-                          />
-                        </td>
-                      ) : null}
-                      <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-[var(--fg-muted)]">
-                        {stt}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <span className="font-mono text-xs text-[var(--fg-primary)]">
-                            {pg.uid}
-                          </span>
-                          <InlineCopyButton
-                            value={pg.uid}
-                            copyLabel={t('common.copy')}
-                            copiedLabel={t('common.copied')}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 max-w-52">
-                        <a
-                          href={`#/pages/${encodeURIComponent(pg.id)}`}
-                          onClick={(ev) => {
-                            ev.preventDefault();
-                            navigate(`/pages/${encodeURIComponent(pg.id)}`);
-                          }}
-                          className="inline-flex min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
-                        >
-                          <span className="truncate">{pg.name}</span>
-                        </a>
-                      </td>
-                      <td className="px-3 py-2.5 max-w-48">
-                        {pg.account_id ? (
-                          <a
-                            href={`#/accounts/${encodeURIComponent(pg.account_id)}`}
-                            onClick={(ev) => {
-                              ev.preventDefault();
-                              navigate(`/accounts/${encodeURIComponent(pg.account_id!)}`);
-                            }}
-                            className="block truncate text-[var(--accent)] hover:underline"
-                            title={pg.account_uid ?? undefined}
-                          >
-                            {pg.account_name ?? pg.account_uid}
-                          </a>
-                        ) : (
-                          <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone={checkStatusTone(pg.check_status)}>
-                          {t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-[var(--fg-muted)]">
-                        {pg.permission_status}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone={accessStatusTone(pg.status)}>
-                          {t(`accessStatus.${pg.status}` as TranslationKey)}
-                        </Badge>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 whitespace-nowrap tabular-nums text-xs text-[var(--fg-muted)]"
-                        title={pg.last_checked_at ? fmtDateTime(pg.last_checked_at) : undefined}
-                      >
-                        {pg.last_checked_at ? fmtRelative(pg.last_checked_at) : t('common.none')}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone="neutral">
-                          {t(`source.${pg.source}` as TranslationKey)}
-                        </Badge>
-                      </td>
-                      <td
-                        className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-muted)]"
-                        title={fmtDateTime(pg.updated_at)}
-                      >
-                        {fmtRelative(pg.updated_at)}
-                      </td>
-                      <td
-                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
-                        title={pg.note || undefined}
-                      >
-                        {pg.note || t('common.none')}
-                      </td>
-                      <td
-                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
-                        title={pg.note2 || undefined}
-                      >
-                        {pg.note2 || t('common.none')}
-                      </td>
-                      <td
-                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
-                        title={pg.note3 || undefined}
-                      >
-                        {pg.note3 || t('common.none')}
-                      </td>
-                      {allowEdit || allowDelete ? (
-                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            {allowEdit ? (
-                              <Button
-                                compact
-                                variant="ghost"
-                                aria-label={`${t('common.edit')} ${pg.name}`}
-                                onClick={() => openEditDialog(pg)}
-                              >
-                                <IconEdit width={13} height={13} />
-                              </Button>
-                            ) : null}
-                            {allowDelete ? (
-                              <Button
-                                compact
-                                variant="ghost"
-                                aria-label={`${t('common.delete')} ${pg.name}`}
-                                onClick={() => setDeleteTarget(pg)}
-                                className="hover:text-[var(--status-err)]"
-                              >
-                                <IconTrash width={13} height={13} />
-                              </Button>
-                            ) : null}
-                          </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        <Pagination
-          page={pageParam}
-          pageSize={pageSizeParam}
-          total={total}
-          summaryText={
-            total === 0
-              ? t('pagination.empty')
-              : t('pagination.summary', { from: fromIdx, to: toIdx, total })
-          }
-          pageOfText={t('pagination.pageOf', { page: pageParam, totalPages })}
-          prevLabel={t('pagination.prev')}
-          nextLabel={t('pagination.next')}
-          perPageFormatter={(sz) => t('pagination.perPage', { size: sz })}
-          onPageChange={(nextPage) => updateUrl({ page: nextPage })}
-          onPageSizeChange={(nextSize) => updateUrl({ page_size: nextSize, page: 1 })}
-        />
-      </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 border-t border-[var(--border-subtle)]" {...view}>
+          <DataGrid<ManagedPage>
+            columns={gridColumns}
+            data={items}
+            rowKey={(pg) => pg.id}
+            total={total}
+            page={pageParam}
+            pageSize={pageSizeParam}
+            onPageChange={(p) => updateUrl({ page: p })}
+            onPageSizeChange={(s) => updateUrl({ page_size: s, page: 1 })}
+            sortField={sortParam}
+            sortOrder={orderParam}
+            onSort={(field, order) => updateUrl({ sort: field as ManagedPageSortField, order, page: 1 })}
+            selectedIds={allowEdit ? selectedIds : undefined}
+            onSelectionChange={allowEdit ? handleGridSelection : undefined}
+            loading={loading}
+            onRowContextMenu={(pg, e) => setCtxMenu({ x: e.clientX, y: e.clientY, page: pg })}
+            emptyMessage={t('pages.emptyTitle')}
+            pageSizeOptions={[25, 50, 100, 200, 500]}
+            className="h-full"
+          />
+        </div>
+      )}
 
       {/* Create / Edit Page Dialog */}
       <Dialog
