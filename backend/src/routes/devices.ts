@@ -84,6 +84,80 @@ function generateSubnetIps(baseIp: string, prefix: number): string[] {
   return ips
 }
 
+function parseIpRange(range: string): string[] {
+  const ips: string[] = []
+  const trimmed = range.trim()
+  if (!trimmed) return ips
+
+  // CIDR: "192.168.5.0/24"
+  const cidrMatch = trimmed.match(/^(\d+\.\d+\.\d+)\.(\d+)\/(\d+)$/)
+  if (cidrMatch) {
+    const base = cidrMatch[1]
+    const prefix = Number(cidrMatch[3])
+    if (prefix >= 24) {
+      for (let i = 1; i < 255; i++) ips.push(`${base}.${i}`)
+    }
+    return ips
+  }
+
+  // Range with last octet: "192.168.5.1-254"
+  const rangeMatch = trimmed.match(/^(\d+\.\d+\.\d+)\.(\d+)-(\d+)$/)
+  if (rangeMatch) {
+    const base = rangeMatch[1]
+    const start = Math.max(1, Math.min(254, Number(rangeMatch[2])))
+    const end = Math.max(start, Math.min(254, Number(rangeMatch[3])))
+    for (let i = start; i <= end; i++) ips.push(`${base}.${i}`)
+    return ips
+  }
+
+  // Range with full IPs: "192.168.5.1-192.168.5.254"
+  const fullRangeMatch = trimmed.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)-(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (fullRangeMatch) {
+    const [, a1, a2, a3, a4, b1, b2, b3, b4] = fullRangeMatch.map(Number)
+    if (a1 === b1 && a2 === b2 && a3 === b3) {
+      const start = Math.max(1, Math.min(254, a4))
+      const end = Math.max(start, Math.min(254, b4))
+      for (let i = start; i <= end; i++) ips.push(`${a1}.${a2}.${a3}.${i}`)
+    }
+    return ips
+  }
+
+  // Multi-segment: "192.168.5-6.1-254"
+  const multiMatch = trimmed.match(/^(\d+)\.(\d+)\.(\d+)-(\d+)\.(\d+)-(\d+)$/)
+  if (multiMatch) {
+    const [, a, b, c1, c2, d1, d2] = multiMatch.map(Number)
+    const cStart = Math.max(0, Math.min(255, c1))
+    const cEnd = Math.max(cStart, Math.min(255, c2))
+    const dStart = Math.max(1, Math.min(254, d1))
+    const dEnd = Math.max(dStart, Math.min(254, d2))
+    for (let c = cStart; c <= cEnd; c++) {
+      for (let d = dStart; d <= dEnd; d++) ips.push(`${a}.${b}.${c}.${d}`)
+    }
+    return ips
+  }
+
+  // Single IP: "192.168.5.21"
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(trimmed)) {
+    ips.push(trimmed)
+    return ips
+  }
+
+  return ips
+}
+
+function detectLocalSubnets(): string[] {
+  const subnets: string[] = []
+  const ifaces = networkInterfaces()
+  for (const name in ifaces) {
+    for (const info of ifaces[name]!) {
+      if (info.family !== 'IPv4' || info.internal) continue
+      const parts = info.address.split('.')
+      subnets.push(`${parts[0]}.${parts[1]}.${parts[2]}.1-254`)
+    }
+  }
+  return subnets
+}
+
 function arpTableIps(): Promise<string[]> {
   return new Promise(resolve => {
     execFile('ip', ['neigh', 'show'], { timeout: 3000 }, (err, stdout) => {
@@ -111,21 +185,32 @@ async function parallel<T>(items: T[], fn: (item: T) => Promise<any>, limit: num
   return results
 }
 
-async function scanLan(timeoutMs = 5000): Promise<ScanResult[]> {
+async function scanLan(timeoutMs = 5000, ipRange?: string): Promise<{ results: ScanResult[]; total_probed: number }> {
   const deadline = Date.now() + timeoutMs
   const candidateSet = new Set<string>()
 
-  const [arpIps, ifaces] = await Promise.all([arpTableIps(), Promise.resolve(networkInterfaces())])
-  for (const ip of arpIps) candidateSet.add(ip)
+  if (ipRange) {
+    for (const ip of parseIpRange(ipRange)) candidateSet.add(ip)
+  }
 
-  for (const name in ifaces) {
-    for (const info of ifaces[name]!) {
-      if (info.family !== 'IPv4' || info.internal) continue
-      const prefix = cidrToPrefix(info.netmask)
-      if (prefix >= 24) {
-        for (const ip of generateSubnetIps(info.address, prefix)) candidateSet.add(ip)
+  if (candidateSet.size === 0) {
+    const [arpIps, ifaces] = await Promise.all([arpTableIps(), Promise.resolve(networkInterfaces())])
+    for (const ip of arpIps) candidateSet.add(ip)
+    for (const name in ifaces) {
+      for (const info of ifaces[name]!) {
+        if (info.family !== 'IPv4' || info.internal) continue
+        const prefix = cidrToPrefix(info.netmask)
+        if (prefix >= 24) {
+          for (const ip of generateSubnetIps(info.address, prefix)) candidateSet.add(ip)
+        }
       }
     }
+  }
+
+  if (candidateSet.size > 1024) {
+    const arr = [...candidateSet]
+    candidateSet.clear()
+    for (let i = 0; i < 1024; i++) candidateSet.add(arr[i])
   }
 
   const candidates = [...candidateSet]
@@ -136,7 +221,7 @@ async function scanLan(timeoutMs = 5000): Promise<ScanResult[]> {
     if (r) results.push(r)
   }, CONCURRENCY)
 
-  return results
+  return { results, total_probed: candidates.length }
 }
 
 export function devices(ctx: Context) {
@@ -266,12 +351,15 @@ export function devices(ctx: Context) {
     case '/devices/scan': {
       if (method !== 'post') fail(405, 'METHOD_NOT_ALLOWED')
       const timeout = Math.min(Math.max(Number(b?.timeout) || 5000, 2000), 15000)
+      const ipRange = typeof b?.ip_range === 'string' ? b.ip_range.trim() : undefined
       const existingIps = new Set(repo.allDeviceIps())
       const scannedAt = at()
       audit('devices.scanned')
-      return scanLan(timeout).then(results => ({
+      return scanLan(timeout, ipRange).then(({ results, total_probed }) => ({
         items: results.map(r => ({ ...r, already_added: existingIps.has(r.ip) })),
         scanned_at: scannedAt,
+        total_probed,
+        subnets: detectLocalSubnets(),
       }))
     }
     case '/devices':

@@ -22,6 +22,8 @@ import type {
 } from '../types/api.ts';
 import type { TranslationKey } from '../i18n/index.ts';
 import { Dialog } from '../components/Dialog.tsx';
+
+const ENGINE_SCAN_PORT = 46960;
 import { FilterChips, type FilterChip } from '../components/FilterChips.tsx';
 import {
   Badge,
@@ -214,6 +216,9 @@ export function DevicesScreen() {
   const [scanning, setScanning] = useState(false);
   const [scanResults, setScanResults] = useState<ScanItem[]>([]);
   const [scanAddingIp, setScanAddingIp] = useState<string | null>(null);
+  const [scanIpRange, setScanIpRange] = useState('');
+  const [scanSubnets, setScanSubnets] = useState<string[]>([]);
+  const [scanProbed, setScanProbed] = useState(0);
 
   // Inline edit name/note/group dialog
   const [editTarget, setEditTarget] = useState<Device | null>(null);
@@ -628,13 +633,21 @@ export function DevicesScreen() {
     }
   };
 
-  const handleScanLan = async () => {
+  const handleScanLan = async (ipRange?: string) => {
     setScanning(true);
     setScanResults([]);
-    setScanOpen(true);
+    setScanProbed(0);
+    if (!scanOpen) setScanOpen(true);
     try {
-      const res = await apiClient.scanLanDevices(5000);
+      const range = (ipRange ?? scanIpRange.trim()) || undefined;
+      const timeout = range ? 10000 : 5000;
+      const res = await apiClient.scanLanDevices(timeout, range);
       setScanResults(res.items);
+      setScanProbed(res.total_probed);
+      if (res.subnets.length > 0 && !scanIpRange) {
+        setScanSubnets(res.subnets);
+        setScanIpRange(res.subnets[0]);
+      }
     } catch (err) {
       pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
     } finally {
@@ -739,7 +752,7 @@ export function DevicesScreen() {
                 <span>{t('devices.addDevice')}</span>
               </Button>
               <Button
-                onClick={() => void handleScanLan()}
+                onClick={() => { setScanOpen(true); if (scanSubnets.length === 0) void handleScanLan(); }}
                 data-testid="scan-lan-btn"
               >
                 <IconSearch width={14} height={14} />
@@ -1836,41 +1849,102 @@ export function DevicesScreen() {
         onClose={() => setScanOpen(false)}
         maxWidthClass={isMobile ? 'max-w-full' : 'max-w-2xl'}
       >
+        {/* IP Range input */}
+        <div className="space-y-2 mb-4">
+          <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+            Dải IP (port {ENGINE_SCAN_PORT})
+          </label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="192.168.5.1-254"
+              value={scanIpRange}
+              onChange={(e) => setScanIpRange(e.target.value)}
+              disabled={scanning}
+              className={`${INPUT_CLS} flex-1 font-mono text-sm`}
+            />
+            <Button
+              variant="primary"
+              disabled={scanning}
+              onClick={() => void handleScanLan()}
+            >
+              {scanning ? (
+                <IconRefresh width={14} height={14} className="animate-spin" />
+              ) : (
+                <IconSearch width={14} height={14} />
+              )}
+              <span>{scanning ? 'Đang quét…' : 'Quét'}</span>
+            </Button>
+          </div>
+
+          {/* Detected subnet chips */}
+          {scanSubnets.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-[var(--fg-muted)]">Mạng:</span>
+              {scanSubnets.map((subnet) => (
+                <button
+                  key={subnet}
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => { setScanIpRange(subnet); void handleScanLan(subnet); }}
+                  className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-mono cursor-pointer transition-colors ${
+                    scanIpRange === subnet
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] text-[var(--fg-muted)] hover:border-[var(--accent)]'
+                  }`}
+                >
+                  {subnet}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Format hints */}
+          <div className="text-[10px] text-[var(--fg-muted)] leading-relaxed">
+            VD: <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5.1-254</code> · <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5.0/24</code> · <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5-6.1-254</code>
+          </div>
+        </div>
+
+        {/* Scan state */}
         {scanning ? (
-          <div className="space-y-4 py-8">
-            <div className="flex flex-col items-center gap-3">
-              <div className="relative h-16 w-16">
+          <div className="space-y-3 py-4">
+            <div className="flex items-center justify-center gap-3">
+              <div className="relative h-12 w-12">
                 <div className="absolute inset-0 animate-ping rounded-full bg-[var(--accent)] opacity-20" />
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg-subtle)]">
-                  <IconSearch width={28} height={28} className="text-[var(--accent)] animate-pulse" />
+                <div className="relative flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)]">
+                  <IconSearch width={22} height={22} className="text-[var(--accent)]" />
                 </div>
               </div>
-              <p className="text-sm font-medium text-[var(--fg-secondary)]">{t('devices.scanLanDesc')}</p>
+              <div>
+                <p className="text-sm font-medium text-[var(--fg-primary)]">Đang quét {scanIpRange || 'mạng LAN'}…</p>
+                <p className="text-xs text-[var(--fg-muted)]">Port 46960 · XXTouch/DCInject engine</p>
+              </div>
             </div>
-            <div className="mx-auto h-1.5 w-48 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+            <div className="mx-auto h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div className="h-full rounded-full bg-[var(--accent)] animate-[scan_1.5s_ease-in-out_infinite]" />
             </div>
             <style>{`@keyframes scan { 0% { width: 0%; margin-left: 0; } 50% { width: 60%; margin-left: 20%; } 100% { width: 0%; margin-left: 100%; } }`}</style>
           </div>
-        ) : scanResults.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 py-8">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-2xl">📡</div>
-            <p className="text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
+        ) : scanResults.length === 0 && scanProbed > 0 ? (
+          <div className="flex flex-col items-center gap-2 py-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-xl">📡</div>
+            <p className="text-sm text-[var(--fg-secondary)]">Không tìm thấy thiết bị nào</p>
+            <p className="text-xs text-[var(--fg-muted)]">Đã quét {scanProbed} IP · Thử dải IP khác</p>
           </div>
-        ) : (
+        ) : scanResults.length > 0 ? (
           <>
             {/* Summary bar */}
             <div className="flex items-center justify-between mb-3 rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
-              <span className="text-xs font-semibold text-[var(--fg-secondary)]">
-                {t('devices.scanLanFound').replace('{count}', String(scanResults.length))}
+              <span className="text-xs text-[var(--fg-secondary)]">
+                <strong className="font-semibold">{scanResults.length}</strong> thiết bị / <span className="tabular-nums">{scanProbed}</span> IP đã quét
               </span>
               <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
-                {scanResults.filter(r => !r.already_added).length} {isMobile ? 'mới' : 'thiết bị mới'}
+                {scanResults.filter(r => !r.already_added).length} mới
               </span>
             </div>
 
             {/* Device list */}
-            <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+            <div className="max-h-[50vh] space-y-2 overflow-y-auto">
               {scanResults.map((item) => {
                 const bat = item.battery ?? -1;
                 const batPct = bat >= 0 ? Math.min(bat, 100) : -1;
@@ -1885,7 +1959,7 @@ export function DevicesScreen() {
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      {/* Device icon with status */}
+                      {/* Device icon */}
                       <div className="relative shrink-0">
                         <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-xl">
                           📱
@@ -1946,15 +2020,10 @@ export function DevicesScreen() {
               })}
             </div>
           </>
-        )}
+        ) : null}
+
         <div className="flex justify-end gap-2 pt-3">
           <Button onClick={() => setScanOpen(false)}>{t('common.close')}</Button>
-          {!scanning && (
-            <Button variant="primary" onClick={() => void handleScanLan()}>
-              <IconRefresh width={14} height={14} />
-              <span>{t('devices.scanLan')}</span>
-            </Button>
-          )}
         </div>
       </Dialog>
 

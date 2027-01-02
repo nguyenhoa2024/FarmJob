@@ -467,7 +467,7 @@ export class ApiClient {
     return this.request<Device>('POST', '/devices', { body });
   }
 
-  async scanLanDevices(timeout = 5000): Promise<{
+  async scanLanDevices(timeout = 5000, ipRange?: string): Promise<{
     items: Array<{
       name: string;
       ip: string;
@@ -480,8 +480,12 @@ export class ApiClient {
       already_added: boolean;
     }>;
     scanned_at: string;
+    total_probed: number;
+    subnets: string[];
   }> {
-    return this.request('POST', '/devices/scan', { body: { timeout } });
+    const body: Record<string, unknown> = { timeout };
+    if (ipRange) body.ip_range = ipRange;
+    return this.request('POST', '/devices/scan', { body });
   }
 
   async getDeviceHeartbeats(
