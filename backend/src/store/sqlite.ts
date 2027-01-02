@@ -118,6 +118,21 @@ export function open(path: string, slow: (name: string) => void = name => consol
       if (q.from) { clauses.push('at>=?'); args.push(iso(Date.parse(q.from))) }
       if (q.to) { clauses.push('at<=?'); args.push(iso(Date.parse(q.to))) }
       if (q.q) { clauses.push("instr(lower(actor_name||' '||action||' '||ifnull(target_id,'')),lower(?))"); args.push(q.q) }
+      // A short page already determines the total. Full pages use a forward scan.
+      if (q.q && !exporting && clauses.length === 1) {
+        const page = q.page ?? 1, page_size = q.page_size ?? 25
+        const offset = (page - 1) * page_size
+        const term = one('select lower(?) term', q.q)!.term
+        const hits = namedAll('searchPage', 'select id from activity_search where instr(body,?) order by id desc limit ? offset ?',
+          term, page_size, offset)
+        const total = hits.length === page_size || (!hits.length && offset)
+          ? namedOne('searchCount', 'select count(*) n from activity_search where instr(body,?)', term)!.n
+          : offset + hits.length
+        const items = hits.length ? namedAll('searchItems',
+          'select * from activity where id in (' + hits.map(() => '?').join(',') + ') order by id desc', ...hits.map(h => h.id)) : []
+        for (const row of items) row.details = JSON.parse(row.details)
+        return { items, total, page, page_size }
+      }
       const result = page('activity', clauses, args, 'id desc', q, exporting ? 50000 : undefined)
       for (const row of result.items) row.details = JSON.parse(row.details)
       return result

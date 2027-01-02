@@ -1,6 +1,7 @@
+import { openWorkerLog } from "./log.ts";
 // Runs one AI CLI under a task lease: renews the lease, stops it when ownership is lost, and hands off on quota limits.
 import { spawn, execFileSync, spawnSync } from "node:child_process";
-import { closeSync, openSync, readSync, fstatSync } from "node:fs";
+import { closeSync, readSync, fstatSync } from "node:fs";
 import { CoordError, MARK, sessionPids, unitOf, type Lease, type Provider, type Store } from "./store.ts";
 import type { Usage } from "./resources.ts";
 
@@ -36,9 +37,11 @@ export async function stopSession(id: string, graceMs = 5000): Promise<boolean> 
   return !sessionPids(id).length;
 }
 
-function tailOf(path: string, max = 4000) {
-  const fd = openSync(path, "r");
-  try { const n = fstatSync(fd).size, b = Buffer.alloc(Math.min(n, max)); readSync(fd, b, 0, b.length, n - b.length); return b.toString("utf8"); } finally { closeSync(fd); }
+function tailOf(fd: number, start: number, max = 4000) {
+  const n = fstatSync(fd).size;
+  const b = Buffer.alloc(Math.max(0, Math.min(n - start, max)));
+  readSync(fd, b, 0, b.length, n - b.length);
+  return b.toString("utf8");
 }
 const git = (cwd: string, ...a: string[]) => { try { return execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } };
 
@@ -49,14 +52,15 @@ export type RunResult = { outcome: "exited" | "handoff" | "lost"; code: number |
 export async function runWorker(o: RunOpts): Promise<RunResult> {
   const { store, lease, worktree } = o;
   const snapshot = (next: string) => ({ done: "automatic checkpoint", next, commit: git(worktree, "rev-parse", "HEAD") || undefined, files: git(worktree, "status", "--porcelain").slice(0, 4000) });
+  let log: number | undefined, start = 0;
   let code: number | null = null, lost = false, problem = "";
   try {
     store.verify(lease);
     const run = o.argv ? { argv: o.argv, stdin: o.prompt } : command(o.provider, worktree, o.prompt);
     const [cmd, ...args] = contained(lease.session, run.argv, o.isolated);
-    const log = openSync(o.logPath, "a", 0o600);
+    log = openWorkerLog(o.logPath);
+    start = fstatSync(log).size;
     const child = spawn(cmd!, args, { cwd: worktree, stdio: ["pipe", log, log], detached: true, env: { ...process.env, [MARK]: lease.session } });
-    closeSync(log);
     const exited = new Promise<number | null>((res) => { child.once("exit", (c) => res(c)); child.once("error", () => res(127)); });
     if (child.pid) store.setSessionPid(lease.session, child.pid);
     child.stdin!.on("error", () => {});
@@ -82,7 +86,7 @@ export async function runWorker(o: RunOpts): Promise<RunResult> {
   const stopped = await stopSession(lease.session);
   try {
     if (lost) return { outcome: "lost", code };
-    const limited = !problem && code !== 0 && looksLimited(tailOf(o.logPath));
+    const limited = !problem && code !== 0 && looksLimited(tailOf(log!, start));
     const next = problem ? `worker could not start: ${problem}` : code === 0 ? "worker finished: verify, test and commit its work"
       : limited ? "provider limit reached: another AI continues from this diff" : `worker exited with code ${code}: read the log, then continue`;
     store.handoff(lease, snapshot(next), limited ? new Date(store.now() + RETRY_MS).toISOString() : undefined);
@@ -90,7 +94,10 @@ export async function runWorker(o: RunOpts): Promise<RunResult> {
   } catch (e) {
     if (e instanceof CoordError) return { outcome: "lost", code };
     throw e;
-  } finally { if (stopped) store.endSession(lease.session); }
+  } finally {
+    if (log !== undefined) closeSync(log);
+    if (stopped) store.endSession(lease.session);
+  }
 }
 
 /** Run one heavy command (build, browser suite) while holding the machine-wide lock. */

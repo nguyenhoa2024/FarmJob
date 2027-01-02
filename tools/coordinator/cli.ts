@@ -74,7 +74,7 @@ try {
         let l; try { l = store.claim(id!, session); } catch (e) { store.endSession(session); throw e; }
         const last = store.checkpoints(id!)[0];
         const full = last ? `${prompt}\n\nYou are continuing another session. Inspect git status and the diff first. Last checkpoint: ${last.done}. Next: ${last.next}` : prompt;
-        const r = await runWorker({ store, lease: l, provider, worktree, prompt: full, logPath: join(ROOT, ".farmjob/logs", `${id}-g${l.generation}-${provider}.log`) });
+        const r = await runWorker({ store, lease: l, provider, worktree, prompt: full, logPath: join(ROOT, ".farmjob/logs", `${encodeURIComponent(id!)}.log`) });
         out({ provider, generation: l.generation, ...r });
         if (r.outcome !== "handoff" || !store.isLimited(provider)) { if (r.outcome !== "exited") process.exitCode = 1; break; }
       }
