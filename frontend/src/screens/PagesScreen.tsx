@@ -12,6 +12,7 @@ import { buildRoute } from '../lib/router.ts';
 import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type {
   AccessStatus,
+  CheckStatus,
   ManagedPage,
   ManagedPageSortField,
   SortOrder,
@@ -36,6 +37,7 @@ import {
   SELECT_CLS,
   TableSkeleton,
   accessStatusTone,
+  checkStatusTone,
 } from '../components/ui.tsx';
 import {
   IconDownload,
@@ -91,6 +93,7 @@ export function PagesScreen() {
     ? (sourceRaw as Source)
     : '';
   const accountIdParam = route.query.get('account_id') ?? '';
+  const checkStatusParam = (route.query.get('check_status') ?? '') as CheckStatus | '';
   const sortRaw = route.query.get('sort') ?? 'updated_at';
   const sortParam: ManagedPageSortField = VALID_SORTS.has(sortRaw as ManagedPageSortField)
     ? (sortRaw as ManagedPageSortField)
@@ -159,6 +162,7 @@ export function PagesScreen() {
         status: AccessStatus | '';
         source: Source | '';
         account_id: string;
+        check_status: CheckStatus | '';
         sort: ManagedPageSortField;
         order: SortOrder;
         page: number;
@@ -171,6 +175,8 @@ export function PagesScreen() {
       const nextSource = overrides.source !== undefined ? overrides.source : sourceParam;
       const nextAcc =
         overrides.account_id !== undefined ? overrides.account_id : accountIdParam;
+      const nextCheckStatus =
+        overrides.check_status !== undefined ? overrides.check_status : checkStatusParam;
       const nextSort = overrides.sort !== undefined ? overrides.sort : sortParam;
       const nextOrder = overrides.order !== undefined ? overrides.order : orderParam;
       const nextPage = overrides.page !== undefined ? overrides.page : pageParam;
@@ -183,6 +189,7 @@ export function PagesScreen() {
           status: nextStatus || undefined,
           source: nextSource || undefined,
           account_id: nextAcc || undefined,
+          check_status: nextCheckStatus || undefined,
           sort: nextSort !== 'updated_at' ? nextSort : undefined,
           order: nextOrder !== 'desc' ? nextOrder : undefined,
           page: nextPage > 1 ? nextPage : undefined,
@@ -196,6 +203,7 @@ export function PagesScreen() {
       statusParam,
       sourceParam,
       accountIdParam,
+      checkStatusParam,
       sortParam,
       orderParam,
       pageParam,
@@ -221,6 +229,7 @@ export function PagesScreen() {
           status: statusParam || undefined,
           source: sourceParam || undefined,
           account_id: accountIdParam || undefined,
+          check_status: checkStatusParam || undefined,
           sort: sortParam,
           order: orderParam,
           page: pageParam,
@@ -228,7 +237,7 @@ export function PagesScreen() {
         },
         signal,
       ),
-    [qParam, statusParam, sourceParam, accountIdParam, sortParam, orderParam, pageParam, pageSizeParam],
+    [qParam, statusParam, sourceParam, accountIdParam, checkStatusParam, sortParam, orderParam, pageParam, pageSizeParam],
   );
 
   const { loading, loadErr, reload, ready, view } = useLiveLoad(
@@ -458,6 +467,14 @@ export function PagesScreen() {
       onRemove: () => updateUrl({ account_id: '', page: 1 }),
     });
   }
+  if (checkStatusParam) {
+    filterChips.push({
+      key: 'check_status',
+      label: t('pages.filterCheckStatus'),
+      value: t(`pages.checkStatus.${checkStatusParam}` as TranslationKey),
+      onRemove: () => updateUrl({ check_status: '', page: 1 }),
+    });
+  }
 
   const activeFilterCount =
     filterChips.length +
@@ -575,6 +592,24 @@ export function PagesScreen() {
               testId="pages-filter-account-picker"
             />
           </div>
+
+          <select
+            aria-label={t('pages.filterCheckStatus')}
+            value={checkStatusParam}
+            onChange={(e) =>
+              updateUrl({ check_status: e.target.value as CheckStatus | '', page: 1 })
+            }
+            className={`${SELECT_CLS} w-full md:w-auto`}
+          >
+            <option value="">
+              {t('pages.filterCheckStatus')}: {t('common.all')}
+            </option>
+            <option value="LIVE">{t('pages.checkStatus.LIVE')}</option>
+            <option value="DIE">{t('pages.checkStatus.DIE')}</option>
+            <option value="UNKNOWN">{t('pages.checkStatus.UNKNOWN')}</option>
+            <option value="PERMISSION_DENIED">{t('pages.checkStatus.PERMISSION_DENIED')}</option>
+            <option value="RATE_LIMITED">{t('pages.checkStatus.RATE_LIMITED')}</option>
+          </select>
 
           <select
             aria-label={t('pages.sortBy')}
@@ -783,6 +818,9 @@ export function PagesScreen() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={checkStatusTone(pg.check_status)}>
+                      {t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}
+                    </Badge>
                     <Badge tone={accessStatusTone(pg.status)}>
                       {t(`accessStatus.${pg.status}` as TranslationKey)}
                     </Badge>
@@ -868,7 +906,16 @@ export function PagesScreen() {
                     {t('pages.col.account')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('pages.checkStatus')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('pages.permissionStatus')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('pages.col.status')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('pages.lastChecked')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('pages.col.source')}
@@ -954,9 +1001,23 @@ export function PagesScreen() {
                         )}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
+                        <Badge tone={checkStatusTone(pg.check_status)}>
+                          {t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-[var(--fg-muted)]">
+                        {pg.permission_status}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
                         <Badge tone={accessStatusTone(pg.status)}>
                           {t(`accessStatus.${pg.status}` as TranslationKey)}
                         </Badge>
+                      </td>
+                      <td
+                        className="px-3 py-2.5 whitespace-nowrap tabular-nums text-xs text-[var(--fg-muted)]"
+                        title={pg.last_checked_at ? fmtDateTime(pg.last_checked_at) : undefined}
+                      >
+                        {pg.last_checked_at ? fmtRelative(pg.last_checked_at) : t('common.none')}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <Badge tone="neutral">

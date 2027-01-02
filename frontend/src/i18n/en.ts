@@ -452,6 +452,29 @@ export const en: Record<TranslationKey, string> = {
   'pages.detail.historyTitle': 'Change history',
   'pages.detail.historyEmpty': 'No changes recorded for this page yet.',
 
+  // Page Status
+  'pages.checkStatus': 'Status',
+  'pages.checkStatus.LIVE': 'LIVE',
+  'pages.checkStatus.DIE': 'DIE',
+  'pages.checkStatus.UNKNOWN': 'UNKNOWN',
+  'pages.checkStatus.PERMISSION_DENIED': 'Permission Denied',
+  'pages.checkStatus.RATE_LIMITED': 'Rate Limited',
+  'pages.checkStatus.NO_INTERNET': 'No Internet',
+  'pages.checkStatus.INVALID_UID': 'Invalid UID',
+  'pages.permissionStatus': 'Permission',
+  'pages.lastChecked': 'Last checked',
+  'pages.avatar': 'Avatar',
+  'pages.filterCheckStatus': 'Check status',
+
+  // Account — Device & Page Counts
+  'accounts.deviceName': 'Phone',
+  'accounts.liveCount': 'Live',
+  'accounts.dieCount': 'Die',
+  'accounts.unknownCount': 'Unknown',
+  'accounts.expandPages': 'Show pages',
+  'accounts.collapsePages': 'Hide pages',
+  'accounts.filterDevice': 'Device',
+
   // Account Picker
   'accountPicker.placeholder': 'Search account by name or UID…',
   'accountPicker.searching': 'Searching accounts…',

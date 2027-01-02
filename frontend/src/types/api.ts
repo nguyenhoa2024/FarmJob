@@ -323,13 +323,20 @@ export interface BulkResult {
   skipped: number;
 }
 
+export type CheckStatus = 'LIVE' | 'DIE' | 'UNKNOWN' | 'PERMISSION_DENIED' | 'RATE_LIMITED' | 'NO_INTERNET' | 'INVALID_UID';
+
 export interface Account {
   id: string;
   uid: string;
   name: string;
   group_id: string | null;
   group_name: string | null;
+  device_id: string | null;
+  device_name: string | null;
   pages_count: number;
+  live_count: number;
+  die_count: number;
+  unknown_count: number;
   status: AccessStatus;
   note: string;
   source: Source;
@@ -342,6 +349,7 @@ export interface AccountCreate {
   uid: string;
   name: string;
   group_id?: string | null;
+  device_id?: string | null;
   status?: AccessStatus;
   note?: string;
 }
@@ -349,6 +357,7 @@ export interface AccountCreate {
 export interface AccountPatch {
   name?: string;
   group_id?: string | null;
+  device_id?: string | null;
   status?: AccessStatus;
   note?: string;
 }
@@ -364,13 +373,17 @@ export interface ManagedPage {
   id: string;
   uid: string;
   name: string;
+  avatar: string | null;
   account_id: string | null;
   account_uid: string | null;
   account_name: string | null;
   status: AccessStatus;
+  check_status: CheckStatus;
+  permission_status: string;
   note: string;
   source: Source;
   synced_at: string | null;
+  last_checked_at: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -449,6 +449,29 @@ export const vi = {
   'pages.detail.historyTitle': 'Lịch sử thay đổi',
   'pages.detail.historyEmpty': 'Chưa có lịch sử thay đổi cho Page này.',
 
+  // Page Status
+  'pages.checkStatus': 'Trạng thái',
+  'pages.checkStatus.LIVE': 'LIVE',
+  'pages.checkStatus.DIE': 'DIE',
+  'pages.checkStatus.UNKNOWN': 'CHƯA RÕ',
+  'pages.checkStatus.PERMISSION_DENIED': 'Bị từ chối',
+  'pages.checkStatus.RATE_LIMITED': 'Giới hạn tốc độ',
+  'pages.checkStatus.NO_INTERNET': 'Mất mạng',
+  'pages.checkStatus.INVALID_UID': 'UID không hợp lệ',
+  'pages.permissionStatus': 'Quyền',
+  'pages.lastChecked': 'Kiểm tra lần cuối',
+  'pages.avatar': 'Ảnh đại diện',
+  'pages.filterCheckStatus': 'Trạng thái kiểm tra',
+
+  // Account — Device & Page Counts
+  'accounts.deviceName': 'Điện thoại',
+  'accounts.liveCount': 'Live',
+  'accounts.dieCount': 'Die',
+  'accounts.unknownCount': 'Chưa rõ',
+  'accounts.expandPages': 'Xem danh sách Page',
+  'accounts.collapsePages': 'Ẩn danh sách Page',
+  'accounts.filterDevice': 'Thiết bị',
+
   // Account Picker
   'accountPicker.placeholder': 'Tìm tài khoản theo tên hoặc UID…',
   'accountPicker.searching': 'Đang tìm tài khoản…',

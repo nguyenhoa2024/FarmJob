@@ -18,8 +18,18 @@ export function save(repo: Repo, table: string, old: Row | undefined, input: Row
   const changed = recordChange(repo, table, id, old, row, at, actor, source, run)
   if (!changed && old && source === 'manual') return id
   const args = [(row.uid + ' ' + row.name + ' ' + row.note).toLowerCase(), row.name, row.status, row.note, row[link], source === 'manual' ? old?.source ?? source : source, source === 'manual' ? old?.synced_at ?? null : at, at]
-  if (old) repo.run('update ' + table + ' set search_text=?,name=?,status=?,note=?,' + link + '=?,source=?,synced_at=?,updated_at=? where id=?', ...args, id)
-  else repo.run('insert into ' + table + '(search_text,name,status,note,' + link + ',source,synced_at,updated_at,id,uid,created_at) values(?,?,?,?,?,?,?,?,?,?,?)', ...args, id, row.uid, at)
+  if (old) {
+    const extra = accounts ? ',device_id=?' : ',avatar=?,check_status=?,permission_status=?,last_checked_at=?'
+    const extraArgs = accounts ? [row.device_id ?? old.device_id ?? null] : [row.avatar ?? old.avatar ?? null, row.check_status ?? old.check_status ?? 'UNKNOWN', row.permission_status ?? old.permission_status ?? 'UNKNOWN', row.last_checked_at ?? old.last_checked_at ?? null]
+    repo.run('update ' + table + ' set search_text=?,name=?,status=?,note=?,' + link + '=?,source=?,synced_at=?,updated_at=?' + extra + ' where id=?', ...args, ...extraArgs, id)
+  } else {
+    const extra = accounts ? ',device_id' : ',avatar,check_status,permission_status,last_checked_at'
+    const extraArgs = accounts ? [row.device_id ?? null] : [row.avatar ?? null, row.check_status ?? 'UNKNOWN', row.permission_status ?? 'UNKNOWN', null]
+    repo.run('insert into ' + table + '(search_text,name,status,note,' + link + ',source,synced_at,updated_at' + extra + ',id,uid,created_at) values(?,?,?,?,?,?,?,?' + ',?'.repeat(extraArgs.length) + ',?,?,?)', ...args, ...extraArgs, id, row.uid, at)
+  }
+  if (!accounts && row.account_id) {
+    repo.run('insert or ignore into page_managers(page_id,account_id,created_at) values(?,?,?)', id, row.account_id, at)
+  }
   return id
 }
 export function importRows(repo: Repo, b: Row, actor: string, at: string, rows = parseImport(b)) {
@@ -100,9 +110,24 @@ export function metadata(c: Context) {
     audit(old ? 'group.updated' : 'group.created', 'group', key)
     return r.one(groups + ' where id=?', key)
   }
+  if (path === '/accounts/{id}/pages' && method === 'get') {
+    required(r.one('select id from accounts where id=?', id))
+    return { items: r.all(
+      'select p.id,p.uid,p.name,p.avatar,p.check_status,p.permission_status,p.status,p.note,p.last_checked_at,p.synced_at,p.created_at,p.updated_at,' +
+      '(select uid from accounts where id=p.account_id) account_uid ' +
+      'from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=? order by p.name', id
+    ) }
+  }
   const link = accounts ? 'group_id' : 'account_id'
-  const fields = accounts ? 'a.id,a.uid,a.name,a.group_id,a.note,a.status,a.source,a.synced_at,a.created_at,a.updated_at,a.pages_count,(select name from groups where id=a.group_id) group_name' :
-    'a.id,a.uid,a.name,a.note,a.status,a.account_id,a.created_at,a.updated_at,a.source,a.synced_at,(select uid from accounts where id=a.account_id) account_uid,(select name from accounts where id=a.account_id) account_name'
+  const fields = accounts
+    ? 'a.id,a.uid,a.name,a.group_id,a.device_id,a.note,a.status,a.source,a.synced_at,a.created_at,a.updated_at,a.pages_count,' +
+      "(select name from groups where id=a.group_id) group_name," +
+      "(select name from devices where id=a.device_id) device_name," +
+      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='LIVE') live_count," +
+      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='DIE') die_count," +
+      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status NOT IN ('LIVE','DIE')) unknown_count"
+    : 'a.id,a.uid,a.name,a.note,a.status,a.account_id,a.avatar,a.check_status,a.permission_status,a.last_checked_at,a.created_at,a.updated_at,a.source,a.synced_at,' +
+      '(select uid from accounts where id=a.account_id) account_uid,(select name from accounts where id=a.account_id) account_name'
   const get = (key: string) => required(r.one('select ' + fields + ' from ' + table + ' a where id=?', key))
   if (method === 'get') {
     if (id) {
@@ -116,13 +141,15 @@ export function metadata(c: Context) {
     for (const k of ['status', 'source', link]) if (k in q) { where.push(k + ' is ?'); args.push(q[k] === 'none' ? null : q[k]) }
     if (q.ids !== undefined) { where.push('id in (select value from json_each(?))'); args.push(JSON.stringify(q.ids.split(','))) }
     if (q.has_pages !== undefined) where.push(q.has_pages ? 'pages_count>0' : 'pages_count=0')
+    if (accounts && q.device_id) { where.push('device_id is ?'); args.push(q.device_id === 'none' ? null : q.device_id) }
+    if (!accounts && q.check_status) { where.push('check_status=?'); args.push(q.check_status) }
     if (q.q) { where.push("instr(search_text,?)"); args.push(q.q.toLowerCase()) }
     for (const [k, op] of [['updated_from', '>='], ['updated_to', '<=']]) if (q[k]) { where.push('updated_at' + op + '?'); args.push(iso(Date.parse(q[k]))) }
     const exporting = path.endsWith('.csv')
     const out = list(r, q, fields, table + ' a where ' + where.join(' and '), args, (q.sort ?? 'updated_at') + (q.order === 'asc' ? ' asc,a.rowid asc' : ' desc,a.rowid desc'), exporting)
     if (!exporting) return out
     audit(table + '.exported'); res.type('text/csv')
-    return csv(out.items.map(x => ({ ...x, group: x.group_name })), ['uid', 'name', 'status', 'note', accounts ? 'group' : 'account_uid'])
+    return csv(out.items.map(x => ({ ...x, group: x.group_name })), accounts ? ['uid', 'name', 'status', 'note', 'group'] : ['uid', 'name', 'status', 'check_status', 'permission_status', 'note', 'account_uid'])
   }
   const bulk = path.endsWith('/bulk'), del = method === 'delete' || b?.action === 'delete'
   if (del && actor.role !== 'admin') fail(403, 'FORBIDDEN')
@@ -136,7 +163,12 @@ export function metadata(c: Context) {
   for (const target of bulk ? b.ids : [id]) {
     const old = target ? get(target) : undefined
     if (del) {
-      if (accounts) for (const p of r.all('select * from pages where account_id=?', target)) save(r, 'pages', p, { account_id: null }, now, user)
+      if (accounts) {
+        for (const p of r.all('select * from pages where account_id=?', target)) save(r, 'pages', p, { account_id: null }, now, user)
+        r.run('delete from page_managers where account_id=?', target)
+      } else {
+        r.run('delete from page_managers where page_id=?', target)
+      }
       recordChange(r, table, target, old, undefined, now, user)
       r.run('delete from ' + table + ' where id=?', target)
     } else {

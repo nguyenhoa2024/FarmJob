@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { onDataChanged, useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
@@ -16,6 +16,7 @@ import type {
   Account,
   AccountSortField,
   Group,
+  ManagedPage,
   SortOrder,
   Source,
 } from '../types/api.ts';
@@ -38,8 +39,11 @@ import {
   SELECT_CLS,
   TableSkeleton,
   accessStatusTone,
+  checkStatusTone,
 } from '../components/ui.tsx';
 import {
+  IconChevronDown,
+  IconChevronRight,
   IconDownload,
   IconEdit,
   IconFolder,
@@ -141,6 +145,10 @@ export function AccountsScreen() {
   // Secondary dialogs
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+
+  // Expandable pages per account
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [expandedPages, setExpandedPages] = useState<Map<string, ManagedPage[]>>(() => new Map());
 
   const updateUrl = useCallback(
     (
@@ -425,6 +433,24 @@ export function AccountsScreen() {
     } finally {
       setExporting(false);
     }
+  };
+
+  const toggleExpand = async (accId: string) => {
+    const next = new Set(expandedIds);
+    if (next.has(accId)) {
+      next.delete(accId);
+    } else {
+      next.add(accId);
+      if (!expandedPages.has(accId)) {
+        try {
+          const res = await apiClient.getAccountPages(accId);
+          setExpandedPages((prev) => new Map(prev).set(accId, res.items));
+        } catch {
+          /* ignore — row stays empty */
+        }
+      }
+    }
+    setExpandedIds(next);
   };
 
   const filterChips: FilterChip[] = [];
@@ -855,7 +881,16 @@ export function AccountsScreen() {
                     >
                       {acc.pages_count} {t('accounts.col.pagesCount')}
                     </a>
+                    {acc.live_count > 0 ? <Badge tone="success">{acc.live_count} L</Badge> : null}
+                    {acc.die_count > 0 ? <Badge tone="danger">{acc.die_count} D</Badge> : null}
+                    {acc.unknown_count > 0 ? <Badge tone="neutral">{acc.unknown_count} U</Badge> : null}
                   </div>
+
+                  {acc.device_name ? (
+                    <div className="text-xs text-[var(--fg-muted)]">
+                      {t('accounts.deviceName')}: {acc.device_name}
+                    </div>
+                  ) : null}
 
                   {acc.note ? (
                     <p className="text-xs text-[var(--fg-muted)] break-words">{acc.note}</p>
@@ -913,6 +948,9 @@ export function AccountsScreen() {
                     {t('accounts.col.name')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('accounts.deviceName')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('accounts.col.group')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
@@ -920,6 +958,15 @@ export function AccountsScreen() {
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('accounts.col.pagesCount')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('accounts.liveCount')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('accounts.dieCount')}
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('accounts.unknownCount')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     {t('accounts.col.source')}
@@ -942,8 +989,8 @@ export function AccountsScreen() {
                   const stt = (pageParam - 1) * pageSizeParam + idx + 1;
                   const checked = selectedIds.has(acc.id);
                   return (
+                    <Fragment key={acc.id}>
                     <tr
-                      key={acc.id}
                       data-account-row={acc.id}
                       className={`hover:bg-[var(--bg-hover)] ${
                         checked ? 'bg-[var(--accent-soft)]' : ''
@@ -976,6 +1023,16 @@ export function AccountsScreen() {
                         </div>
                       </td>
                       <td className="px-3 py-2.5 max-w-52">
+                        <button
+                          type="button"
+                          className="mr-1 inline-flex items-center text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                          onClick={() => toggleExpand(acc.id)}
+                          aria-label={expandedIds.has(acc.id) ? t('accounts.collapsePages') : t('accounts.expandPages')}
+                        >
+                          {expandedIds.has(acc.id)
+                            ? <IconChevronDown width={14} height={14} />
+                            : <IconChevronRight width={14} height={14} />}
+                        </button>
                         <a
                           href={`#/accounts/${encodeURIComponent(acc.id)}`}
                           onClick={(ev) => {
@@ -986,6 +1043,9 @@ export function AccountsScreen() {
                         >
                           <span className="truncate">{acc.name}</span>
                         </a>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-[var(--fg-muted)]">
+                        {acc.device_name ?? t('common.none')}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         {acc.group_name ? (
@@ -1010,6 +1070,27 @@ export function AccountsScreen() {
                         >
                           {acc.pages_count}
                         </a>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
+                        {acc.live_count > 0 ? (
+                          <Badge tone="success">{acc.live_count}</Badge>
+                        ) : (
+                          <span className="text-[var(--fg-muted)]">0</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
+                        {acc.die_count > 0 ? (
+                          <Badge tone="danger">{acc.die_count}</Badge>
+                        ) : (
+                          <span className="text-[var(--fg-muted)]">0</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-center">
+                        {acc.unknown_count > 0 ? (
+                          <Badge tone="neutral">{acc.unknown_count}</Badge>
+                        ) : (
+                          <span className="text-[var(--fg-muted)]">0</span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <Badge tone="neutral">
@@ -1056,6 +1137,60 @@ export function AccountsScreen() {
                         </td>
                       ) : null}
                     </tr>
+                    {expandedIds.has(acc.id) ? (
+                      <tr className="bg-[var(--bg-subtle)]">
+                        <td colSpan={99} className="px-6 py-3">
+                          {(() => {
+                            const pgs = expandedPages.get(acc.id);
+                            if (!pgs) return <span className="text-xs text-[var(--fg-muted)]">Loading…</span>;
+                            if (pgs.length === 0)
+                              return <span className="text-xs text-[var(--fg-muted)]">{t('accounts.detail.linkedPagesEmpty')}</span>;
+                            return (
+                              <table className="w-full text-sm">
+                                <thead>
+                                  <tr className="text-xs uppercase text-[var(--fg-muted)]">
+                                    <th className="px-2 py-1 text-left">{t('pages.col.uid')}</th>
+                                    <th className="px-2 py-1 text-left">{t('pages.col.name')}</th>
+                                    <th className="px-2 py-1 text-left">{t('pages.checkStatus')}</th>
+                                    <th className="px-2 py-1 text-left">{t('pages.col.status')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {pgs.map((pg) => (
+                                    <tr key={pg.id} className="hover:bg-[var(--bg-hover)]">
+                                      <td className="px-2 py-1 font-mono text-xs">{pg.uid}</td>
+                                      <td className="px-2 py-1">
+                                        <a
+                                          href={`#/pages/${encodeURIComponent(pg.id)}`}
+                                          onClick={(ev) => {
+                                            ev.preventDefault();
+                                            navigate(`/pages/${encodeURIComponent(pg.id)}`);
+                                          }}
+                                          className="text-[var(--accent)] hover:underline"
+                                        >
+                                          {pg.name}
+                                        </a>
+                                      </td>
+                                      <td className="px-2 py-1">
+                                        <Badge tone={checkStatusTone(pg.check_status)}>
+                                          {t(`pages.checkStatus.${pg.check_status}` as TranslationKey)}
+                                        </Badge>
+                                      </td>
+                                      <td className="px-2 py-1">
+                                        <Badge tone={accessStatusTone(pg.status as 'AUTHORIZED' | 'PENDING' | 'EXPIRED' | 'REVOKED')}>
+                                          {t(`accessStatus.${pg.status}` as TranslationKey)}
+                                        </Badge>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            );
+                          })()}
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>

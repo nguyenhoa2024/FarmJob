@@ -14,7 +14,7 @@ for n in $A $B $C; do
   d=$home/build/releases/$n; mkdir -p "$d/web" "$d/docs" "$d/backend"; echo "$n" >"$d/COMMIT"; cp "$root/docs/openapi.yaml" "$d/docs/"
   cp -r "$root"/backend/{src,migrations,package.json} "$d/backend/"; ln -s "$root/backend/node_modules" "$d/backend/node_modules"
 done
-echo 'CREATE TABLE extra(x TEXT);' >"$home/build/releases/$C/backend/migrations/005.up.sql"; echo 'DROP TABLE extra;' >"$home/build/releases/$C/backend/migrations/005.down.sql"
+echo 'CREATE TABLE extra(x TEXT);' >"$home/build/releases/$C/backend/migrations/006.up.sql"; echo 'DROP TABLE extra;' >"$home/build/releases/$C/backend/migrations/006.down.sql"
 n=0; ok() { n=$((n+1)); echo "ok $n - $1"; }; bad() { echo "FAIL - $1"; exit 1; }
 active() { basename "$(readlink "$home/build/state/current")"; }
 run() { (cd "$home/build/state/current/backend" && DB_PATH=$1 node src/cli.ts "${@:2}"); }

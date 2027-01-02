@@ -300,6 +300,16 @@ export function integrationStateTone(
   return 'neutral';
 }
 
+export function checkStatusTone(
+  status: string,
+): BadgeTone {
+  if (status === 'LIVE') return 'success';
+  if (status === 'DIE') return 'danger';
+  if (status === 'PERMISSION_DENIED' || status === 'INVALID_UID') return 'danger';
+  if (status === 'RATE_LIMITED' || status === 'NO_INTERNET') return 'warning';
+  return 'neutral';
+}
+
 export function CollapsibleFilterBar({
   activeCount,
   toggleLabel,

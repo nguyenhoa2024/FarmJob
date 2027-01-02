@@ -14,6 +14,7 @@ import type {
   AlertType,
   ApiErrorBody,
   Approval,
+  CheckStatus,
   AuthorizeResponse,
   Backup,
   BulkResult,
@@ -104,6 +105,7 @@ export interface AccountsQuery {
   q?: string;
   status?: AccessStatus | '';
   group_id?: string;
+  device_id?: string;
   source?: Source | '';
   has_pages?: boolean | '';
   updated_from?: string;
@@ -118,6 +120,7 @@ export interface AccountsQuery {
 export interface PagesQuery {
   q?: string;
   status?: AccessStatus | '';
+  check_status?: CheckStatus | '';
   source?: Source | '';
   account_id?: string;
   updated_from?: string;
@@ -510,6 +513,7 @@ export class ApiClient {
       q: query.q,
       status: query.status,
       group_id: query.group_id,
+      device_id: query.device_id,
       source: query.source,
       has_pages: query.has_pages === '' ? undefined : query.has_pages,
       updated_from: query.updated_from,
@@ -565,6 +569,10 @@ export class ApiClient {
     };
   }
 
+  async getAccountPages(id: string, signal?: AbortSignal): Promise<ItemsResponse<ManagedPage>> {
+    return this.request<ItemsResponse<ManagedPage>>('GET', `/accounts/${encodeURIComponent(id)}/pages`, { signal });
+  }
+
   async getAccountHistory(
     id: string,
     query: PageQuery,
@@ -585,6 +593,7 @@ export class ApiClient {
     const qs = buildQueryString({
       q: query.q,
       status: query.status,
+      check_status: query.check_status || undefined,
       source: query.source,
       account_id: query.account_id,
       updated_from: query.updated_from,

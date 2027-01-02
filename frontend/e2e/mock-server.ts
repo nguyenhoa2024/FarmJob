@@ -302,6 +302,9 @@ function buildOpenApiDoc(): Record<string, unknown> {
       '/accounts/{id}/history': {
         get: { summary: 'Account change history (old -> new)', responses: { '200': { description: 'ChangeList' } } },
       },
+      '/accounts/{id}/pages': {
+        get: { summary: 'List pages managed by this account', responses: { '200': { description: 'ManagedPageList' } } },
+      },
       '/pages': {
         get: { summary: 'List authorized pages with server paging', responses: { '200': { description: 'ManagedPageList' } } },
         post: { summary: 'Create page metadata record (operator+)', responses: { '201': { description: 'ManagedPage' } } },
@@ -423,10 +426,16 @@ export async function startMockServer(opts?: {
   };
 
   const recomputeAccountPageCounts = () => {
-    accounts = accounts.map((a) => ({
-      ...a,
-      pages_count: pages.filter((p) => p.account_id === a.id).length,
-    }));
+    accounts = accounts.map((a) => {
+      const owned = pages.filter((p) => p.account_id === a.id);
+      return {
+        ...a,
+        pages_count: owned.length,
+        live_count: owned.filter((p) => p.check_status === 'LIVE').length,
+        die_count: owned.filter((p) => p.check_status === 'DIE').length,
+        unknown_count: owned.filter((p) => !['LIVE', 'DIE'].includes(p.check_status)).length,
+      };
+    });
   };
 
   const recomputeDevices = () => {
@@ -780,7 +789,12 @@ export async function startMockServer(opts?: {
         name: 'Minh Brand Owner',
         group_id: 'grp-acc-brand',
         group_name: 'Brand Core',
+        device_id: 'dev-01',
+        device_name: 'Rack-A-iOS-01',
         pages_count: 2,
+        live_count: 2,
+        die_count: 0,
+        unknown_count: 0,
         status: 'AUTHORIZED',
         note: 'Verified Meta OAuth owner',
         source: 'api',
@@ -794,7 +808,12 @@ export async function startMockServer(opts?: {
         name: 'Lan Support Desk',
         group_id: 'grp-acc-support',
         group_name: 'Support Ops',
+        device_id: 'dev-02',
+        device_name: 'Rack-A-iOS-02',
         pages_count: 1,
+        live_count: 0,
+        die_count: 0,
+        unknown_count: 1,
         status: 'EXPIRED',
         note: 'Token expired, needs Meta reconnect',
         source: 'import',
@@ -808,7 +827,12 @@ export async function startMockServer(opts?: {
         name: 'Huy Regional Admin',
         group_id: 'grp-acc-brand',
         group_name: 'Brand Core',
+        device_id: null,
+        device_name: null,
         pages_count: 1,
+        live_count: 0,
+        die_count: 1,
+        unknown_count: 0,
         status: 'PENDING',
         note: 'Waiting authorization confirmation',
         source: 'manual',
@@ -822,7 +846,12 @@ export async function startMockServer(opts?: {
         name: 'Archived Partner',
         group_id: null,
         group_name: null,
+        device_id: null,
+        device_name: null,
         pages_count: 0,
+        live_count: 0,
+        die_count: 0,
+        unknown_count: 0,
         status: 'REVOKED',
         note: 'Access withdrawn by owner',
         source: 'manual',
@@ -840,6 +869,10 @@ export async function startMockServer(opts?: {
         account_id: 'acc-01',
         account_uid: '100001111111111',
         account_name: 'Minh Brand Owner',
+        avatar: null,
+        check_status: 'LIVE' as const,
+        permission_status: 'UNKNOWN',
+        last_checked_at: isoOffset(-10),
         status: 'AUTHORIZED',
         note: 'Primary storefront page',
         source: 'api',
@@ -854,6 +887,10 @@ export async function startMockServer(opts?: {
         account_id: 'acc-01',
         account_uid: '100001111111111',
         account_name: 'Minh Brand Owner',
+        avatar: null,
+        check_status: 'LIVE' as const,
+        permission_status: 'UNKNOWN',
+        last_checked_at: isoOffset(-10),
         status: 'AUTHORIZED',
         note: 'Announcements and updates',
         source: 'api',
@@ -868,6 +905,10 @@ export async function startMockServer(opts?: {
         account_id: 'acc-02',
         account_uid: '100002222222222',
         account_name: 'Lan Support Desk',
+        avatar: null,
+        check_status: 'UNKNOWN' as const,
+        permission_status: 'UNKNOWN',
+        last_checked_at: null,
         status: 'EXPIRED',
         note: 'Refresh permission needed',
         source: 'import',
@@ -882,6 +923,10 @@ export async function startMockServer(opts?: {
         account_id: null,
         account_uid: null,
         account_name: null,
+        avatar: null,
+        check_status: 'UNKNOWN' as const,
+        permission_status: 'UNKNOWN',
+        last_checked_at: null,
         status: 'PENDING',
         note: 'Assign managing account',
         source: 'manual',
@@ -896,6 +941,10 @@ export async function startMockServer(opts?: {
         account_id: 'acc-03',
         account_uid: '100003333333333',
         account_name: 'Huy Regional Admin',
+        avatar: null,
+        check_status: 'DIE' as const,
+        permission_status: 'UNKNOWN',
+        last_checked_at: isoOffset(-500),
         status: 'REVOKED',
         note: 'Old page revoked',
         source: 'import',
@@ -2143,6 +2192,7 @@ export async function startMockServer(opts?: {
         const groupId = sp.get('group_id');
         const source = sp.get('source') as Source | null;
         const hasPages = sp.get('has_pages');
+        const deviceId = sp.get('device_id');
         const updatedFrom = sp.get('updated_from');
         const updatedTo = sp.get('updated_to');
         const fromTs = updatedFrom ? new Date(updatedFrom).getTime() : null;
@@ -2164,6 +2214,7 @@ export async function startMockServer(opts?: {
           if (groupId === 'none' && a.group_id !== null) return false;
           if (groupId && groupId !== 'none' && a.group_id !== groupId) return false;
           if (source && a.source !== source) return false;
+          if (deviceId && a.device_id !== deviceId) return false;
           if (hasPages === 'true' && a.pages_count === 0) return false;
           if (hasPages === 'false' && a.pages_count > 0) return false;
           if (fromTs !== null && !Number.isNaN(fromTs) && new Date(a.updated_at).getTime() < fromTs) {
@@ -2201,7 +2252,7 @@ export async function startMockServer(opts?: {
           const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
           if (
             !body ||
-            hasUnknownKeys(body, ['uid', 'name', 'group_id', 'status', 'note']) ||
+            hasUnknownKeys(body, ['uid', 'name', 'group_id', 'status', 'note', 'device_id']) ||
             typeof body.uid !== 'string' ||
             !UID_RE.test(body.uid) ||
             typeof body.name !== 'string' ||
@@ -2233,13 +2284,20 @@ export async function startMockServer(opts?: {
             grp = found;
           }
           const nowIso = new Date().toISOString();
+          const devId = typeof body.device_id === 'string' ? body.device_id : null;
+          const dev = devId ? devices.find((d) => d.id === devId) : null;
           const created: Account = {
             id: `acc-${crypto.randomUUID().slice(0, 8)}`,
             uid: body.uid,
             name: body.name.trim(),
             group_id: grp?.id ?? null,
             group_name: grp?.name ?? null,
+            device_id: dev?.id ?? null,
+            device_name: dev?.name ?? null,
             pages_count: 0,
+            live_count: 0,
+            die_count: 0,
+            unknown_count: 0,
             status,
             note: typeof body.note === 'string' ? body.note : '',
             source: 'manual',
@@ -2410,7 +2468,7 @@ export async function startMockServer(opts?: {
         return;
       }
 
-      const accMatch = /^\/accounts\/([^/]+)(?:\/(history))?$/.exec(subPath);
+      const accMatch = /^\/accounts\/([^/]+)(?:\/(history|pages))?$/.exec(subPath);
       if (accMatch) {
         const accId = decodeURIComponent(accMatch[1]!);
         const subAction = accMatch[2];
@@ -2422,6 +2480,11 @@ export async function startMockServer(opts?: {
         const acc = accounts[idx]!;
         if (subAction === 'history' && method === 'GET') {
           sendJson(res, 200, pageOf(accountHistory.get(acc.id) ?? [], sp), reqId);
+          return;
+        }
+        if (subAction === 'pages' && method === 'GET') {
+          const accPages = pages.filter((p) => p.account_id === acc.id);
+          sendJson(res, 200, pageOf(accPages, sp), reqId);
           return;
         }
         if (!subAction && method === 'GET') {
@@ -2563,6 +2626,7 @@ export async function startMockServer(opts?: {
         const status = sp.get('status') as AccessStatus | null;
         const source = sp.get('source') as Source | null;
         const accountId = sp.get('account_id');
+        const checkStatus = sp.get('check_status');
         const updatedFrom = sp.get('updated_from');
         const updatedTo = sp.get('updated_to');
         const fromTs = updatedFrom ? new Date(updatedFrom).getTime() : null;
@@ -2582,6 +2646,7 @@ export async function startMockServer(opts?: {
           }
           if (status && p.status !== status) return false;
           if (source && p.source !== source) return false;
+          if (checkStatus && p.check_status !== checkStatus) return false;
           if (accountId === 'none' && p.account_id !== null) return false;
           if (accountId && accountId !== 'none' && p.account_id !== accountId) return false;
           if (fromTs !== null && !Number.isNaN(fromTs) && new Date(p.updated_at).getTime() < fromTs) {
@@ -2655,6 +2720,10 @@ export async function startMockServer(opts?: {
             account_id: acc?.id ?? null,
             account_uid: acc?.uid ?? null,
             account_name: acc?.name ?? null,
+            avatar: null,
+            check_status: 'UNKNOWN' as const,
+            permission_status: 'UNKNOWN',
+            last_checked_at: null,
             status,
             note: typeof body.note === 'string' ? body.note : '',
             source: 'manual',
@@ -3302,7 +3371,12 @@ export async function startMockServer(opts?: {
                   name,
                   group_id: grp?.id ?? null,
                   group_name: grp?.name ?? null,
+                  device_id: null,
+                  device_name: null,
                   pages_count: 0,
+                  live_count: 0,
+                  die_count: 0,
+                  unknown_count: 0,
                   status: status ?? 'PENDING',
                   note: row.note ?? '',
                   source: 'import',
@@ -3380,6 +3454,10 @@ export async function startMockServer(opts?: {
                   account_id: linkedAcc?.id ?? null,
                   account_uid: linkedAcc?.uid ?? null,
                   account_name: linkedAcc?.name ?? null,
+                  avatar: null,
+                  check_status: 'UNKNOWN' as const,
+                  permission_status: 'UNKNOWN',
+                  last_checked_at: null,
                   status: status ?? 'PENDING',
                   note: row.note ?? '',
                   source: 'import',
