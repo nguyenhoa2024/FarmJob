@@ -324,6 +324,36 @@ const flows: Flow[] = [
     for (const fmt of ["csv", "txt", "json"]) assert.ok(await dialog(v.page).getByText(fmt, { exact: true }).count() > 0, `${fmt} tab missing`);
     await v.page.keyboard.press("Escape"); v.check(); await v.ctx.close();
   }],
+  ["integrations: unconfigured state shows missing vars, connect disabled", "core", async (s) => {
+    const v = await visitor(s); v.allowed.push(/^409 /); await v.login("admin0"); await live(v.page); await v.go("/integrations");
+    const main = v.page.locator("main");
+    // backend returns configured: false because no META_APP_ID etc
+    const api = await s.admin("GET", "/integrations"); assert.equal(api.configured, false); assert.ok(api.missing.length > 0);
+    // UI should show setup panel with missing vars
+    await v.page.locator('[data-testid="integrations-setup-panel"]').waitFor({ timeout: 5000 });
+    for (const env of api.missing as string[]) await main.getByText(env).first().waitFor({ timeout: 2000 });
+    // connect button should be absent or disabled since OAuth is not configured
+    const connectBtn = main.getByRole("button", { name: /connect/i });
+    assert.ok((await connectBtn.count()) === 0 || !(await connectBtn.first().isEnabled()), "connect enabled without credentials");
+    // other pages still work (OAuth doesn't block data management)
+    await v.go("/accounts"); await until("accounts work", async () => (await main.locator("tbody tr").count()) >= 1);
+    await v.go("/pages"); await until("pages work", async () => (await main.locator("tbody tr").count()) >= 1);
+    v.check(); await v.ctx.close();
+  }],
+  ["sync status and history pages load correctly", "core", async (s) => {
+    const v = await visitor(s); await v.login("operator"); await live(v.page);
+    // sync status page
+    await v.go("/sync"); const main = v.page.locator("main");
+    await main.locator("h1").filter({ hasText: /sync/i }).waitFor({ timeout: 5000 });
+    // verify API returns data
+    const status = await s.admin("GET", "/sync/status"); assert.ok(typeof status.accounts === "object" && typeof status.accounts.total === "number"); assert.ok(typeof status.pages === "object" && typeof status.pages.total === "number");
+    // stats page
+    await v.go("/stats"); await main.locator("h1").waitFor({ timeout: 5000 });
+    // permissions page
+    await v.go("/permissions"); await main.locator("h1").waitFor({ timeout: 5000 });
+    const perms = await s.admin("GET", "/permissions"); assert.ok(Array.isArray(perms.items) && perms.items.length >= 10);
+    v.check(); await v.ctx.close();
+  }],
   ["server restart: page reconnects and catches up", "restart" as "core", async (s) => {
     const v = await visitor(s); v.allowed.push(/^50\d /); await v.login("admin0"); await live(v.page); await v.go("/audit");
     const add = async (n: string) => { const u = await s.admin("POST", "/users", { username: n, password: "first-password-1", role: "viewer" }); return v.page.locator("main").locator("tr, li, [data-row]").filter({ hasText: new RegExp(`${n.replace(".", "\\.")}|${u.id.slice(0, 8)}`) }).first(); };
