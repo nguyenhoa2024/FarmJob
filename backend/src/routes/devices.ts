@@ -2,47 +2,141 @@ import { recordChange } from '../store/history.ts'
 import { list } from './metadata.ts'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { createConnection } from 'node:net'
+import { request as httpReq } from 'node:http'
+import { networkInterfaces } from 'node:os'
 import { equal, secret, hash, iso, type Row } from '../db.ts'
 import { hour, visible } from '../engine.ts'
 import { validEvent, spec } from '../contract.ts'
 import { csv, required, fail, type Context } from './context.ts'
 
+const ENGINE_PORT = 46960
+const PROBE_TIMEOUT = 500
+const CONCURRENCY = 50
+
 interface ScanResult {
   name: string
-  host: string
   ip: string
   port: number
   service: string
-  txt: Record<string, string>
+  model: string
+  os_version: string
+  battery: number
+  engine_version: string
 }
 
-function scanLan(timeoutMs = 5000): Promise<ScanResult[]> {
-  return new Promise((resolve) => {
-    const results: ScanResult[] = []
-    const proc = execFile('avahi-browse', ['-t', '-r', '-p', '--all'], { timeout: timeoutMs + 1000 }, (err, stdout) => {
-      if (!stdout) { resolve(results); return }
-      const lines = stdout.split('\n')
-      for (const line of lines) {
-        if (!line.startsWith('=')) continue
-        const parts = line.split(';')
-        if (parts.length < 10) continue
-        const [, , , name, svc, , host, ip, port, txt] = parts
-        if (!ip || !name) continue
-        const txtObj: Record<string, string> = {}
-        if (txt) {
-          for (const kv of txt.replace(/^"|"$/g, '').split('" "')) {
-            const eq = kv.indexOf('=')
-            if (eq > 0) txtObj[kv.slice(0, eq)] = kv.slice(eq + 1)
-          }
-        }
-        if (!results.some(r => r.ip === ip && r.name === name)) {
-          results.push({ name: name!, host: host ?? '', ip, port: parseInt(port ?? '0', 10), service: svc ?? '', txt: txtObj })
-        }
-      }
-      resolve(results)
+function httpGet(host: string, port: number, path: string, timeout: number): Promise<any> {
+  return new Promise(resolve => {
+    const req = httpReq({ host, port, path, method: 'GET', timeout }, res => {
+      let data = ''
+      res.on('data', (c: Buffer) => data += c)
+      res.on('end', () => { try { resolve(JSON.parse(data)) } catch { resolve(null) } })
     })
-    setTimeout(() => { try { proc.kill() } catch {} }, timeoutMs)
+    req.on('error', () => resolve(null))
+    req.on('timeout', () => { req.destroy(); resolve(null) })
+    req.end()
   })
+}
+
+function tcpProbe(host: string, port: number, timeout: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const sock = createConnection({ host, port, timeout })
+    sock.on('connect', () => { sock.destroy(); resolve(true) })
+    sock.on('error', () => resolve(false))
+    sock.on('timeout', () => { sock.destroy(); resolve(false) })
+  })
+}
+
+async function probeEngine(ip: string): Promise<ScanResult | null> {
+  const ok = await tcpProbe(ip, ENGINE_PORT, PROBE_TIMEOUT)
+  if (!ok) return null
+  const info: any = await httpGet(ip, ENGINE_PORT, '/deviceinfo', 2000)
+  if (!info || typeof info !== 'object') return null
+  const root: any = await httpGet(ip, ENGINE_PORT, '/', 2000)
+  return {
+    name: info.devname ?? ip,
+    ip,
+    port: ENGINE_PORT,
+    service: root?.service ?? 'dcinject',
+    model: info.devtype ?? '',
+    os_version: info.sysversion ?? '',
+    battery: typeof info.battery === 'number' ? info.battery : -1,
+    engine_version: info.engine ?? root?.version ?? '',
+  }
+}
+
+function cidrToPrefix(mask: string): number {
+  return mask.split('.').reduce((n, o) => {
+    const bits = (+o).toString(2)
+    return n + bits.split('').filter(b => b === '1').length
+  }, 0)
+}
+
+function generateSubnetIps(baseIp: string, prefix: number): string[] {
+  if (prefix > 24) prefix = 24
+  if (prefix < 24) return []
+  const parts = baseIp.split('.').map(Number)
+  const ips: string[] = []
+  for (let i = 1; i < 255; i++) {
+    const ip = `${parts[0]}.${parts[1]}.${parts[2]}.${i}`
+    if (ip !== baseIp) ips.push(ip)
+  }
+  return ips
+}
+
+function arpTableIps(): Promise<string[]> {
+  return new Promise(resolve => {
+    execFile('ip', ['neigh', 'show'], { timeout: 3000 }, (err, stdout) => {
+      if (!stdout) { resolve([]); return }
+      const ips: string[] = []
+      for (const line of stdout.split('\n')) {
+        const m = line.match(/^(\d+\.\d+\.\d+\.\d+)\s/)
+        if (m && /REACHABLE|STALE|DELAY/.test(line)) ips.push(m[1])
+      }
+      resolve(ips)
+    })
+  })
+}
+
+async function parallel<T>(items: T[], fn: (item: T) => Promise<any>, limit: number): Promise<any[]> {
+  const results: any[] = []
+  let idx = 0
+  async function worker() {
+    while (idx < items.length) {
+      const i = idx++
+      results[i] = await fn(items[i])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+  return results
+}
+
+async function scanLan(timeoutMs = 5000): Promise<ScanResult[]> {
+  const deadline = Date.now() + timeoutMs
+  const candidateSet = new Set<string>()
+
+  const [arpIps, ifaces] = await Promise.all([arpTableIps(), Promise.resolve(networkInterfaces())])
+  for (const ip of arpIps) candidateSet.add(ip)
+
+  for (const name in ifaces) {
+    for (const info of ifaces[name]!) {
+      if (info.family !== 'IPv4' || info.internal) continue
+      const prefix = cidrToPrefix(info.netmask)
+      if (prefix >= 24) {
+        for (const ip of generateSubnetIps(info.address, prefix)) candidateSet.add(ip)
+      }
+    }
+  }
+
+  const candidates = [...candidateSet]
+  const results: ScanResult[] = []
+  await parallel(candidates, async (ip) => {
+    if (Date.now() > deadline) return
+    const r = await probeEngine(ip)
+    if (r) results.push(r)
+  }, CONCURRENCY)
+
+  return results
 }
 
 export function devices(ctx: Context) {

@@ -466,11 +466,13 @@ export class ApiClient {
   async scanLanDevices(timeout = 5000): Promise<{
     items: Array<{
       name: string;
-      host: string;
       ip: string;
       port: number;
       service: string;
-      txt: Record<string, string>;
+      model: string;
+      os_version: string;
+      battery: number;
+      engine_version: string;
       already_added: boolean;
     }>;
     scanned_at: string;

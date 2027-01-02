@@ -209,7 +209,7 @@ export function DevicesScreen() {
   const [showDeleted, setShowDeleted] = useState(false);
 
   // LAN scan
-  type ScanItem = { name: string; host: string; ip: string; port: number; service: string; txt: Record<string, string>; already_added: boolean };
+  type ScanItem = { name: string; ip: string; port: number; service: string; model: string; os_version: string; battery: number; engine_version: string; already_added: boolean };
   const [scanOpen, setScanOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanResults, setScanResults] = useState<ScanItem[]>([]);
@@ -645,7 +645,7 @@ export function DevicesScreen() {
   const handleScanAdd = async (item: ScanItem) => {
     setScanAddingIp(item.ip);
     try {
-      await apiClient.addManualDevice({ name: item.name || item.host, ip: item.ip, model: item.txt?.model });
+      await apiClient.addManualDevice({ name: item.name, ip: item.ip, model: item.model || undefined });
       pushToast({ kind: 'success', message: t('devices.addedToast') });
       setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
       reload();
@@ -1810,7 +1810,7 @@ export function DevicesScreen() {
                   <tr className="border-b border-[var(--border)] text-xs text-[var(--fg-secondary)]">
                     <th className="pb-2 font-medium">{t('devices.col.name')}</th>
                     <th className="pb-2 font-medium">IP</th>
-                    <th className="pb-2 font-medium">Service</th>
+                    <th className="pb-2 font-medium">Model</th>
                     <th className="pb-2 text-right font-medium" />
                   </tr>
                 </thead>
@@ -1818,13 +1818,18 @@ export function DevicesScreen() {
                   {scanResults.map((item) => (
                     <tr key={item.ip} className="border-b border-[var(--border)]">
                       <td className="py-2 pr-2">
-                        <div className="font-medium">{item.name || item.host}</div>
-                        {item.name && item.host !== item.name && (
-                          <div className="text-xs text-[var(--fg-secondary)]">{item.host}</div>
+                        <div className="font-medium">{item.name}</div>
+                        {item.os_version && (
+                          <div className="text-xs text-[var(--fg-secondary)]">iOS {item.os_version}</div>
                         )}
                       </td>
-                      <td className="py-2 pr-2 font-mono text-xs">{item.ip}</td>
-                      <td className="py-2 pr-2 text-xs text-[var(--fg-secondary)]">{item.service}</td>
+                      <td className="py-2 pr-2 font-mono text-xs">
+                        {item.ip}
+                        {item.battery >= 0 && (
+                          <div className="text-[var(--fg-secondary)]">{item.battery}%</div>
+                        )}
+                      </td>
+                      <td className="py-2 pr-2 text-xs text-[var(--fg-secondary)]">{item.model || item.service}</td>
                       <td className="py-2 text-right">
                         {item.already_added ? (
                           <span className="text-xs text-[var(--fg-secondary)]">{t('devices.scanLanAlready')}</span>
