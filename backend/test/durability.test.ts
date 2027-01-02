@@ -22,9 +22,15 @@ test('parallel SQLite writers, live backup, SIGKILL and recovery', { timeout: 15
   const app = buildApp({ config: { devicesEnabled: true, dbPath: file, logLevel: 'silent' }, loops: false })
   record(file)
   const child = fork('test/writer.ts', [file], { execArgv: [] })
+  const remoteReady = once(child, 'message')
+  const extra = fork('test/writer.ts', [file], { execArgv: [] })
+  const extraReady = once(extra, 'message')
+  const extraExit = once(extra, 'exit')
   const exit = once(child, 'exit')
   t.after(async () => {
     if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL')
+    if (extra.exitCode === null && !extra.signalCode) extra.kill()
+    await extraExit
     await exit
     await app.close()
     for (const [path, ino] of files) if (existsSync(path)) {
@@ -35,7 +41,7 @@ test('parallel SQLite writers, live backup, SIGKILL and recovery', { timeout: 15
     }
     rmdirSync(dir)
   })
-  const remote = (await once(child, 'message'))[0]
+  const remote = (await remoteReady)[0]
   const local = await app.listen({ host: '127.0.0.1', port: 0 })
   app.store.run("insert into devices(id,token,approval,app_version) values('d',?,'APPROVED','1')", hash('test'))
   const acked = new Set<string>()
@@ -48,21 +54,26 @@ test('parallel SQLite writers, live backup, SIGKILL and recovery', { timeout: 15
       acked.add(result.event_id)
     }
   }
-  await Promise.all([local, remote].map(async origin => {
+  await Promise.all([local, remote, (await extraReady)[0]].map(async origin => {
     for (let i = 0; i < 35; i++) {
       await send(origin)
       if (origin === local && i === 4) {
+        const before = [...acked]
         await app.store.backup(copy); record(copy)
         const restored = open(copy)
         try {
           assert.equal(restored.one('pragma integrity_check')?.integrity_check, 'ok')
-          assert(restored.one('select count(*) n from events')!.n >= 5)
+          const ids = new Set(restored.all('select event_id from events').map(r => r.event_id))
+          for (const id of before) assert(ids.has(id))
+          assert.equal(restored.one('select sum(count) n from hourly')!.n, ids.size)
         } finally { restored.db.close() }
       }
     }
   }))
-  assert.equal(acked.size, 70)
+  assert.equal(acked.size, 105)
   await app.close()
+  extra.kill()
+  await extraExit
   const armed = once(child, 'message')
   child.send('arm')
   await armed

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FarmJob Console API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Times are UTC ISO-8601 strings with milliseconds. Every object schema rejects unknown fields (400 VALIDATION).
     Errors always use the Error schema and carry x-request-id. Lists return {items, total, page, page_size}.
@@ -9,32 +9,32 @@ info:
     Device auth: `Authorization: Bearer <device_token>`. Tokens are stored only as SHA-256 hashes.
     Roles: viewer = read; operator = viewer + device/alert actions and enrollment codes; admin = everything.
     Optional module `devices` (DEVICES_ENABLED, default false): when off, /devices*, /enrollment-codes* and /device/* return
-    404 MODULE_DISABLED after the usual auth and role checks, Overview.devices is null and no offline detection runs.
+    404 MODULE_DISABLED after dashboard auth and role checks (before bearer checks), Overview.devices is null and no offline detection runs.
     Status is computed by the server. ONLINE = heartbeat within settings.offline_after_seconds, otherwise OFFLINE
     (never seen = OFFLINE). PENDING and REVOKED devices are never ONLINE.
 servers: [{url: /api/v1}]
 security: [{session: []}]
 paths:
-  /health/live: {get: {security: [], summary: Process is up, responses: {'200': {description: '{"status":"ok"}'}}}}
-  /health/ready: {get: {security: [], summary: DB reachable and migrated, responses: {'200': {description: '{"status":"ok"}'}, '503': {$ref: '#/components/responses/Error'}}}}
+  /health/live: {get: {security: [], summary: Process is up, responses: {'200': {description: '{"status":"ok"}', content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /health/ready: {get: {security: [], summary: DB reachable and migrated, responses: {'200': {description: '{"status":"ok"}', content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}, '503': {$ref: '#/components/responses/Error'}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /auth/login:
     post:
       security: []
       summary: Rate limited per IP and username. Same error for unknown user and bad password (401 INVALID_CREDENTIALS).
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password], properties: {username: {type: string, maxLength: 64}, password: {type: string, maxLength: 200}}}}}}
-      responses: {'200': {description: Sets fj_session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}}
-  /auth/logout: {post: {responses: {'204': {description: Session deleted}}}}
-  /auth/me: {get: {responses: {'200': {description: Current session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}}}}
-  /openapi.json: {get: {summary: This document as JSON. Any signed-in role., responses: {'200': {description: OpenAPI document}}}}
+      responses: {'200': {description: Sets fj_session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /auth/logout: {post: {responses: {'204': {description: Session deleted}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /auth/me: {get: {responses: {'200': {description: Current session, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '401': {$ref: '#/components/responses/Error'}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /openapi.json: {get: {summary: This document as JSON. Any signed-in role., responses: {'200': {description: OpenAPI document, content: {application/json: {schema: {$ref: '#/components/schemas/Document'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /system/backups:
-    get: {summary: 'admin. Newest first.', responses: {'200': {description: '{items: Backup[]}'}}}
-    post: {summary: 'admin. Creates a verified online backup in BACKUP_DIR (integrity_check before it is listed). Audited. 409 BACKUP_RUNNING when one is in progress. Restore is a CLI operation only.', responses: {'201': {description: Backup}}}
+    get: {summary: 'admin. Newest first.', responses: {'200': {description: '{items: Backup[]}', content: {application/json: {schema: {$ref: '#/components/schemas/BackupList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
+    post: {summary: 'admin. Creates a verified online backup in BACKUP_DIR (integrity_check before it is listed). Audited. 409 BACKUP_RUNNING when one is in progress. Restore is a CLI operation only.', responses: {'201': {description: Backup, content: {application/json: {schema: {$ref: '#/components/schemas/Backup'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
   /auth/password:
     post:
       summary: Change own password. Deletes the user's other sessions. 400 WRONG_PASSWORD when current is wrong.
       requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [current_password, new_password], properties: {current_password: {type: string, maxLength: 200}, new_password: {type: string, minLength: 10, maxLength: 200}}}}}}
-      responses: {'204': {description: Changed}}
-  /overview: {get: {responses: {'200': {description: Dashboard numbers, content: {application/json: {schema: {$ref: '#/components/schemas/Overview'}}}}}}}
+      responses: {'204': {description: Changed}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /overview: {get: {responses: {'200': {description: Dashboard numbers, content: {application/json: {schema: {$ref: '#/components/schemas/Overview'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /devices:
     get:
       parameters:
@@ -46,36 +46,36 @@ paths:
         - {$ref: '#/components/parameters/order'}
         - {$ref: '#/components/parameters/page'}
         - {$ref: '#/components/parameters/page_size'}
-      responses: {'200': {description: List of Device}}
-  /devices/export.csv: {get: {summary: 'operator+. Same filters as GET /devices. Cells starting with = + - @ are prefixed with a single quote. Audited.', responses: {'200': {description: text/csv}}}}
+      responses: {'200': {description: List of Device, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /devices/export.csv: {get: {summary: 'operator+. Same filters as GET /devices. Cells starting with = + - @ are prefixed with a single quote. Audited.', responses: {'200': {description: text/csv, content: {text/csv: {schema: {type: string, pattern: '^[a-z_]+,[a-z_,]+'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /devices/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
-    get: {responses: {'200': {description: Device}, '404': {$ref: '#/components/responses/Error'}}}
+    get: {responses: {'200': {description: Device, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '404': {$ref: '#/components/responses/Error'}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
     patch:
       summary: operator+
       requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, minProperties: 1, properties: {name: {type: string, minLength: 1, maxLength: 80}, note: {type: string, maxLength: 500}}}}}}
-      responses: {'200': {description: Device}}
-  /devices/{id}/approve: {post: {summary: 'operator+. PENDING -> APPROVED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device}}}}
-  /devices/{id}/revoke: {post: {summary: 'operator+. PENDING or APPROVED -> REVOKED. Token stops working at once; resolves its open alerts.', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device}}}}
-  /devices/{id}/heartbeats: {get: {summary: 'Newest first, max 500', parameters: [{$ref: '#/components/parameters/id'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}], responses: {'200': {description: '{items: Heartbeat[]}'}}}}
+      responses: {'200': {description: Device, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /devices/{id}/approve: {post: {summary: 'operator+. PENDING -> APPROVED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /devices/{id}/revoke: {post: {summary: 'operator+. PENDING or APPROVED -> REVOKED. Token stops working at once; resolves its open alerts.', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Device, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /devices/{id}/heartbeats: {get: {summary: 'Newest first, max 500', parameters: [{$ref: '#/components/parameters/id'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}], responses: {'200': {description: '{items: Heartbeat[]}', content: {application/json: {schema: {$ref: '#/components/schemas/HeartbeatList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /enrollment-codes:
-    get: {summary: 'operator+. Newest first. Never returns the code itself.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: EnrollmentCode[], page, page_size, total}'}}}
+    get: {summary: 'operator+. Newest first. Never returns the code itself.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: EnrollmentCode[], page, page_size, total}', content: {application/json: {schema: {$ref: '#/components/schemas/EnrollmentCodeList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
     post:
       summary: operator+. Returns the plain code exactly once.
       requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [label], properties: {label: {type: string, minLength: 1, maxLength: 80}, ttl_minutes: {type: integer, minimum: 5, maximum: 1440, default: 60}}}}}}
-      responses: {'201': {description: 'EnrollmentCode plus {code}'}}
+      responses: {'201': {description: 'EnrollmentCode plus {code}', content: {application/json: {schema: {$ref: '#/components/schemas/Issued'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
   /device/enroll:
     post:
       security: []
       summary: Called by the device. Code is single use. Creates a PENDING device. 400 INVALID_CODE for unknown, used or expired; 409 ALREADY_ENROLLED when install_id exists and is not REVOKED. Re-enrolling a REVOKED install_id reuses the row with a new token, back to PENDING.
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/EnrollRequest'}}}}
-      responses: {'201': {description: '{device_id, device_token, approval, heartbeat_interval_seconds}'}}
+      responses: {'201': {description: '{device_id, device_token, approval, heartbeat_interval_seconds}', content: {application/json: {schema: {$ref: '#/components/schemas/Enrolled'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
   /device/heartbeat:
     post:
       security: [{device: []}]
       summary: '401 DEVICE_UNAUTHORIZED for unknown/revoked token, 403 DEVICE_PENDING before approval.'
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/HeartbeatRequest'}}}}
-      responses: {'200': {description: '{server_time, heartbeat_interval_seconds, min_app_version, outdated}'}}
+      responses: {'200': {description: '{server_time, heartbeat_interval_seconds, min_app_version, outdated}', content: {application/json: {schema: {$ref: '#/components/schemas/Beat'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
   /device/events/batch:
     post:
       security: [{device: []}]
@@ -84,7 +84,7 @@ paths:
         Per-event result: accepted | duplicate (same id and content) | rejected with code ID_CONFLICT (same id, different
         content) or INVALID_EVENT. One bad event never fails the batch.
       requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [schema_version, events], properties: {schema_version: {const: 1}, events: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DeviceEvent'}}}}}}}
-      responses: {'200': {description: '{results: [{event_id, result, code?}]}'}}
+      responses: {'200': {description: '{results: [{event_id, result, code?}]}', content: {application/json: {schema: {$ref: '#/components/schemas/Batch'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
   /activity:
     get:
       summary: System and audit log, newest first. Rows are append-only.
@@ -97,27 +97,27 @@ paths:
         - {name: to, in: query, schema: {type: string, format: date-time}}
         - {$ref: '#/components/parameters/page'}
         - {$ref: '#/components/parameters/page_size'}
-      responses: {'200': {description: List of Activity}}
-  /activity/export.csv: {get: {summary: 'admin. Same filters, max 50000 rows, formula-safe, audited.', responses: {'200': {description: text/csv}}}}
+      responses: {'200': {description: List of Activity, content: {application/json: {schema: {$ref: '#/components/schemas/ActivityList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /activity/export.csv: {get: {summary: 'admin. Same filters, max 50000 rows, formula-safe, audited.', responses: {'200': {description: text/csv, content: {text/csv: {schema: {type: string, pattern: '^[a-z_]+,[a-z_,]+'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /alerts:
     get:
       parameters: [{name: state, in: query, schema: {$ref: '#/components/schemas/AlertState'}}, {name: type, in: query, schema: {$ref: '#/components/schemas/AlertType'}}, {$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}]
-      responses: {'200': {description: List of Alert}}
-  /alerts/{id}/ack: {post: {summary: 'operator+. OPEN -> ACKED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Alert}}}}
-  /system/metrics: {get: {summary: 'Host samples, oldest first, at most 720 points (bucket averages)', parameters: [{name: range, in: query, schema: {enum: [1h, 6h, 24h, 7d], default: 1h}}], responses: {'200': {description: '{current: MetricSample|null, items: MetricSample[]}'}}}}
+      responses: {'200': {description: List of Alert, content: {application/json: {schema: {$ref: '#/components/schemas/AlertList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /alerts/{id}/ack: {post: {summary: 'operator+. OPEN -> ACKED, else 409 INVALID_STATE', parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: Alert, content: {application/json: {schema: {$ref: '#/components/schemas/Alert'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
+  /system/metrics: {get: {summary: 'Host samples, oldest first, at most 720 points (bucket averages)', parameters: [{name: range, in: query, schema: {enum: [1h, 6h, 24h, 7d], default: 1h}}], responses: {'200': {description: '{current: MetricSample|null, items: MetricSample[]}', content: {application/json: {schema: {$ref: '#/components/schemas/Metrics'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /settings:
-    get: {responses: {'200': {description: Settings}}}
+    get: {responses: {'200': {description: Settings, content: {application/json: {schema: {$ref: '#/components/schemas/Settings'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
     patch:
       summary: 'admin. 409 VERSION_CONFLICT when version is stale.'
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/SettingsPatch'}}}}
-      responses: {'200': {description: Settings}}
+      responses: {'200': {description: Settings, content: {application/json: {schema: {$ref: '#/components/schemas/Settings'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
   /users:
-    get: {summary: 'admin. Newest first.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: User[], page, page_size, total}'}}}
-    post: {summary: 'admin. 409 USERNAME_TAKEN', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password, role], properties: {username: {type: string, pattern: '^[a-z0-9._-]{3,32}$'}, password: {type: string, minLength: 10, maxLength: 200}, role: {$ref: '#/components/schemas/Role'}}}}}}, responses: {'201': {description: User}}}
+    get: {summary: 'admin. Newest first.', parameters: [{$ref: '#/components/parameters/page'}, {$ref: '#/components/parameters/page_size'}], responses: {'200': {description: '{items: User[], page, page_size, total}', content: {application/json: {schema: {$ref: '#/components/schemas/UserList'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
+    post: {summary: 'admin. 409 USERNAME_TAKEN', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [username, password, role], properties: {username: {type: string, pattern: '^[a-z0-9._-]{3,32}$'}, password: {type: string, minLength: 10, maxLength: 200}, role: {$ref: '#/components/schemas/Role'}}}}}}, responses: {'201': {description: User, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
   /users/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
-    patch: {summary: 'admin. 409 LAST_ADMIN when it would leave no enabled admin. Role change, disable or password reset deletes that user''s sessions.', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, minProperties: 1, properties: {role: {$ref: '#/components/schemas/Role'}, disabled: {type: boolean}, password: {type: string, minLength: 10, maxLength: 200}}}}}}, responses: {'200': {description: User}}}
-  /ai/tasks: {get: {summary: 'Read-only view of the AI coordinator database. available=false when it does not exist.', responses: {'200': {description: '{available: boolean, items: AiTask[]}'}}}}
+    patch: {summary: 'admin. 409 LAST_ADMIN when it would leave no enabled admin. Role change, disable or password reset deletes that user''s sessions.', requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, minProperties: 1, properties: {role: {$ref: '#/components/schemas/Role'}, disabled: {type: boolean}, password: {type: string, minLength: 10, maxLength: 200}}}}}}, responses: {'200': {description: User, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}
+  /ai/tasks: {get: {summary: 'Read-only view of the AI coordinator database. available=false when it does not exist.', responses: {'200': {description: '{available: boolean, items: AiTask[]}', content: {application/json: {schema: {$ref: '#/components/schemas/Tasks'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}}}
   /stream:
     get:
       summary: |
@@ -127,7 +127,7 @@ paths:
         No replay: clients refetch visible data after every reconnect.
         A client that sends X-CSRF-Token gets 403 CSRF when the cookie belongs to another session by now.
         At most 4 streams per session and 16 per user, else 429 RATE_LIMITED with Retry-After. The website shares one stream between all tabs.
-      responses: {'200': {description: stream}, '403': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}}
+      responses: {'200': {description: stream, content: {text/event-stream: {schema: {type: string, pattern: "^: connected"}}}}, '403': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: fj_session}
@@ -140,43 +140,39 @@ components:
   responses:
     Error: {description: Error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
   schemas:
-    Role: {enum: [admin, operator, viewer]}
-    Approval: {enum: [PENDING, APPROVED, REVOKED]}
-    AlertState: {enum: [OPEN, ACKED, RESOLVED]}
-    AlertType: {enum: [DEVICE_OFFLINE, HOST_CPU, HOST_MEMORY, HOST_DISK]}
-    Error: {type: object, required: [error], properties: {error: {type: object, required: [code, message, request_id], properties: {code: {type: string}, message: {type: string}, request_id: {type: string}, details: {type: array, items: {type: object}}}}}}
-    Session: {type: object, properties: {user: {$ref: '#/components/schemas/User'}, csrf_token: {type: string}, expires_at: {type: string}, modules: {type: object, properties: {devices: {type: boolean}}}}}
-    Backup: {type: object, properties: {name: {type: string}, size_bytes: {type: integer}, created_at: {type: string}}}
-    User: {type: object, properties: {id: {type: string}, username: {type: string}, role: {$ref: '#/components/schemas/Role'}, disabled: {type: boolean}, created_at: {type: string}, last_login_at: {type: [string, 'null']}}}
-    Device:
-      type: object
-      properties: {id: {type: string}, install_id: {type: string}, name: {type: string}, note: {type: string}, model: {type: string}, os_version: {type: string}, app_version: {type: string}, app_build: {type: string}, approval: {$ref: '#/components/schemas/Approval'}, status: {enum: [ONLINE, OFFLINE]}, outdated: {type: boolean, description: app_version < settings.min_app_version compared numerically per dot part}, battery_level: {type: [number, 'null']}, free_disk_mb: {type: [integer, 'null']}, network: {type: [string, 'null']}, last_ip: {type: [string, 'null'], description: null for viewer}, last_seen_at: {type: [string, 'null']}, created_at: {type: string}, updated_at: {type: string}}
-    EnrollRequest:
-      type: object
-      additionalProperties: false
-      required: [code, install_id, name, model, os_version, app_version, app_build]
-      properties: {code: {type: string, maxLength: 64}, install_id: {type: string, format: uuid}, name: {type: string, minLength: 1, maxLength: 80}, model: {type: string, maxLength: 60}, os_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_build: {type: string, maxLength: 32}}
-    HeartbeatRequest:
-      type: object
-      additionalProperties: false
-      required: [os_version, app_version, app_build]
-      properties: {os_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_version: {type: string, pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, app_build: {type: string, maxLength: 32}, battery_level: {type: number, minimum: 0, maximum: 1}, free_disk_mb: {type: integer, minimum: 0}, network: {enum: [wifi, cellular, none]}}
-    Heartbeat: {type: object, properties: {received_at: {type: string}, app_version: {type: string}, battery_level: {type: [number, 'null']}, free_disk_mb: {type: [integer, 'null']}, network: {type: [string, 'null']}}}
-    DeviceEvent:
-      type: object
-      additionalProperties: false
-      required: [event_id, type, occurred_at]
-      properties: {event_id: {type: string, format: uuid}, type: {enum: [app.launched, app.foreground, app.background, app.updated, config.applied, error.reported]}, occurred_at: {type: string, format: date-time}, code: {type: string, pattern: '^[A-Z0-9_]{1,40}$', description: short error code; free text is not accepted}}
-    EnrollmentCode: {type: object, properties: {id: {type: string}, label: {type: string}, created_by: {type: string}, created_at: {type: string}, expires_at: {type: string}, used_at: {type: [string, 'null']}, device_id: {type: [string, 'null']}}}
-    Activity: {type: object, properties: {id: {type: integer}, at: {type: string}, actor_type: {enum: [user, device, system]}, actor_id: {type: [string, 'null']}, actor_name: {type: string}, action: {type: string, example: device.approved}, target_type: {type: [string, 'null']}, target_id: {type: [string, 'null']}, device_id: {type: [string, 'null']}, details: {type: object, description: redacted small key/value map}, request_id: {type: [string, 'null']}}}
-    Alert: {type: object, properties: {id: {type: string}, type: {$ref: '#/components/schemas/AlertType'}, state: {$ref: '#/components/schemas/AlertState'}, severity: {enum: [warning, critical]}, device_id: {type: [string, 'null']}, device_name: {type: [string, 'null']}, value: {type: [number, 'null']}, opened_at: {type: string}, acked_at: {type: [string, 'null']}, acked_by: {type: [string, 'null']}, resolved_at: {type: [string, 'null']}}, description: At most one unresolved alert per (type, device_id). Resolves automatically on recovery.}
-    MetricSample: {type: object, properties: {at: {type: string}, cpu_percent: {type: number}, load1: {type: number}, mem_used_mb: {type: integer}, mem_total_mb: {type: integer}, swap_used_mb: {type: integer}, disk_used_gb: {type: number}, disk_total_gb: {type: number}}}
-    Settings: {type: object, properties: {version: {type: integer}, offline_after_seconds: {type: integer, default: 180}, heartbeat_interval_seconds: {type: integer, default: 60}, min_app_version: {type: [string, 'null'], default: null}, cpu_alert_percent: {type: integer, default: 90}, memory_alert_percent: {type: integer, default: 90}, disk_alert_percent: {type: integer, default: 80}, activity_retention_days: {type: integer, default: 90}, updated_at: {type: string}}}
-    SettingsPatch:
-      type: object
-      additionalProperties: false
-      required: [version]
-      description: offline_after_seconds must be at least 2x heartbeat_interval_seconds, else 400 VALIDATION
-      properties: {version: {type: integer}, offline_after_seconds: {type: integer, minimum: 30, maximum: 86400}, heartbeat_interval_seconds: {type: integer, minimum: 5, maximum: 3600}, min_app_version: {type: [string, 'null'], pattern: '^[0-9]+(\.[0-9]+){0,3}$'}, cpu_alert_percent: {type: integer, minimum: 10, maximum: 100}, memory_alert_percent: {type: integer, minimum: 10, maximum: 100}, disk_alert_percent: {type: integer, minimum: 10, maximum: 100}, activity_retention_days: {type: integer, minimum: 7, maximum: 730}}
-    Overview: {type: object, properties: {devices: {type: [object, 'null'], description: null when the devices module is off, properties: {total: {type: integer, description: excludes REVOKED}, online: {type: integer}, offline: {type: integer, description: APPROVED only}, pending: {type: integer}, outdated: {type: integer}}}, alerts_open: {type: integer}, versions: {type: array, items: {type: object, properties: {app_version: {type: string}, count: {type: integer}}}}, events_24h: {type: array, description: 24 hourly buckets oldest first, items: {type: object, properties: {hour: {type: string}, count: {type: integer}}}}, metrics: {oneOf: [{$ref: '#/components/schemas/MetricSample'}, {type: 'null'}]}}}
-    AiTask: {type: object, properties: {id: {type: string}, title: {type: string}, priority: {enum: [P0, P1, P2]}, state: {enum: [TODO, READY, RUNNING, TESTING, REVIEW, FIX_REQUIRED, HANDOFF, WAITING_REVIEW, BLOCKED, DONE]}, owner: {type: [string, 'null']}, reviewer: {type: [string, 'null']}, branch: {type: [string, 'null']}, generation: {type: integer}, lease_expires_at: {type: [string, 'null']}, last_seen_at: {type: [string, 'null']}, commit_sha: {type: [string, 'null']}, blocked_reason: {type: [string, 'null']}, depends_on: {type: array, items: {type: string}}, updated_at: {type: string}}}
+    Role: {"enum": ["admin", "operator", "viewer"]}
+    Approval: {"enum": ["PENDING", "APPROVED", "REVOKED"]}
+    AlertState: {"enum": ["OPEN", "ACKED", "RESOLVED"]}
+    AlertType: {"enum": ["DEVICE_OFFLINE", "HOST_CPU", "HOST_MEMORY", "HOST_DISK"]}
+    Error: {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message", "request_id"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "request_id": {"type": "string"}, "details": {"type": "array", "items": {"type": "object", "additionalProperties": false, "patternProperties": {".*": {}}}}}, "additionalProperties": false}}, "additionalProperties": false}
+    Session: {"type": "object", "properties": {"user": {"$ref": "#/components/schemas/User"}, "csrf_token": {"type": "string"}, "expires_at": {"type": "string"}, "modules": {"type": "object", "properties": {"devices": {"type": "boolean"}}, "additionalProperties": false, "required": ["devices"]}, "environment": {"enum": ["production", "staging"]}}, "additionalProperties": false, "required": ["user", "csrf_token", "expires_at", "modules", "environment"]}
+    Backup: {"type": "object", "properties": {"name": {"type": "string"}, "size_bytes": {"type": "integer"}, "created_at": {"type": "string"}}, "additionalProperties": false, "required": ["name", "size_bytes", "created_at"]}
+    User: {"type": "object", "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "disabled": {"type": "boolean"}, "created_at": {"type": "string"}, "last_login_at": {"type": ["string", "null"]}}, "additionalProperties": false, "required": ["id", "username", "role", "disabled", "created_at", "last_login_at"]}
+    Device: {"type": "object", "properties": {"id": {"type": "string"}, "install_id": {"type": "string"}, "name": {"type": "string"}, "note": {"type": "string"}, "model": {"type": "string"}, "os_version": {"type": "string"}, "app_version": {"type": "string"}, "app_build": {"type": "string"}, "approval": {"$ref": "#/components/schemas/Approval"}, "status": {"enum": ["ONLINE", "OFFLINE"]}, "outdated": {"type": "boolean", "description": "app_version < settings.min_app_version compared numerically per dot part"}, "battery_level": {"type": ["number", "null"]}, "free_disk_mb": {"type": ["integer", "null"]}, "network": {"type": ["string", "null"]}, "last_ip": {"type": ["string", "null"], "description": "null for viewer"}, "last_seen_at": {"type": ["string", "null"]}, "created_at": {"type": "string"}, "updated_at": {"type": "string"}}, "additionalProperties": false, "required": ["id", "install_id", "name", "note", "model", "os_version", "app_version", "app_build", "approval", "status", "outdated", "battery_level", "free_disk_mb", "network", "last_ip", "last_seen_at", "created_at", "updated_at"]}
+    EnrollRequest: {"type": "object", "additionalProperties": false, "required": ["code", "install_id", "name", "model", "os_version", "app_version", "app_build"], "properties": {"code": {"type": "string", "maxLength": 64}, "install_id": {"type": "string", "format": "uuid"}, "name": {"type": "string", "minLength": 1, "maxLength": 80}, "model": {"type": "string", "maxLength": 60}, "os_version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"}, "app_version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"}, "app_build": {"type": "string", "maxLength": 32}}}
+    HeartbeatRequest: {"type": "object", "additionalProperties": false, "required": ["os_version", "app_version", "app_build"], "properties": {"os_version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"}, "app_version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"}, "app_build": {"type": "string", "maxLength": 32}, "battery_level": {"type": "number", "minimum": 0, "maximum": 1}, "free_disk_mb": {"type": "integer", "minimum": 0}, "network": {"enum": ["wifi", "cellular", "none"]}}}
+    Heartbeat: {"type": "object", "properties": {"received_at": {"type": "string"}, "app_version": {"type": "string"}, "battery_level": {"type": ["number", "null"]}, "free_disk_mb": {"type": ["integer", "null"]}, "network": {"type": ["string", "null"]}}, "additionalProperties": false, "required": ["received_at", "app_version", "battery_level", "free_disk_mb", "network"]}
+    DeviceEvent: {"type": "object", "additionalProperties": false, "required": ["event_id", "type", "occurred_at"], "properties": {"event_id": {"type": "string", "format": "uuid"}, "type": {"enum": ["app.launched", "app.foreground", "app.background", "app.updated", "config.applied", "error.reported"]}, "occurred_at": {"type": "string", "format": "date-time"}, "code": {"type": "string", "pattern": "^[A-Z0-9_]{1,40}$", "description": "short error code; free text is not accepted"}}}
+    EnrollmentCode: {"type": "object", "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "created_by": {"type": "string"}, "created_at": {"type": "string"}, "expires_at": {"type": "string"}, "used_at": {"type": ["string", "null"]}, "device_id": {"type": ["string", "null"]}}, "additionalProperties": false, "required": ["id", "label", "created_by", "created_at", "expires_at", "used_at", "device_id"]}
+    Activity: {"type": "object", "properties": {"id": {"type": "integer"}, "at": {"type": "string"}, "actor_type": {"enum": ["user", "device", "system"]}, "actor_id": {"type": ["string", "null"]}, "actor_name": {"type": "string"}, "action": {"type": "string", "example": "device.approved"}, "target_type": {"type": ["string", "null"]}, "target_id": {"type": ["string", "null"]}, "device_id": {"type": ["string", "null"]}, "details": {"type": "object", "properties": {"fields": {"type": "array", "items": {"type": "string"}}, "old_role": {"$ref": "#/components/schemas/Role"}, "new_role": {"$ref": "#/components/schemas/Role"}, "disabled": {"type": "boolean"}}, "required": [], "additionalProperties": false}, "request_id": {"type": ["string", "null"]}}, "additionalProperties": false, "required": ["id", "at", "actor_type", "actor_id", "actor_name", "action", "target_type", "target_id", "device_id", "details", "request_id"]}
+    Alert: {"type": "object", "properties": {"id": {"type": "string"}, "type": {"$ref": "#/components/schemas/AlertType"}, "state": {"$ref": "#/components/schemas/AlertState"}, "severity": {"enum": ["warning", "critical"]}, "device_id": {"type": ["string", "null"]}, "device_name": {"type": ["string", "null"]}, "value": {"type": ["number", "null"]}, "opened_at": {"type": "string"}, "acked_at": {"type": ["string", "null"]}, "acked_by": {"type": ["string", "null"]}, "resolved_at": {"type": ["string", "null"]}}, "description": "At most one unresolved alert per (type", "device_id). Resolves automatically on recovery.": null, "additionalProperties": false, "required": ["id", "type", "state", "severity", "device_id", "device_name", "value", "opened_at", "acked_at", "acked_by", "resolved_at"]}
+    MetricSample: {"type": "object", "properties": {"at": {"type": "string"}, "cpu_percent": {"type": "number"}, "load1": {"type": "number"}, "mem_used_mb": {"type": "integer"}, "mem_total_mb": {"type": "integer"}, "swap_used_mb": {"type": "integer"}, "disk_used_gb": {"type": "number"}, "disk_total_gb": {"type": "number"}}, "additionalProperties": false, "required": ["at", "cpu_percent", "load1", "mem_used_mb", "mem_total_mb", "swap_used_mb", "disk_used_gb", "disk_total_gb"]}
+    Settings: {"type": "object", "properties": {"version": {"type": "integer"}, "offline_after_seconds": {"type": "integer", "default": 180}, "heartbeat_interval_seconds": {"type": "integer", "default": 60}, "min_app_version": {"type": ["string", "null"], "default": null}, "cpu_alert_percent": {"type": "integer", "default": 90}, "memory_alert_percent": {"type": "integer", "default": 90}, "disk_alert_percent": {"type": "integer", "default": 80}, "activity_retention_days": {"type": "integer", "default": 90}, "updated_at": {"type": "string"}}, "additionalProperties": false, "required": ["version", "offline_after_seconds", "heartbeat_interval_seconds", "min_app_version", "cpu_alert_percent", "memory_alert_percent", "disk_alert_percent", "activity_retention_days", "updated_at"]}
+    SettingsPatch: {"type": "object", "additionalProperties": false, "required": ["version"], "description": "offline_after_seconds must be at least 2x heartbeat_interval_seconds, else 400 VALIDATION", "properties": {"version": {"type": "integer"}, "offline_after_seconds": {"type": "integer", "minimum": 30, "maximum": 86400}, "heartbeat_interval_seconds": {"type": "integer", "minimum": 5, "maximum": 3600}, "min_app_version": {"type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"}, "cpu_alert_percent": {"type": "integer", "minimum": 10, "maximum": 100}, "memory_alert_percent": {"type": "integer", "minimum": 10, "maximum": 100}, "disk_alert_percent": {"type": "integer", "minimum": 10, "maximum": 100}, "activity_retention_days": {"type": "integer", "minimum": 7, "maximum": 730}}}
+    Overview: {"type": "object", "properties": {"devices": {"type": ["object", "null"], "description": "null when the devices module is off", "properties": {"total": {"type": "integer", "description": "excludes REVOKED"}, "online": {"type": "integer"}, "offline": {"type": "integer", "description": "APPROVED only"}, "pending": {"type": "integer"}, "outdated": {"type": "integer"}}, "additionalProperties": false, "required": ["total", "online", "offline", "pending", "outdated"]}, "alerts_open": {"type": "integer"}, "versions": {"type": "array", "items": {"type": "object", "properties": {"app_version": {"type": "string"}, "count": {"type": "integer"}}, "additionalProperties": false, "required": ["app_version", "count"]}}, "events_24h": {"type": "array", "description": "24 hourly buckets oldest first", "items": {"type": "object", "properties": {"hour": {"type": "string"}, "count": {"type": "integer"}}, "additionalProperties": false, "required": ["hour", "count"]}}, "metrics": {"oneOf": [{"$ref": "#/components/schemas/MetricSample"}, {"type": "null"}]}}, "additionalProperties": false, "required": ["devices", "alerts_open", "versions", "events_24h", "metrics"]}
+    AiTask: {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "priority": {"enum": ["P0", "P1", "P2"]}, "state": {"enum": ["TODO", "READY", "RUNNING", "TESTING", "REVIEW", "FIX_REQUIRED", "HANDOFF", "WAITING_REVIEW", "BLOCKED", "DONE"]}, "owner": {"type": ["string", "null"]}, "reviewer": {"type": ["string", "null"]}, "branch": {"type": ["string", "null"]}, "generation": {"type": "integer"}, "lease_expires_at": {"type": ["string", "null"]}, "last_seen_at": {"type": ["string", "null"]}, "commit_sha": {"type": ["string", "null"]}, "blocked_reason": {"type": ["string", "null"]}, "depends_on": {"type": "array", "items": {"type": "string"}}, "updated_at": {"type": "string"}}, "additionalProperties": false, "required": ["id", "title", "priority", "state", "owner", "reviewer", "branch", "generation", "lease_expires_at", "last_seen_at", "commit_sha", "blocked_reason", "depends_on", "updated_at"]}
+    Health: {"type": "object", "properties": {"status": {"const": "ok"}}, "additionalProperties": false, "required": ["status"]}
+    Document: {"type": "object", "properties": {"openapi": {"const": "3.1.0"}, "info": {"type": "object", "properties": {"title": {"type": "string"}, "version": {"const": "1.3.0"}, "description": {"type": "string"}}, "additionalProperties": false, "required": ["title", "version", "description"]}, "servers": {"type": "array", "items": {"type": "object", "properties": {"url": {"type": "string"}}, "additionalProperties": false, "required": ["url"]}}, "security": {"type": "array", "items": {"type": "object", "properties": {"session": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false, "required": ["session"]}}, "paths": {"type": "object", "additionalProperties": false, "patternProperties": {".+": {"type": "object"}}, "minProperties": 1}, "components": {"type": "object", "properties": {"schemas": {"type": "object", "additionalProperties": false, "patternProperties": {".+": {"type": "object"}}, "minProperties": 1}, "responses": {"type": "object", "additionalProperties": false, "patternProperties": {".+": {"type": "object"}}, "minProperties": 1}, "parameters": {"type": "object", "additionalProperties": false, "patternProperties": {".+": {"type": "object"}}, "minProperties": 1}, "securitySchemes": {"type": "object", "additionalProperties": false, "patternProperties": {".+": {"type": "object"}}, "minProperties": 1}}, "additionalProperties": false, "required": ["schemas", "responses", "parameters", "securitySchemes"]}}, "additionalProperties": false, "required": ["openapi", "info", "servers", "security", "paths", "components"]}
+    BackupList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Backup"}}}, "additionalProperties": false, "required": ["items"]}
+    HeartbeatList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Heartbeat"}}}, "additionalProperties": false, "required": ["items"]}
+    ActivityList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Activity"}}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "total": {"type": "integer"}}, "additionalProperties": false, "required": ["items", "page", "page_size", "total"]}
+    AlertList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Alert"}}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "total": {"type": "integer"}}, "additionalProperties": false, "required": ["items", "page", "page_size", "total"]}
+    EnrollmentCodeList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/EnrollmentCode"}}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "total": {"type": "integer"}}, "additionalProperties": false, "required": ["items", "page", "page_size", "total"]}
+    UserList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "total": {"type": "integer"}}, "additionalProperties": false, "required": ["items", "page", "page_size", "total"]}
+    DeviceList: {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Device"}}, "page": {"type": "integer"}, "page_size": {"type": "integer"}, "total": {"type": "integer"}}, "additionalProperties": false, "required": ["items", "page", "page_size", "total"]}
+    Issued: {"type": "object", "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "created_by": {"type": "string"}, "created_at": {"type": "string"}, "expires_at": {"type": "string"}, "used_at": {"type": ["string", "null"]}, "device_id": {"type": ["string", "null"]}, "code": {"type": "string"}}, "additionalProperties": false, "required": ["id", "label", "created_by", "created_at", "expires_at", "used_at", "device_id", "code"]}
+    Enrolled: {"type": "object", "properties": {"device_id": {"type": "string"}, "device_token": {"type": "string"}, "approval": {"const": "PENDING"}, "heartbeat_interval_seconds": {"type": "integer"}}, "additionalProperties": false, "required": ["device_id", "device_token", "approval", "heartbeat_interval_seconds"]}
+    Beat: {"type": "object", "properties": {"server_time": {"type": "string"}, "heartbeat_interval_seconds": {"type": "integer"}, "min_app_version": {"type": ["string", "null"]}, "outdated": {"type": "boolean"}}, "additionalProperties": false, "required": ["server_time", "heartbeat_interval_seconds", "min_app_version", "outdated"]}
+    Batch: {"type": "object", "properties": {"results": {"type": "array", "items": {"oneOf": [{"type": "object", "properties": {"event_id": {"type": "string"}, "result": {"enum": ["accepted", "duplicate"]}}, "additionalProperties": false, "required": ["event_id", "result"]}, {"type": "object", "properties": {"event_id": {"type": "string"}, "result": {"const": "rejected"}, "code": {"enum": ["ID_CONFLICT", "INVALID_EVENT"]}}, "additionalProperties": false, "required": ["event_id", "result", "code"]}]}}}, "additionalProperties": false, "required": ["results"]}
+    Metrics: {"type": "object", "properties": {"current": {"oneOf": [{"$ref": "#/components/schemas/MetricSample"}, {"type": "null"}]}, "items": {"type": "array", "items": {"$ref": "#/components/schemas/MetricSample"}}}, "additionalProperties": false, "required": ["current", "items"]}
+    Tasks: {"type": "object", "properties": {"available": {"type": "boolean"}, "items": {"type": "array", "items": {"$ref": "#/components/schemas/AiTask"}}}, "additionalProperties": false, "required": ["available", "items"]}

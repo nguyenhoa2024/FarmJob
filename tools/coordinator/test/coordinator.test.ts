@@ -310,3 +310,103 @@ test("a hand-off made before the upgrade still protects its live session", (t) =
   s = new Store(db); s.startSession("s2", "gemini");
   assert.throws(() => s.claim("A", "s2"), code("OLD_SESSION_ALIVE")); s.close();
 });
+
+import { openLog, openWorkerLog } from "../log.ts";
+import { closeSync, ftruncateSync, statSync, writeSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
+test("ticket log rotates only owned files over 10 MiB and retains three", t => {
+  const d = scratch(t), file = join(d, "A.log"), size = 10 * 1024 * 1024;
+  for (let i = 0; i < 5; i++) {
+    const fd = openLog(file);
+    ftruncateSync(fd, size);
+    closeSync(fd);
+    const same = openLog(file);
+    assert.equal(statSync(file).size, size);
+    writeSync(same, String(i));
+    closeSync(same);
+  }
+  closeSync(openLog(file));
+  for (let i = 1; i <= 3; i++) assert.equal(readFileSync(file + "." + i).at(-1), 48 + 5 - i);
+  assert(!existsSync(file + ".4"));
+  const foreign = join(d, "B.log");
+  writeFileSync(foreign, "untouched");
+  assert.throws(() => openLog(foreign));
+  symlinkSync(foreign, join(d, "link"));
+  assert.throws(() => openLog(join(d, "link")));
+  symlinkSync(d, join(d, "alias"));
+  assert.throws(() => openLog(join(d, "alias", "A.log")));
+  const fd = openLog(file);
+  ftruncateSync(fd, size + 1);
+  closeSync(fd);
+  renameSync(file + ".2", join(d, "saved"));
+  symlinkSync(foreign, file + ".2");
+  assert.throws(() => openLog(file));
+  assert.equal(statSync(file).size, size + 1);
+  assert.equal(readFileSync(foreign, "utf8"), "untouched");
+});
+
+test("crash during RUNNING, restart, expiry and handoff preserve unfinished diff", t => {
+  const d = scratch(t), db = join(d, "c.db"), file = join(d, "work.txt");
+  let now = Date.now();
+  const script = `
+    import {Store} from '${new URL("../store.ts", import.meta.url).href}';
+    import {writeFileSync} from 'node:fs';
+    const s = new Store('c.db', () => ${now});
+    s.add({id:'A', title:'a', scope:['work.txt']}); s.ready('A');
+    s.startSession('first','codex',process.pid);
+    const lease = s.claim('A','first');
+    writeFileSync('work.txt','unfinished');
+    s.checkpoint(lease,{done:'partial',next:'finish',files:'?? work.txt'});
+    process.kill(process.pid,'SIGKILL');
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {cwd:d});
+  assert.equal(result.signal, "SIGKILL", result.stderr.toString());
+  const s = new Store(db, () => now);
+  try {
+    s.startSession("second","gemini");
+    assert.throws(() => s.claim("A","second"), code("HELD"));
+    now += 61 * MIN;
+    const lease = s.claim("A","second");
+    assert.equal(lease.generation, 2);
+    assert.equal(s.checkpoints("A")[0]!.files, "?? work.txt");
+    s.handoff(lease, {done:"partial",next:"finish",files:"?? work.txt"});
+    s.endSession("second");
+    s.startSession("third","claude");
+    assert.equal(s.claim("A","third").generation, 3);
+    assert.equal(s.checkpoints("A")[0]!.files, "?? work.txt");
+    assert.equal(readFileSync(file,"utf8"), "unfinished");
+  } finally { s.close(); }
+});
+
+test("worker log preserves raw stdout and stderr, including a standalone PID", t => {
+  const d = scratch(t);
+  function capture(name: string, script: string) {
+    const file = join(d, name);
+    const fd = openWorkerLog(file);
+    try {
+      const child = spawnSync(process.execPath, ["-e", script], { stdio: ["pipe", fd, fd], input: "hi\n" });
+      assert.equal(child.status, 0);
+      return { pid: child.pid, text: readFileSync(file, "utf8") };
+    } finally { closeSync(fd); }
+  }
+  const quota = capture("1.log", 'process.stdout.write(require("fs").readFileSync(0)); console.error("Usage limit reached")');
+  assert.equal(quota.text, "hi\nUsage limit reached\n");
+  assert(looksLimited(quota.text));
+  const pid = capture("l", "console.log(process.pid)");
+  assert(pid.pid > 1);
+  assert.equal(Number(pid.text.trim()), pid.pid);
+});
+
+test("unmarked ticket logs survive and workers reuse a separate managed log", t => {
+  const file = join(scratch(t), "A.log");
+  writeFileSync(file, "legacy");
+  writeFileSync(file + ".coordinator-1", "foreign");
+  for (const text of ["first", "second"]) {
+    const fd = openWorkerLog(file);
+    try { writeSync(fd, text); } finally { closeSync(fd); }
+  }
+  assert.equal(readFileSync(file, "utf8"), "legacy");
+  assert.equal(readFileSync(file + ".coordinator-1", "utf8"), "foreign");
+  assert.equal(readFileSync(file + ".coordinator-2", "utf8"), "firstsecond");
+});

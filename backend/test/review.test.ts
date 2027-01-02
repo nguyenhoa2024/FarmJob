@@ -138,3 +138,24 @@ test('filtered SQL pages preserve totals and version ordering', async t => {
   assert.equal(page.items.at(-1).id, f.id)
   assert(page.items.slice(0, 5).every((d: Row) => d.app_version === '1.9'))
 })
+
+test('002 indexes existing activity, follows retention and rolls back without losing rows', async () => {
+  const { open } = await import('../src/db.ts')
+  const store = open(':memory:')
+  try {
+    store.migrate()
+    store.migrate(true)
+    store.run("insert into activity(actor_name,action) values('Anna','test')")
+    store.migrate()
+    store.run("insert into activity(actor_name,action) values('Bob','test')")
+    const search = (page: number) => store.repo.activities({ q: 'TE', page, page_size: 1 }, false)
+    assert.equal(search(1).items[0].actor_name, 'Bob')
+    assert.equal(search(2).items[0].actor_name, 'Anna')
+    assert.equal(search(3).total, 2)
+    store.run('delete from activity where id=2')
+    assert.equal(search(1).total, 1)
+    store.migrate(true)
+    assert.equal(store.one("select name from sqlite_master where name='activity_search'"), undefined)
+    assert.equal(store.one('select actor_name from activity')!.actor_name, 'Anna')
+  } finally { store.db.close() }
+})

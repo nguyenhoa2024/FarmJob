@@ -1,37 +1,18 @@
-import test, { type TestContext } from 'node:test'
+import { request } from 'node:http'
+import { once } from 'node:events'
+import { Ajv } from 'ajv'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
-import { mkdirSync, mkdtempSync, lstatSync, realpathSync, unlinkSync, rmdirSync, existsSync, symlinkSync, readdirSync } from 'node:fs'
+import { fork, spawnSync } from 'node:child_process'
+import { lstatSync, existsSync, symlinkSync, readdirSync } from 'node:fs'
 import { buildApp } from '../src/app.ts'
-import { hash, iso, type Row } from '../src/db.ts'
-import { spec } from '../src/contract.ts'
+import { hash, iso, open, password, type Row } from '../src/db.ts'
+import { expand, spec } from '../src/contract.ts'
 import { env } from '../src/config.ts'
 
-function workspace(t: TestContext) {
-  const base = resolve('../.farmjob-tmp')
-  mkdirSync(base, { recursive: true, mode: 0o700 })
-  assert.equal(realpathSync(base), base)
-  assert.equal(lstatSync(base).dev, lstatSync('..').dev)
-  const dir = mkdtempSync(base + '/v11-')
-  const files = new Map<string, number>()
-  function track(file: string) {
-    files.set(file, lstatSync(file).ino)
-    return file
-  }
-  t.after(() => {
-    for (const [file, ino] of files) {
-      assert.equal(realpathSync(dir), dir)
-      assert.equal(lstatSync(file).ino, ino)
-      assert.equal(lstatSync(file).dev, lstatSync(dir).dev)
-      unlinkSync(file)
-    }
-    rmdirSync(dir)
-  })
-  return { dir, track }
-}
+import { workspace, taskFixture } from './workspace.ts'
 function server(config: Row) {
   const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent', ...config }, loops: false })
   const now = Date.now()
@@ -172,4 +153,163 @@ test('online backup permits ingestion, excludes partial files and symlinks, rest
     assert.equal((await admin(path, 'POST')).statusCode, 500)
     assert.deepEqual(readdirSync(dir), before)
   } finally { await app.close() }
+})
+
+
+test('APP_ENV is closed', () => {
+  assert.equal(env({}).environment, 'production')
+  assert.equal(env({ APP_ENV: 'staging' }).environment, 'staging')
+  for (const APP_ENV of ['', 'dev', 'Production']) assert.throws(() => env({ APP_ENV }), /APP_ENV/)
+})
+
+for (const devicesEnabled of [true, false]) test('response contract devices=' + devicesEnabled, async t => {
+  const { dir, track } = workspace(t)
+  const coordinatorDbPath = taskFixture(dir, track)
+  const environment = devicesEnabled ? 'staging' : 'production'
+  const app = buildApp({ loops: false, config: { devicesEnabled, environment, backupDir: dir,
+    coordinatorDbPath, dbPath: ':memory:', logLevel: 'silent' } })
+  const base = await app.listen({ host: '127.0.0.1', port: 0 }) + '/api/v1'
+  const ajv = new Ajv({ strict: false })
+  const pending = new Set<string>()
+  const headers: Record<string,string> = {}
+  let id = 'none'
+  async function call(path: string, method = 'get', payload?: Row, error?: number): Promise<Row> {
+    const key = method + ' ' + path
+    const responses = spec.paths[path][method].responses
+    const r = await fetch(base + path.replace('{id}', id), { method: method.toUpperCase(), headers: {
+      ...headers, ...(payload && { 'content-type': 'application/json' })
+    }, body: JSON.stringify(payload) })
+    const status = error ?? Number(Object.keys(responses).find(k => /^2\d\d$/.test(k)))
+    assert.equal(r.status, status, key + ' got ' + r.status)
+    const response = expand(responses[status] ?? responses[Math.floor(status / 100) + 'XX'])
+    let body: any
+    if (status === 204) {
+      assert.equal(await r.text(), '')
+      assert(!r.headers.has('content-type'))
+    } else {
+      const media = r.headers.get('content-type')!.split(';')[0]
+      if (media === 'text/event-stream') {
+        const reader = r.body!.getReader()
+        body = new TextDecoder().decode((await reader.read()).value)
+        await reader.cancel()
+      } else body = media === 'application/json' ? await r.json() : await r.text()
+      if (path === '/system/backups' && status === 201) track(dir + '/' + body.name)
+      const schema = response.content[media]?.schema
+      assert(schema, key + ' ' + media)
+      if (media === 'application/json') {
+        assert.equal(schema.type, 'object', key)
+        assert.equal(schema.additionalProperties, false, key)
+        assert(schema.required.length, key)
+      } else assert.equal(schema.type, 'string', key)
+      assert(ajv.validate(schema, body), key + ' ' + ajv.errorsText())
+      if (path === '/auth/login' && !error) {
+        headers.cookie = r.headers.get('set-cookie')!.split(';')[0]
+        headers['x-csrf-token'] = (body as Row).csrf_token
+      }
+      if (error) assert.equal((body as Row).error.request_id, r.headers.get('x-request-id'))
+      if (path === '/openapi.json' && !error) assert.deepEqual(body, spec)
+    }
+    if (!error) pending.delete(key)
+    if (!devicesEnabled && error === 404) {
+      assert.equal(body.error.code, 'MODULE_DISABLED')
+      pending.delete(key)
+    }
+    return body
+  }
+  try {
+    const pass = randomUUID()
+    app.sample({cpu_percent: 1, load1: 1, mem_used_mb: 1, mem_total_mb: 100,
+      swap_used_mb: 0, disk_used_gb: 1, disk_total_gb: 10})
+    app.store.addUser('admin', await password(pass), 'admin', iso(Date.now()))
+    for (const [path, ops] of Object.entries(spec.paths as Record<string, Row>)) {
+      for (const [method, op] of Object.entries(ops)) {
+        if (method === 'parameters') continue
+        pending.add(method + ' ' + path)
+        if (op.security?.length === 0) {
+          if (method === 'post') await call(path, method, {}, !devicesEnabled && path === '/device/enroll' ? 404 : 400)
+        } else await call(path, method, undefined, !devicesEnabled && op.security?.[0].device ? 404 : 401)
+      }
+    }
+    await call('/health/live')
+    await call('/health/ready')
+    assert.equal((await call('/auth/login', 'post', { username: 'admin', password: pass })).environment, environment)
+    assert.equal((await call('/auth/me')).environment, environment)
+    await call('/settings', 'patch', { version: (await call('/settings')).version })
+    id = (await call('/users', 'post', { username: 'test', password: pass, role: 'viewer' })).id
+    await call('/users/{id}', 'patch', { disabled: true })
+    if (devicesEnabled) {
+      const { code } = await call('/enrollment-codes', 'post', { label: 'test' })
+      const version = { app_version: '1', app_build: '1', os_version: '16' }
+      const device = await call('/device/enroll', 'post', { code, ...version, install_id: randomUUID(), name: 'test', model: 'phone' })
+      id = device.device_id
+      headers.authorization = 'Bearer ' + device.device_token
+      await call('/devices/{id}/approve', 'post')
+      await call('/device/heartbeat', 'post', version)
+      await call('/device/events/batch', 'post', { schema_version: 1, events: [{}, { event_id: randomUUID(), type: 'app.launched', occurred_at: iso(Date.now()) }] })
+      await call('/devices/{id}/heartbeats')
+      await call('/devices/{id}', 'patch', { note: 'note' })
+      for (const path of ['/devices/{id}', '/devices', '/devices/export.csv', '/enrollment-codes']) await call(path)
+      await call('/devices/{id}/revoke', 'post')
+    } else for (const key of pending) {
+      const [method, path] = key.split(' ')
+      if (/^\/(device|enrollment)/.test(path)) await call(path, method, undefined, 404)
+    }
+    id = randomUUID()
+    app.store.repo.openAlert(id, 'HOST_CPU', 'critical', null, null, 99, iso(Date.now()))
+    await call('/alerts/{id}/ack', 'post')
+    await call('/alerts/{id}/ack', 'post', undefined, 409)
+    const csrf = headers['x-csrf-token']
+    headers['x-csrf-token'] = 'wrong'
+    await call('/stream', 'get', undefined, 403)
+    headers['x-csrf-token'] = csrf
+    await call('/system/backups', 'post')
+    for (const path of ['/system/backups','/users','/alerts','/overview','/system/metrics','/activity','/activity/export.csv','/stream','/ai/tasks','/openapi.json']) await call(path)
+    await call('/auth/password', 'post', { current_password: pass, new_password: randomUUID() })
+    await call('/auth/logout', 'post')
+    assert.deepEqual([...pending], [])
+  } finally { await app.close() }
+})
+
+
+test('SIGTERM drains streams and an in-flight write', { timeout: 9000 }, async t => {
+  const { dir, track } = workspace(t)
+  const file = dir + '/shutdown.db'
+  const store = open(file)
+  track(file)
+  store.migrate()
+  const now = Date.now()
+  const user = store.addUser('admin', 'fake', 'admin', iso(now))
+  store.run('insert into sessions values(?,?,?,?)', hash('session'), user, now, now)
+  store.db.close()
+  const child = fork('src/main.ts', [], { execArgv: [], env: { DB_PATH: file, HOST: '127.0.0.1', PORT: '0', LOG_LEVEL: 'silent' } })
+  const exit = once(child, 'exit')
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 8000)
+  try {
+    const url = (await Promise.race([once(child, 'message'), exit]))[0] + '/api/v1'
+    const headers = { cookie: 'fj_session=session', 'x-csrf-token': hash('csrf:session') }
+    const streams = await Promise.all([1,2].map(() => fetch(url + '/stream', { headers })))
+    for (const stream of streams) assert.equal(stream.status, 200)
+    const req = request(url + '/settings', { method: 'PATCH', headers: { ...headers,
+      expect: '100-continue', 'content-type': 'application/json' } })
+    const response = once(req, 'response')
+    req.flushHeaders()
+    await once(req, 'continue')
+    req.write('{"version":1,')
+    const start = performance.now()
+    child.kill('SIGTERM')
+    for (const stream of streams) assert.match(await stream.text(), /^: connected/)
+    req.end('"cpu_alert_percent":77}')
+    const [res] = await response
+    res.resume()
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(await exit, [0, null])
+    assert(performance.now() - start < 5000)
+    const reopened = open(file)
+    try { assert.equal(reopened.repo.settings()!.cpu_alert_percent, 77) }
+    finally { reopened.db.close() }
+  } finally {
+    clearTimeout(timeout)
+    if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL')
+    await exit
+  }
 })
