@@ -603,34 +603,92 @@ export function PagesScreen() {
 
   return (
     <div className="space-y-4">
-      {/* Interaction Stats Dashboard */}
+      {/* KPI Bar */}
       {iStats ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.totalJobs')}</p>
-            <p className="text-lg font-bold tabular-nums">{iStats.stats.total_jobs}</p>
-          </div>
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.success')}</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--status-ok)]">{iStats.stats.success_count}</p>
-          </div>
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.failed')}</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--status-err)]">{iStats.stats.failed_count}</p>
-          </div>
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.pending')}</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--status-warn)]">{iStats.stats.pending_count}</p>
-          </div>
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.totalReward')}</p>
-            <p className="text-lg font-bold tabular-nums">{(iStats.stats.total_reward).toLocaleString()}đ</p>
-          </div>
-          <div className={`${PANEL_CLS} px-3 py-2.5 space-y-0.5`}>
-            <p className="text-xs text-[var(--fg-muted)]">{t('pages.stats.uniquePages')}</p>
-            <p className="text-lg font-bold tabular-nums">{iStats.stats.unique_pages}</p>
-          </div>
+        <div className="flex flex-wrap gap-4 text-sm">
+          <span className="tabular-nums"><b>{iStats.stats.total_jobs}</b> jobs</span>
+          <span className="tabular-nums text-[var(--status-ok)]"><b>{iStats.stats.success_count}</b> OK</span>
+          <span className="tabular-nums text-[var(--status-err)]"><b>{iStats.stats.failed_count}</b> fail</span>
+          <span className="tabular-nums text-[var(--status-warn)]"><b>{iStats.stats.pending_count}</b> pending</span>
+          <span className="tabular-nums font-bold text-[var(--accent)]">{iStats.stats.total_reward.toLocaleString()}đ</span>
+          <span className="tabular-nums text-[var(--fg-muted)]">{iStats.stats.unique_pages} pages</span>
         </div>
+      ) : null}
+
+      {/* Interaction Log — realtime console view */}
+      {iStats && iStats.recent.length > 0 ? (
+        <section className={PANEL_CLS}>
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+              Log tương tác
+            </h2>
+            <Button compact onClick={() => {
+              const ac = new AbortController();
+              apiClient.getInteractionStats(ac.signal).then(setIStats).catch(() => {});
+            }}>
+              <IconRefresh width={12} height={12} />
+            </Button>
+          </div>
+          <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[10px] uppercase tracking-wider text-[var(--fg-muted)]">
+                <tr>
+                  <th className="px-2 py-1.5 w-16">Điểm</th>
+                  <th className="px-2 py-1.5 w-14">Action</th>
+                  <th className="px-2 py-1.5">Page UID</th>
+                  <th className="px-2 py-1.5">Account</th>
+                  <th className="px-2 py-1.5 w-20">Status</th>
+                  <th className="px-2 py-1.5 w-20">Thời gian</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {iStats.recent.map((row) => {
+                  const isOk = row.status === 'SUCCESS';
+                  const isFail = row.status === 'FAILED';
+                  const isPending = !isOk && !isFail;
+                  const actionShort = row.action.replace('fb_', '').toUpperCase();
+                  const ts = row.completed_at || row.created_at || '';
+                  const timeStr = ts ? ts.slice(11, 19) : '';
+                  return (
+                    <tr
+                      key={row.id}
+                      className={`${
+                        isOk ? 'bg-[var(--status-ok-bg)]' :
+                        isFail ? 'bg-[var(--status-err-bg)]' :
+                        isPending ? 'bg-[var(--status-warn-bg)]' : ''
+                      } hover:brightness-95`}
+                    >
+                      <td className={`px-2 py-1 tabular-nums font-bold ${isOk ? 'text-[var(--status-ok)]' : 'text-[var(--fg-muted)]'}`}>
+                        {row.reward > 0 ? `+${row.reward}` : '0'}
+                      </td>
+                      <td className="px-2 py-1 font-semibold">
+                        {actionShort}
+                      </td>
+                      <td className="px-2 py-1 tabular-nums text-[var(--fg-primary)]">
+                        {row.page_uid || '—'}
+                      </td>
+                      <td className="px-2 py-1 tabular-nums text-[var(--fg-secondary)]">
+                        {row.account_uid || '—'}
+                      </td>
+                      <td className="px-2 py-1">
+                        <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          isOk ? 'bg-[var(--status-ok)] text-white' :
+                          isFail ? 'bg-[var(--status-err)] text-white' :
+                          'bg-[var(--status-warn)] text-white'
+                        }`}>
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1 tabular-nums text-[var(--fg-muted)]">
+                        {timeStr}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       ) : null}
 
       {/* Header */}

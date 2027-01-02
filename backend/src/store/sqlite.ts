@@ -296,9 +296,9 @@ export function open(path: string, slow: (name: string) => void = name => consol
       group by action order by total desc
     `),
     recentInteractions: (limit: Value) => namedAll('recentInteractions', `
-      select id, action, page_uid, account_uid, status, reward, result_code, completed_at, device_id
-      from jobs where (action like 'fb_%' or action='check_page') and status in ('SUCCESS','FAILED','SKIPPED')
-      order by completed_at desc limit ?
+      select id, action, page_uid, account_uid, status, reward, result_code, error_code, completed_at, created_at, device_id
+      from jobs where (action like 'fb_%' or action='check_page')
+      order by coalesce(completed_at, created_at) desc limit ?
     `, limit),
   }
   return { db, run, one, all, transaction, migrate, backup, onlineBackup, purge, addUser, repo }

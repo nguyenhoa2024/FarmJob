@@ -727,7 +727,9 @@ export interface RecentInteraction {
   status: string;
   reward: number;
   result_code: string | null;
+  error_code: string | null;
   completed_at: string | null;
+  created_at: string;
   device_id: string | null;
 }
 

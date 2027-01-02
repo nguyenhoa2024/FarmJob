@@ -105,7 +105,7 @@ export function metadata(c: Context) {
         action: r.action, total: Number(r.total) || 0,
         success: Number(r.success) || 0, reward: Number(r.reward) || 0,
       }))
-      const recent = r.recentInteractions(20).map((r: Row) => ({
+      const recent = r.recentInteractions(50).map((r: Row) => ({
         ...r, reward: Number(r.reward) || 0,
       }))
       return { stats, by_action: byAction, recent }

@@ -1783,71 +1783,81 @@ export function DevicesScreen() {
         </form>
       </Dialog>
 
-      {/* Scan LAN Dialog */}
+      {/* Scan LAN Dialog — XXTouch style */}
       <Dialog
         open={scanOpen}
         title={t('devices.scanLanTitle')}
         closeLabel={t('common.close')}
         busy={scanning}
         onClose={() => setScanOpen(false)}
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-2xl"
       >
         {scanning ? (
-          <div className="flex flex-col items-center gap-3 py-6">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--accent)]" />
-            <p className="text-sm text-[var(--fg-secondary)]">{t('devices.scanLanDesc')}</p>
+          <div className="space-y-3 py-6">
+            <div className="flex items-center justify-center gap-3">
+              <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--accent)]" />
+              <p className="text-sm font-medium text-[var(--fg-secondary)]">{t('devices.scanLanDesc')}</p>
+            </div>
+            <div className="mx-auto h-1.5 w-64 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div className="h-full animate-pulse rounded-full bg-[var(--accent)]" style={{width:'60%'}} />
+            </div>
           </div>
         ) : scanResults.length === 0 ? (
-          <p className="py-4 text-center text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
+          <p className="py-6 text-center text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
         ) : (
           <>
             <p className="mb-3 text-sm text-[var(--fg-secondary)]">
               {t('devices.scanLanFound').replace('{count}', String(scanResults.length))}
             </p>
-            <div className="max-h-80 overflow-y-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-xs text-[var(--fg-secondary)]">
-                    <th className="pb-2 font-medium">{t('devices.col.name')}</th>
-                    <th className="pb-2 font-medium">IP</th>
-                    <th className="pb-2 font-medium">Model</th>
-                    <th className="pb-2 text-right font-medium" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {scanResults.map((item) => (
-                    <tr key={item.ip} className="border-b border-[var(--border)]">
-                      <td className="py-2 pr-2">
-                        <div className="font-medium">{item.name}</div>
-                        {item.os_version && (
-                          <div className="text-xs text-[var(--fg-secondary)]">iOS {item.os_version}</div>
-                        )}
-                      </td>
-                      <td className="py-2 pr-2 font-mono text-xs">
-                        {item.ip}
-                        {item.battery >= 0 && (
-                          <div className="text-[var(--fg-secondary)]">{item.battery}%</div>
-                        )}
-                      </td>
-                      <td className="py-2 pr-2 text-xs text-[var(--fg-secondary)]">{item.model || item.service}</td>
-                      <td className="py-2 text-right">
-                        {item.already_added ? (
-                          <span className="text-xs text-[var(--fg-secondary)]">{t('devices.scanLanAlready')}</span>
-                        ) : (
-                          <Button
-                            compact
-                            variant="primary"
-                            disabled={scanAddingIp === item.ip}
-                            onClick={() => void handleScanAdd(item)}
-                          >
-                            {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="max-h-[400px] space-y-2 overflow-y-auto">
+              {scanResults.map((item) => {
+                const batColor = item.battery > 50 ? 'text-[var(--status-ok)]' : item.battery > 20 ? 'text-[var(--status-warn)]' : 'text-[var(--status-err)]';
+                return (
+                  <div
+                    key={item.ip}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 ${
+                      item.already_added
+                        ? 'border-[var(--status-ok-border)] bg-[var(--status-ok-bg)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                    }`}
+                  >
+                    {/* Device icon */}
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-lg">
+                      📱
+                    </div>
+                    {/* Info */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm text-[var(--fg-primary)] truncate">{item.name}</span>
+                        <Badge tone="neutral">{item.model || item.service}</Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-xs text-[var(--fg-muted)]">
+                        <span className="font-mono">{item.ip}:{item.port}</span>
+                        {item.os_version ? <span>iOS {item.os_version}</span> : null}
+                        {item.engine_version ? <span>Engine {item.engine_version}</span> : null}
+                        {item.battery >= 0 ? (
+                          <span className={batColor}>🔋 {item.battery}%</span>
+                        ) : null}
+                      </div>
+                    </div>
+                    {/* Action */}
+                    <div className="shrink-0">
+                      {item.already_added ? (
+                        <Badge tone="success">✓ Đã thêm</Badge>
+                      ) : (
+                        <Button
+                          compact
+                          variant="primary"
+                          disabled={scanAddingIp === item.ip}
+                          onClick={() => void handleScanAdd(item)}
+                        >
+                          {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </>
         )}
