@@ -1,6 +1,8 @@
 # Báo cáo kiểm thử
 
-Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm. Tất cả chạy trên commit `d4feb36`. Sau đó chỉ tài liệu và `tests/flows.ts` thay đổi, và `flows.ts` đã được chạy lại.
+Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm.
+
+Commit gốc (hạ tầng và thiết bị): `d4feb36`. V4.0-V4.2 (tài khoản, Page, nhóm, import, tích hợp, tài liệu API, flow tests): `61d120b`. Tất cả các bộ test đã chạy lại trên commit cuối.
 
 | Loại | Kiểm tra | Kết quả |
 |---|---|---|
@@ -8,16 +10,26 @@ Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Play
 | SERVER | Công cụ release: `bash tools/ubuntu/test-farmjobctl.sh` | 20/20 |
 | SERVER | Diễn tập triển khai: `bash tools/ubuntu/test-stage.sh`. Build, kích hoạt, crash, nâng cấp, rollback, backup, phục hồi | 12/12, RAM cao nhất 86 MB |
 | SERVER | HTTPS qua nginx thật: `NGINX=<đường dẫn> bash tools/ubuntu/test-proxy.sh` | 7/7 |
-| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài của server từ 23,7 xuống 22,5 MiB, tab từ 3,5 lên 3,8 MiB |
-| API | Backend trên SQLite thật: `npm test` trong `backend/` | 35/35 |
-| UI | Unit: `npm test` trong `frontend/` | 36/36 |
+| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài từ 23,7 xuống 22,5 MiB |
+| API | Backend trên SQLite thật: `npm test` trong `backend/` | **46/46** |
+| UI | Unit vitest: `npx vitest run` trong `frontend/` | **44/44** (8 files) |
 | UI | Playwright với máy chủ giả: `npm run e2e` trong `frontend/` | 7/7 |
-| UI | Luồng nghiệp vụ trên backend thật: `node tests/flows.ts` | 21/21 |
+| UI | Luồng nghiệp vụ trên backend thật: `node tests/flows.ts` | **26/26** |
 | UI | Bố cục: 6 kích thước, VI/EN, sáng/tối, module thiết bị tắt và bật: `node tests/crawl.ts --only layout` | 504 lượt trang, 0 lỗi |
 | UI | Bấm nút: 3 vai trò, máy tính và điện thoại: `node tests/crawl.ts --only buttons` | 854 lượt bấm, 0 lỗi |
 | Bảo mật | `npm audit` trong `backend/` và `frontend/` | 0 cảnh báo |
 | SIMULATED CLIENT | Tải 15, 50, 100 client: `node tests/load.ts --devices N --steady 900 --outage 300` | Đạt cả ba mức |
 | REAL DEVICE | iPhone thật | NOT_RUN, không thuộc điều kiện hoàn thành |
+
+### Flows V4.0-V4.2 (trong 26/26)
+
+| Flow | Phạm vi |
+|---|---|
+| accounts: create, search, edit, detail, export | CRUD tài khoản, tìm kiếm `?q=`, chi tiết, sửa ghi chú, export CSV |
+| pages: create, search, detail | CRUD Page, tìm kiếm, chi tiết |
+| accounts: import wizard has format tabs | Import dialog hiện tab csv/txt/json |
+| integrations: unconfigured state shows missing vars, connect disabled | Tích hợp khi thiếu credential: hiện cảnh báo, không cho kết nối |
+| sync status and history pages load correctly | API `/sync/status` trả object, `/stats`, `/permissions` trả `{items:[...]}` |
 
 Chức năng, backend, giao diện và công cụ vận hành đều được Codex hoặc Claude review. Người viết không tự nghiệm thu phần của mình.
 
