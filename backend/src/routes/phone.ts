@@ -153,16 +153,20 @@ export function phone(ctx: Context) {
         const status = ['LIVE', 'DIE', 'UNKNOWN'].includes(String(pg.status)) ? String(pg.status) : 'UNKNOWN'
         const observedAt = pg.observed_at ? String(pg.observed_at) : now
         const source = pg.source ? String(pg.source) : 'farmkit'
+        const pageNote = pg.note != null ? String(pg.note) : ''
+        const pageNote2 = pg.note2 != null ? String(pg.note2) : ''
+        const pageNote3 = pg.note3 != null ? String(pg.note3) : ''
 
         let existing = repo.one('select * from pages where uid=?', pageUid) as Row | undefined
         let action: string
 
         if (existing) {
           repo.run(
-            'update pages set name=?,avatar=?,check_status=?,source=?,synced_at=?,updated_at=?,search_text=? where id=?',
+            'update pages set name=?,avatar=?,check_status=?,source=?,note=?,note2=?,note3=?,synced_at=?,updated_at=?,search_text=? where id=?',
             pageName || existing.name, avatarUrl ?? existing.avatar, status,
-            source, now, now,
-            (pageUid + ' ' + (pageName || existing.name) + ' ' + (existing.note ?? '')).toLowerCase(),
+            source, pageNote || existing.note, pageNote2 || existing.note2, pageNote3 || existing.note3,
+            now, now,
+            (pageUid + ' ' + (pageName || existing.name) + ' ' + (pageNote || (existing.note ?? '')) + ' ' + (pageNote2 || (existing.note2 ?? '')) + ' ' + (pageNote3 || (existing.note3 ?? ''))).toLowerCase(),
             existing.id
           )
           if (existingPageUids.has(pageUid)) {
@@ -179,9 +183,9 @@ export function phone(ctx: Context) {
         } else {
           const pageId = randomUUID()
           repo.run(
-            'insert into pages(id,uid,name,account_id,avatar,status,note,check_status,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            pageId, pageUid, pageName, account!.id, avatarUrl, 'PENDING', '', status, source, now, now, now,
-            (pageUid + ' ' + pageName).toLowerCase()
+            'insert into pages(id,uid,name,account_id,avatar,status,note,note2,note3,check_status,source,synced_at,created_at,updated_at,search_text) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            pageId, pageUid, pageName, account!.id, avatarUrl, 'PENDING', pageNote, pageNote2, pageNote3, status, source, now, now, now,
+            (pageUid + ' ' + pageName + ' ' + pageNote + ' ' + pageNote2 + ' ' + pageNote3).toLowerCase()
           )
           repo.run('insert into account_pages(page_id,account_id,created_at) values(?,?,?)', pageId, account!.id, now)
           existing = { id: pageId }

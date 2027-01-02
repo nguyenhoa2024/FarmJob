@@ -388,6 +388,8 @@ export interface ManagedPage {
   check_status: CheckStatus;
   permission_status: string;
   note: string;
+  note2: string;
+  note3: string;
   source: Source;
   synced_at: string | null;
   last_checked_at: string | null;
@@ -401,6 +403,8 @@ export interface ManagedPageCreate {
   account_id?: string | null;
   status?: AccessStatus;
   note?: string;
+  note2?: string;
+  note3?: string;
 }
 
 export interface ManagedPagePatch {
@@ -408,6 +412,8 @@ export interface ManagedPagePatch {
   account_id?: string | null;
   status?: AccessStatus;
   note?: string;
+  note2?: string;
+  note3?: string;
 }
 
 export interface ManagedPageBulkRequest {

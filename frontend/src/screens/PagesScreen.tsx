@@ -173,6 +173,8 @@ export function PagesScreen() {
   const [formAccount, setFormAccount] = useState<AccountOption | null>(null);
   const [formStatus, setFormStatus] = useState<AccessStatus>('PENDING');
   const [formNote, setFormNote] = useState('');
+  const [formNote2, setFormNote2] = useState('');
+  const [formNote3, setFormNote3] = useState('');
   const [formErr, setFormErr] = useState<unknown>(null);
   const [formSaving, setFormSaving] = useState(false);
 
@@ -328,6 +330,8 @@ export function PagesScreen() {
     setFormAccount(null);
     setFormStatus('PENDING');
     setFormNote('');
+    setFormNote2('');
+    setFormNote3('');
     setFormErr(null);
   };
 
@@ -346,6 +350,8 @@ export function PagesScreen() {
     );
     setFormStatus(pg.status);
     setFormNote(pg.note);
+    setFormNote2(pg.note2 ?? '');
+    setFormNote3(pg.note3 ?? '');
     setFormErr(null);
   };
 
@@ -362,6 +368,8 @@ export function PagesScreen() {
           account_id: formAccount?.id ?? null,
           status: formStatus,
           note: formNote,
+          note2: formNote2,
+          note3: formNote3,
         });
         pushToast({ kind: 'success', message: t('pages.createdToast') });
       } else {
@@ -370,6 +378,8 @@ export function PagesScreen() {
           account_id: formAccount?.id ?? null,
           status: formStatus,
           note: formNote,
+          note2: formNote2,
+          note3: formNote3,
         });
         pushToast({ kind: 'success', message: t('pages.updatedToast') });
       }
@@ -987,8 +997,10 @@ export function PagesScreen() {
                     )}
                   </div>
 
-                  {pg.note ? (
-                    <p className="text-xs text-[var(--fg-muted)] break-words">{pg.note}</p>
+                  {(pg.note || pg.note2 || pg.note3) ? (
+                    <p className="text-xs text-[var(--fg-muted)] break-words">
+                      {[pg.note, pg.note2, pg.note3].filter(Boolean).join(' | ')}
+                    </p>
                   ) : null}
 
                   <div className="flex items-center justify-between gap-2 text-xs text-[var(--fg-muted)] tabular-nums">
@@ -1064,7 +1076,13 @@ export function PagesScreen() {
                     {t('pages.col.updatedAt')}
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                    {t('pages.col.note')}
+                    {t('pages.col.note')} 1
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('pages.col.note')} 2
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    {t('pages.col.note')} 3
                   </th>
                   {allowEdit || allowDelete ? (
                     <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
@@ -1175,6 +1193,18 @@ export function PagesScreen() {
                         title={pg.note || undefined}
                       >
                         {pg.note || t('common.none')}
+                      </td>
+                      <td
+                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
+                        title={pg.note2 || undefined}
+                      >
+                        {pg.note2 || t('common.none')}
+                      </td>
+                      <td
+                        className="px-3 py-2.5 max-w-44 truncate text-xs text-[var(--fg-muted)]"
+                        title={pg.note3 || undefined}
+                      >
+                        {pg.note3 || t('common.none')}
                       </td>
                       {allowEdit || allowDelete ? (
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
@@ -1329,13 +1359,44 @@ export function PagesScreen() {
             >
               {t('pages.field.note')}
             </label>
-            <textarea
+            <input
               id="page-form-note"
-              rows={3}
               maxLength={500}
               value={formNote}
               onChange={(e) => setFormNote(e.target.value)}
-              className={`${INPUT_CLS} py-2`}
+              className={`${INPUT_CLS}`}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="page-form-note2"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('pages.field.note')} 2
+            </label>
+            <input
+              id="page-form-note2"
+              maxLength={500}
+              value={formNote2}
+              onChange={(e) => setFormNote2(e.target.value)}
+              className={`${INPUT_CLS}`}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="page-form-note3"
+              className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]"
+            >
+              {t('pages.field.note')} 3
+            </label>
+            <input
+              id="page-form-note3"
+              maxLength={500}
+              value={formNote3}
+              onChange={(e) => setFormNote3(e.target.value)}
+              className={`${INPUT_CLS}`}
             />
           </div>
 

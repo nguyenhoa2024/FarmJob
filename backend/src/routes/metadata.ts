@@ -17,14 +17,15 @@ export function save(repo: Repo, table: string, old: Row | undefined, input: Row
   const row: Row = { name: input.uid, status: 'PENDING', note: '', [link]: null, ...old, ...input }
   const changed = recordChange(repo, table, id, old, row, at, actor, source, run)
   if (!changed && old && source === 'manual') return id
-  const args = [(row.uid + ' ' + row.name + ' ' + row.note).toLowerCase(), row.name, row.status, row.note, row[link], source === 'manual' ? old?.source ?? source : source, source === 'manual' ? old?.synced_at ?? null : at, at]
+  const searchNote = accounts ? (row.note ?? '') : ((row.note ?? '') + ' ' + (row.note2 ?? '') + ' ' + (row.note3 ?? ''))
+  const args = [(row.uid + ' ' + row.name + ' ' + searchNote).toLowerCase(), row.name, row.status, row.note, row[link], source === 'manual' ? old?.source ?? source : source, source === 'manual' ? old?.synced_at ?? null : at, at]
   if (old) {
-    const extra = accounts ? ',device_id=?' : ',avatar=?,check_status=?,permission_status=?,last_checked_at=?'
-    const extraArgs = accounts ? [row.device_id ?? old.device_id ?? null] : [row.avatar ?? old.avatar ?? null, row.check_status ?? old.check_status ?? 'UNKNOWN', row.permission_status ?? old.permission_status ?? 'UNKNOWN', row.last_checked_at ?? old.last_checked_at ?? null]
+    const extra = accounts ? ',device_id=?' : ',avatar=?,check_status=?,permission_status=?,last_checked_at=?,note2=?,note3=?'
+    const extraArgs = accounts ? [row.device_id ?? old.device_id ?? null] : [row.avatar ?? old.avatar ?? null, row.check_status ?? old.check_status ?? 'UNKNOWN', row.permission_status ?? old.permission_status ?? 'UNKNOWN', row.last_checked_at ?? old.last_checked_at ?? null, row.note2 ?? old.note2 ?? '', row.note3 ?? old.note3 ?? '']
     repo.run('update ' + table + ' set search_text=?,name=?,status=?,note=?,' + link + '=?,source=?,synced_at=?,updated_at=?' + extra + ' where id=?', ...args, ...extraArgs, id)
   } else {
-    const extra = accounts ? ',device_id' : ',avatar,check_status,permission_status,last_checked_at'
-    const extraArgs = accounts ? [row.device_id ?? null] : [row.avatar ?? null, row.check_status ?? 'UNKNOWN', row.permission_status ?? 'UNKNOWN', null]
+    const extra = accounts ? ',device_id' : ',avatar,check_status,permission_status,last_checked_at,note2,note3'
+    const extraArgs = accounts ? [row.device_id ?? null] : [row.avatar ?? null, row.check_status ?? 'UNKNOWN', row.permission_status ?? 'UNKNOWN', null, row.note2 ?? '', row.note3 ?? '']
     repo.run('insert into ' + table + '(search_text,name,status,note,' + link + ',source,synced_at,updated_at' + extra + ',id,uid,created_at) values(?,?,?,?,?,?,?,?' + ',?'.repeat(extraArgs.length) + ',?,?,?)', ...args, ...extraArgs, id, row.uid, at)
   }
   if (!accounts && row.account_id) {
@@ -185,7 +186,7 @@ export function metadata(c: Context) {
   if (path === '/accounts/{id}/pages' && method === 'get') {
     required(r.one('select id from accounts where id=?', id))
     return { items: r.all(
-      'select p.id,p.uid,p.name,p.avatar,p.check_status,p.permission_status,p.status,p.note,p.last_checked_at,p.synced_at,p.created_at,p.updated_at,' +
+      'select p.id,p.uid,p.name,p.avatar,p.check_status,p.permission_status,p.status,p.note,p.note2,p.note3,p.last_checked_at,p.synced_at,p.created_at,p.updated_at,' +
       '(select uid from accounts where id=p.account_id) account_uid ' +
       'from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=? order by p.name', id
     ) }
@@ -198,7 +199,7 @@ export function metadata(c: Context) {
       "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='LIVE') live_count," +
       "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='DIE') die_count," +
       "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status NOT IN ('LIVE','DIE')) unknown_count"
-    : 'a.id,a.uid,a.name,a.note,a.status,a.account_id,a.avatar,a.check_status,a.permission_status,a.last_checked_at,a.created_at,a.updated_at,a.source,a.synced_at,' +
+    : 'a.id,a.uid,a.name,a.note,a.note2,a.note3,a.status,a.account_id,a.avatar,a.check_status,a.permission_status,a.last_checked_at,a.created_at,a.updated_at,a.source,a.synced_at,' +
       '(select uid from accounts where id=a.account_id) account_uid,(select name from accounts where id=a.account_id) account_name'
   const get = (key: string) => required(r.one('select ' + fields + ' from ' + table + ' a where id=?', key))
   if (method === 'get') {
@@ -221,7 +222,7 @@ export function metadata(c: Context) {
     const out = list(r, q, fields, table + ' a where ' + where.join(' and '), args, (q.sort ?? 'updated_at') + (q.order === 'asc' ? ' asc,a.rowid asc' : ' desc,a.rowid desc'), exporting)
     if (!exporting) return out
     audit(table + '.exported'); res.type('text/csv')
-    return csv(out.items.map(x => ({ ...x, group: x.group_name })), accounts ? ['uid', 'name', 'status', 'note', 'group'] : ['uid', 'name', 'status', 'check_status', 'permission_status', 'note', 'account_uid'])
+    return csv(out.items.map(x => ({ ...x, group: x.group_name })), accounts ? ['uid', 'name', 'status', 'note', 'group'] : ['uid', 'name', 'status', 'check_status', 'permission_status', 'note', 'note2', 'note3', 'account_uid'])
   }
   const bulk = path.endsWith('/bulk'), del = method === 'delete' || b?.action === 'delete'
   if (del && actor.role !== 'admin') fail(403, 'FORBIDDEN')
