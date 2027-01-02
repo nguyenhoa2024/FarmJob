@@ -4,8 +4,8 @@ Chỉ ghi những điểm còn ảnh hưởng. Lỗi đã sửa nằm trong lị
 
 | Mức | Vấn đề | Ảnh hưởng | Xử lý |
 |---|---|---|---|
-| P3 | `glob` được ghim lên 15.0.21 bằng `overrides`, trong khi `@fastify/static` 11.0.0 khai báo `^14.0.0` | Không còn cảnh báo bảo mật. Mã dùng `glob` chỉ chạy khi `serve: true`, FarmJob đặt `serve: false` | Bỏ `overrides` khi `@fastify/static` tự nâng lên bản đã vá |
-| P3 | Các tab chỉ dùng chung một luồng realtime khi truy cập bằng HTTPS hoặc `localhost`, vì trình duyệt yêu cầu vậy để cấp Web Locks | Qua HTTP bằng IP nội bộ, mỗi tab mở luồng riêng, từ tab thứ năm dữ liệu tự làm mới sau mỗi 12 giây | Dùng HTTPS như hướng dẫn triển khai |
+| P3 | `glob` được nâng lên `^15.0.21` bằng `overrides` (hiện là 15.0.21), trong khi `@fastify/static` 11.0.0 khai báo `^14.0.0` | Không còn cảnh báo bảo mật. Mã dùng `glob` chỉ chạy khi `serve: true`, FarmJob đặt `serve: false` | Bỏ `overrides` khi `@fastify/static` tự nâng lên bản đã vá |
+| P3 | Các tab chỉ dùng chung một luồng realtime khi truy cập bằng HTTPS, `localhost` hoặc `127.0.0.1`, và trình duyệt có Web Locks cùng BroadcastChannel | Qua HTTP bằng IP nội bộ, mỗi tab mở luồng riêng, từ tab thứ năm dữ liệu tự làm mới sau mỗi 12 giây | Dùng HTTPS như hướng dẫn triển khai |
 
 ## Môi trường máy Ubuntu
 

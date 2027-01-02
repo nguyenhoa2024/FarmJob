@@ -183,7 +183,10 @@ const flows: Flow[] = [
     const acks = button(v.page.locator("main"), /^Acknowledge$/); assert.equal(await acks.count(), 0);
     await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, memory_alert_percent: 10 });
     await until("viewer sees the new threshold", async () => (await w.page.locator("#cfg-mem-alert").inputValue()) === "10");
-    await acks.waitFor({ timeout: 15_000 }); await acks.click(); await until("acknowledged alert leaves the OPEN list", async () => (await acks.count()) === 0);
+    await acks.waitFor({ timeout: 15_000 });
+    const count = (p: typeof v.page) => p.getByTestId("nav-alerts-count").first().innerText(); for (const p of [v.page, w.page]) { await until("number in the menu", async () => (await count(p)) === "1"); await p.getByTestId("alert-toast").waitFor({ timeout: 2000 }); }
+    await v.page.getByTestId("toast-action-link").click(); await v.page.locator('[data-highlighted="true"]').waitFor(); await acks.click(); for (const p of [v.page, w.page]) await until("no number once it is acknowledged", async () => (await p.getByTestId("nav-alerts-count").count()) === 0);
+    await until("acknowledged alert leaves the OPEN list", async () => (await acks.count()) === 0);
     assert.equal((await s.admin("GET", "/alerts?state=ACKED")).total, 1);
     // results of the previous filter cannot be used while the next ones load, not even with the keyboard
     await s.admin("PATCH", "/settings", { version: (await s.admin("GET", "/settings")).version, disk_alert_percent: 10 }); await v.go("/alerts?state=OPEN"); await acks.waitFor({ timeout: 15_000 });

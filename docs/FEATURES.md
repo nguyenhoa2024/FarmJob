@@ -15,7 +15,7 @@ Trạng thái dùng: DONE, PARTIAL, UI_ONLY, MOCK_ONLY, MISSING, BLOCKED, OUT_OF
 | 7 | Thiết bị, mã ghép nối (module tùy chọn) | `routes/devices.ts` | Thiết bị, Mã ghép nối | `/devices*`, `/enrollment-codes`, `/device/*` | flows "device…", tải 15, 50, 100 client giả lập | DONE |
 | 8 | Realtime, nhiều tab, nối lại | `app.ts` stream | mọi trang | `/stream` | flows "eight tabs…", "suspended tab…", "server restart…" | DONE |
 | 9 | Giám sát CPU, RAM, đĩa | `metrics.ts` | Giám sát máy chủ | `/system/metrics` | flows "pages show…" | DONE |
-| 10 | Cảnh báo và thông báo trong ứng dụng | `engine.ts` alert | Cảnh báo, số trên menu, thông báo nổi | `/alerts*` | flows "live: alerts…", unit thông báo | DONE |
+| 10 | Cảnh báo và thông báo trong ứng dụng | `engine.ts` alert | Cảnh báo, số trên menu, thông báo nổi | `/alerts*` | flows "live: alerts…" gồm số trên menu và thông báo nổi với backend thật, Playwright, unit | DONE |
 | 11 | Nhật ký hoạt động, xuất CSV | `store/` audit | Nhật ký hoạt động | `/activity*` | "audit field names without free text", flows | DONE |
 | 12 | Cấu hình máy chủ, chống ghi đè | `routes/dashboard.ts` | Cấu hình | `/settings` | flows "settings: save, conflict…" | DONE |
 | 13 | Backup, phục hồi | `store/backup.ts`, `farmjobctl` | Sao lưu. Phục hồi bằng dòng lệnh | `/system/backups` | "online backup…", diễn tập staging | DONE |

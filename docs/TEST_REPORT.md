@@ -1,6 +1,6 @@
 # Báo cáo kiểm thử
 
-Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm. Tất cả chạy trên commit `d4feb36`.
+Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Playwright. Dữ liệu đều là dữ liệu giả, database tạm. Tất cả chạy trên commit `d4feb36`. Sau đó chỉ tài liệu và `tests/flows.ts` thay đổi, và `flows.ts` đã được chạy lại.
 
 | Loại | Kiểm tra | Kết quả |
 |---|---|---|
@@ -8,7 +8,7 @@ Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Play
 | SERVER | Công cụ release: `bash tools/ubuntu/test-farmjobctl.sh` | 20/20 |
 | SERVER | Diễn tập triển khai: `bash tools/ubuntu/test-stage.sh`. Build, kích hoạt, crash, nâng cấp, rollback, backup, phục hồi | 12/12, RAM cao nhất 86 MB |
 | SERVER | HTTPS qua nginx thật: `NGINX=<đường dẫn> bash tools/ubuntu/test-proxy.sh` | 7/7 |
-| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap server từ 23,7 xuống 22,5 MB, tab từ 3,5 lên 3,8 MB |
+| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài của server từ 23,7 xuống 22,5 MiB, tab từ 3,5 lên 3,8 MB |
 | API | Backend trên SQLite thật: `npm test` trong `backend/` | 35/35 |
 | UI | Unit: `npm test` trong `frontend/` | 36/36 |
 | UI | Playwright với máy chủ giả: `npm run e2e` trong `frontend/` | 7/7 |
@@ -35,12 +35,12 @@ Mỗi mức gồm 15 phút ổn định, ngắt mạng 5 phút, rồi nối lạ
 | Phản hồi lỗi HTTP | 0 | 0 | 0 | 5xx dưới 1% |
 | Xử lý hết phần tồn (giây) | 0,34 | 0,55 | 1,03 | 120 |
 | CPU, % của một nhân | 1,6 | 4,7 | 8,4 | |
-| RAM cao nhất (MB) | 148 | 161 | 170 | |
-| Database sau khi chạy (MB) | 2,4 | 7,5 | 14,8 | |
+| RAM cao nhất (MiB) | 148 | 161 | 170 | |
+| Database sau khi chạy (MiB) | 2,4 | 7,5 | 14,8 | |
 
-Bộ thử cố ý gửi lại 100, 287 và 439 sự kiện. Mỗi sự kiện vẫn chỉ được đếm một lần.
+Bộ thử cố ý bỏ 41, 169 và 384 câu trả lời ACK để buộc gửi lại. Server báo trùng 100, 287 và 439 lần. Mỗi sự kiện vẫn chỉ được đếm một lần.
 
-Thời gian tới SSE được đo bằng client Node, không gồm phần trình duyệt vẽ lại. Phần đó đo riêng trong `tests/flows.ts`: từ lúc gửi heartbeat tới lúc số pin mới hiện trên trang chi tiết thiết bị trong Chromium. Bốn lần chạy, mỗi lần 20 mẫu với một thiết bị, p95 từ 184 đến 216 ms. Chưa đo phần này khi có 100 client.
+Thời gian tới SSE được đo bằng client Node, không gồm phần trình duyệt vẽ lại. Phần đó đo riêng trong `tests/flows.ts`: từ lúc gửi heartbeat tới lúc số pin mới hiện trên trang chi tiết thiết bị trong Chromium. Lần chạy cuối có 20 mẫu với một thiết bị: p50 166 ms, p95 170 ms. Chưa đo phần này khi có 100 client.
 
 Giới hạn của phép đo:
 
