@@ -56,7 +56,34 @@ systemctl --user enable --now farmjob.service farmjob-backup.timer
 loginctl show-user "$USER" -p Linger        # cần Linger=yes để chạy sau khi đăng xuất hoặc reboot
 ```
 
-Muốn truy cập từ ngoài, đặt reverse proxy HTTPS trỏ tới `127.0.0.1:8870`. Với `/api/v1/stream` cần tắt buffer và đặt thời gian chờ đọc trên 60 giây. Không mở thẳng cổng 8870 ra Internet.
+### HTTPS qua reverse proxy
+
+Không mở thẳng cổng 8870 ra Internet. Reverse proxy nhận HTTPS rồi chuyển tới `127.0.0.1:8870`.
+
+1. Trỏ tên miền tới máy này và cấp chứng chỉ, ví dụ bằng `certbot`. Caddy tự cấp chứng chỉ.
+2. Chép cấu hình mẫu [nginx](../tools/ubuntu/proxy/nginx.conf.example) hoặc [Caddy](../tools/ubuntu/proxy/Caddyfile.example), sửa tên miền và đường dẫn chứng chỉ.
+3. Trong `backend.env` đặt `COOKIE_SECURE=true` và `TRUST_PROXY=127.0.0.1`, rồi khởi động lại FarmJob.
+4. Kiểm tra: đăng nhập được, góc trên hiện "Trực tuyến" và giữ nguyên sau hơn một phút.
+
+Với proxy khác, kể cả OpenLiteSpeed đang giữ cổng 80 và 443 trên máy này, cần đủ bốn điều kiện:
+
+| Yêu cầu | Lý do |
+|---|---|
+| Ghi đè `X-Forwarded-For` bằng IP thật của khách | Nếu chuyển tiếp giá trị khách gửi lên, họ né được giới hạn đăng nhập |
+| Giữ nguyên `Host`, `Cookie` và `X-CSRF-Token` | Phiên đăng nhập và bảo vệ CSRF |
+| Không buffer, không nén `/api/v1/stream` | Cập nhật tức thời |
+| Thời gian chờ đọc trên 60 giây | Server gửi tín hiệu mỗi 15 giây |
+
+Mẫu nginx được thử bằng nginx thật: `NGINX=<đường dẫn nginx> bash tools/ubuntu/test-proxy.sh`. Mẫu Caddy và OpenLiteSpeed chưa được thử.
+
+### Bản staging
+
+```bash
+tools/ubuntu/staging.sh start     # http://127.0.0.1:8871, dữ liệu giả, tách khỏi database thật
+tools/ubuntu/staging.sh stop
+```
+
+Lệnh `start` in ra nơi lưu mật khẩu. Để mở từ máy khác: `ssh -L 8871:127.0.0.1:8871 <user>@<máy chủ>` rồi vào `http://localhost:8871`.
 
 ## 3. Cập nhật và rollback
 
@@ -68,7 +95,7 @@ tools/ubuntu/farmjobctl status
 
 Nếu build hỏng, bản đang chạy không đổi. Công cụ chỉ xóa thư mục build của chính nó khi mọi tệp bên trong được xác minh là do lần build đó tạo ra. Nếu có tệp lạ, nó giữ nguyên cả thư mục và in `CLEANUP_BLOCKED` kèm tên tệp.
 
-`activate` tự backup trước khi chuyển bản. Nếu bản mới lỗi:
+`activate` tự backup trước khi chuyển bản. Nếu chưa có database vì bản cũ chưa từng chạy, thêm `--no-database`. Nếu bản mới lỗi:
 
 ```bash
 tools/ubuntu/farmjobctl rollback
@@ -86,7 +113,8 @@ Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
 ## 4. Backup và restore
 
 - Backup: nút trong trang Sao lưu cơ sở dữ liệu (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày trong khoảng 03:20 đến 03:30. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
-- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Hãy chép định kỳ sang máy khác. Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
+- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Đặt `OFFSITE_DEST` trong `backend.env` để timer tự chép sang ổ hoặc máy khác, ví dụ `/mnt/usb/farmjob` hoặc `user@may-khac:/backup/farmjob`. Với máy khác cần SSH key không hỏi mật khẩu. Chạy thử: `tools/ubuntu/farmjobctl copy-backups`. Lệnh so từng tệp sau khi chép, không ghi đè và không xóa gì ở nơi nhận.
+- Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
 - File backup chứa hash mật khẩu và nhật ký. Giữ quyền 0600.
 
 ```bash

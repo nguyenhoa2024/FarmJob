@@ -87,7 +87,7 @@ echo "DB_PATH=$home/data/typo.db" >"$home/config/backend.env"; if (unset DB_PATH
 rm "$home/config/backend.env"; export BACKUP_DIR=$home/backups; mkdir "$home/off"; count=$(ls "$BACKUP_DIR"/farmjob-*.db | wc -l); echo other >"$home/off/keep.txt"; echo note >"$BACKUP_DIR/note.txt"
 "$ctl" copy-backups "$home/off" >/dev/null 2>&1 || bad "local copy"; [[ $(ls "$home/off"/farmjob-*.db | wc -l) == "$count" && ! -e $home/off/note.txt && -e $home/off/keep.txt ]] || bad "copied files"
 f=$(ls "$home/off"/farmjob-*.db | head -n 1); [[ $(stat -c %a "$f") == 600 ]] || bad "copy is not private"; echo damaged >"$f"; if "$ctl" copy-backups "$home/off" >/dev/null 2>&1; then bad "damaged copy passed"; fi; [[ $(cat "$f") == damaged ]] || bad "destination was overwritten"
-printf '#!/bin/sh\nshift; exec "$@"\n' >"$home/rsh"; chmod +x "$home/rsh"; mkdir "$home/remote"; RSYNC_RSH=$home/rsh "$ctl" copy-backups "me@host:$home/remote" >/dev/null || bad "remote copy"; [[ $(ls "$home/remote" | wc -l) == "$count" ]] || bad "remote files"
+printf '#!/bin/sh\n[ "$1" != -l ] || shift 2; shift; exec "$@"\n' >"$home/rsh"; chmod +x "$home/rsh"; mkdir "$home/remote"; RSYNC_RSH=$home/rsh "$ctl" copy-backups "me@host:$home/remote" >/dev/null || bad "remote copy"; [[ $(ls "$home/remote" | wc -l) == "$count" ]] || bad "remote files"
 if "$ctl" copy-backups "$home/not-mounted" >/dev/null 2>&1; then bad "missing disk passed"; fi; [[ ! -e $home/not-mounted ]] || bad "made the mount point"; "$ctl" copy-backups --if-configured >/dev/null || bad "unset destination fails the daily backup"; ok "off-site copy: local and remote, compared, never overwrites"
 [[ $n == 19 ]] || bad "only $n checks ran"
 echo "$n checks passed"
