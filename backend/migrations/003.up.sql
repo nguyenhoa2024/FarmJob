@@ -1,0 +1,70 @@
+CREATE TABLE groups(id TEXT PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,norm TEXT NOT NULL,note TEXT,created_at TEXT,updated_at TEXT,UNIQUE(kind,norm));
+ALTER TABLE devices ADD COLUMN group_id TEXT REFERENCES groups ON DELETE SET NULL;
+CREATE INDEX device_group ON devices(group_id);
+CREATE TABLE periods(device_id TEXT REFERENCES devices,started_at TEXT,ended_at TEXT,app_version TEXT,network TEXT);
+CREATE UNIQUE INDEX current_period ON periods(device_id) WHERE ended_at IS NULL;
+CREATE INDEX period_time ON periods(device_id,started_at);
+INSERT INTO periods SELECT id,last_seen_at,NULL,app_version,network FROM devices WHERE approval='APPROVED' AND last_seen_at IS NOT NULL;
+CREATE TRIGGER period_beat AFTER UPDATE OF last_seen_at ON devices WHEN NEW.last_seen_at IS NOT NULL AND NEW.approval='APPROVED' BEGIN
+ UPDATE periods SET ended_at=OLD.last_seen_at WHERE device_id=NEW.id AND ended_at IS NULL AND unixepoch(NEW.last_seen_at,'subsec')-unixepoch(OLD.last_seen_at,'subsec')>(SELECT offline_after_seconds FROM settings);
+ INSERT INTO periods SELECT NEW.id,NEW.last_seen_at,NULL,NEW.app_version,NEW.network WHERE NOT EXISTS(SELECT 1 FROM periods WHERE device_id=NEW.id AND ended_at IS NULL);
+END;
+CREATE TRIGGER period_end AFTER UPDATE OF approval ON devices WHEN NEW.approval='REVOKED' BEGIN
+ UPDATE periods SET ended_at=NEW.last_seen_at WHERE device_id=NEW.id AND ended_at IS NULL;
+END;
+CREATE TABLE accounts(id TEXT PRIMARY KEY,search_text TEXT,uid TEXT NOT NULL UNIQUE,name TEXT NOT NULL,group_id TEXT REFERENCES groups ON DELETE SET NULL,status TEXT,note TEXT,source TEXT,synced_at TEXT,created_at TEXT,updated_at TEXT,pages_count INTEGER DEFAULT 0);
+CREATE TABLE integrations(id TEXT PRIMARY KEY,external_id TEXT UNIQUE,name TEXT,state TEXT,account_id TEXT REFERENCES accounts ON DELETE SET NULL,connected_at TEXT,expires_at TEXT,last_sync_at TEXT,last_error TEXT,cipher BLOB);
+CREATE TABLE oauth(state TEXT PRIMARY KEY,browser TEXT,expires INTEGER,actor TEXT);
+CREATE TABLE pages(id TEXT PRIMARY KEY,search_text TEXT,uid TEXT NOT NULL UNIQUE,name TEXT NOT NULL,account_id TEXT REFERENCES accounts ON DELETE SET NULL,status TEXT,note TEXT,source TEXT,synced_at TEXT,created_at TEXT,updated_at TEXT,integration_id TEXT REFERENCES integrations);
+CREATE TRIGGER page_add AFTER INSERT ON pages BEGIN UPDATE accounts SET pages_count=pages_count+1 WHERE id=NEW.account_id; END;
+CREATE TRIGGER page_remove AFTER DELETE ON pages BEGIN UPDATE accounts SET pages_count=pages_count-1 WHERE id=OLD.account_id; END;
+CREATE TRIGGER page_move AFTER UPDATE OF account_id ON pages WHEN OLD.account_id IS NOT NEW.account_id BEGIN
+ UPDATE accounts SET pages_count=pages_count-1 WHERE id=OLD.account_id;
+ UPDATE accounts SET pages_count=pages_count+1 WHERE id=NEW.account_id;
+END;
+CREATE TABLE runs(id TEXT PRIMARY KEY,source TEXT,kind TEXT,state TEXT,actor_name TEXT,file_name TEXT,integration_id TEXT REFERENCES integrations,started_at TEXT,finished_at TEXT,total INTEGER DEFAULT 0,created INTEGER DEFAULT 0,updated INTEGER DEFAULT 0,unchanged INTEGER DEFAULT 0,skipped INTEGER DEFAULT 0,failed INTEGER DEFAULT 0,error_code TEXT);
+CREATE TABLE row_errors(run_id TEXT REFERENCES runs,line INTEGER,uid TEXT,code TEXT,PRIMARY KEY(run_id,line));
+CREATE TABLE changes(id INTEGER PRIMARY KEY,kind TEXT,record_id TEXT,at TEXT,actor_name TEXT,action TEXT,run_id TEXT REFERENCES runs,changes TEXT);
+CREATE INDEX change_history ON changes(kind,record_id,id);
+CREATE INDEX change_time ON changes(at,kind);
+CREATE INDEX accounts_group_id ON accounts(group_id,updated_at);
+CREATE INDEX accounts_pages_count ON accounts(pages_count);
+CREATE INDEX accounts_name ON accounts(name);
+CREATE INDEX accounts_status ON accounts(status,updated_at);
+CREATE INDEX accounts_source ON accounts(source,updated_at);
+CREATE INDEX accounts_synced_at ON accounts(synced_at);
+CREATE INDEX accounts_created_at ON accounts(created_at);
+CREATE INDEX accounts_updated_at ON accounts(updated_at);
+CREATE INDEX pages_account_id ON pages(account_id,updated_at);
+CREATE INDEX pages_integration_id ON pages(integration_id);
+CREATE INDEX pages_name ON pages(name);
+CREATE INDEX pages_status ON pages(status,updated_at);
+CREATE INDEX pages_source ON pages(source,updated_at);
+CREATE INDEX pages_synced_at ON pages(synced_at);
+CREATE INDEX pages_created_at ON pages(created_at);
+CREATE INDEX pages_updated_at ON pages(updated_at);
+CREATE INDEX runs_source ON runs(source);
+CREATE INDEX runs_kind ON runs(kind);
+CREATE INDEX runs_state ON runs(state);
+CREATE INDEX runs_started_at ON runs(started_at);
+CREATE TABLE daily_changes(day TEXT,kind TEXT,n INTEGER,PRIMARY KEY(day,kind));
+CREATE TRIGGER count_change AFTER INSERT ON changes WHEN NEW.kind IN ('accounts','pages') BEGIN
+ INSERT INTO daily_changes VALUES(substr(NEW.at,1,10),NEW.kind,1) ON CONFLICT(day,kind) DO UPDATE SET n=n+1;
+END;
+CREATE INDEX devices_name ON devices(name);
+CREATE INDEX devices_model ON devices(model);
+CREATE INDEX devices_os ON devices(os_version);
+CREATE INDEX devices_battery ON devices(battery_level);
+CREATE INDEX devices_seen ON devices(last_seen_at);
+CREATE INDEX devices_version ON devices(app_version);
+CREATE INDEX runs_login ON runs(integration_id,state);
+CREATE INDEX integrations_account ON integrations(account_id);
+CREATE INDEX oauth_expiry ON oauth(expires);
+CREATE INDEX groups_order ON groups(norm);
+CREATE INDEX activity_category ON activity((substr(action,1,instr(action,'.')) IN ('auth.','user.','settings.','backup.','integration.') OR substr(action,-9)='.exported' OR substr(action,-8)='.deleted'),id);
+CREATE TRIGGER accounts_search AFTER INSERT ON accounts WHEN NEW.search_text IS NULL BEGIN
+ UPDATE accounts SET search_text=lower(NEW.uid||' '||NEW.name||' '||ifnull(NEW.note,'')) WHERE id=NEW.id;
+END;
+CREATE TRIGGER pages_search AFTER INSERT ON pages WHEN NEW.search_text IS NULL BEGIN
+ UPDATE pages SET search_text=lower(NEW.uid||' '||NEW.name||' '||ifnull(NEW.note,'')) WHERE id=NEW.id;
+END;

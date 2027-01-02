@@ -38,6 +38,6 @@ export function fail(status: number, code: string): never { throw new Failure(st
 export function required(row?: Row) { return row ?? fail(404, 'NOT_FOUND') }
 export function publicUser({ password, ...u }: Row) { return { ...u, disabled: Boolean(u.disabled) } }
 export function csv(rows: Row[], keys: string[]) {
-  const cell = (x: unknown) => '"' + String(x ?? '').replace(/^\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"'
+  const cell = (x: unknown) => '"' + String(x ?? '').replace(/^'*\s*[=+@-]/, "'$&").replaceAll('"', '""') + '"'
   return [keys.join(','), ...rows.map(row => keys.map(k => cell(typeof row[k] === 'object' && row[k] !== null ? JSON.stringify(row[k]) : row[k])).join(','))].join('\r\n')
 }

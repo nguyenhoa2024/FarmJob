@@ -4,7 +4,9 @@ export function env(e = process.env) {
   if (environment !== "production" && environment !== "staging") throw Error("Invalid APP_ENV")
   return {
     environment,
-    devicesEnabled: e.DEVICES_ENABLED === 'true',
+    metaAppId: e.META_APP_ID, metaAppSecret: e.META_APP_SECRET, integrationKey: e.INTEGRATION_KEY, publicUrl: e.PUBLIC_URL,
+    metaGraphVersion: e.META_GRAPH_VERSION || "v27.0", metaGraphBase: e.META_GRAPH_BASE_URL,
+    devicesEnabled: e.DEVICES_ENABLED !== 'false',
     backupDir: e.BACKUP_DIR || '/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/backups',
     host: e.HOST || '127.0.0.1',
     port: Number(e.PORT ?? 8870),

@@ -1,3 +1,5 @@
+import { recordChange } from '../store/history.ts'
+import { list } from './metadata.ts'
 import { randomUUID } from 'node:crypto'
 import { equal, secret, hash, iso, type Row } from '../db.ts'
 import { hour, visible } from '../engine.ts'
@@ -8,7 +10,29 @@ export function devices(ctx: Context) {
   const { path, method, repo, actor, b, q, req, res, s, id, clock, at, audit, changed } = ctx
   const { activity, device, sync } = ctx.service
   const loadDevice = (key: string) => device(required(repo.deviceById(key)), s)
+  if (b?.group_id != null) required(repo.deviceGroup(b.group_id))
   switch (path) {
+    case '/devices/{id}/connections': {
+      const d = loadDevice(id)
+      const out = list(repo, q, 'started_at,ended_at,app_version,network', 'periods where device_id=?', [id], 'started_at desc')
+      for (const p of out.items) {
+        if (!p.ended_at && d.status === 'OFFLINE') p.ended_at = d.last_seen_at
+        p.duration_seconds = Math.max(0, Math.floor((Date.parse(p.ended_at ?? at()) - Date.parse(p.started_at)) / 1000))
+      }
+      return out
+    }
+    case '/devices/bulk': {
+      const edit = b.action === 'set_group'
+      if (edit !== ('group_id' in b)) fail(400, 'VALIDATION')
+      let changed = 0
+      for (const key of b.ids) {
+        const d = loadDevice(key)
+        if (edit ? d.group_id === b.group_id : d.approval === 'REVOKED' || b.action === 'approve' && d.approval !== 'PENDING') continue
+        devices({ ...ctx, id: key, path: edit ? '/devices/{id}' : '/devices/{id}/' + b.action, method: edit ? 'patch' : 'post', b: edit ? { group_id: b.group_id } : {} })
+        changed++
+      }
+      return { changed, skipped: b.ids.length - changed }
+    }
     case '/enrollment-codes': {
       if (method === 'get') return repo.codes(q)
       const code = secret(), key = randomUUID()
@@ -26,6 +50,7 @@ export function devices(ctx: Context) {
       repo.enroll(key, install, hash(token), b.name, b.model, b.os_version, b.app_version, b.app_build, at(), at())
       repo.consumeCode(at(), key, code.id)
       const d = loadDevice(key)
+      recordChange(repo, 'devices', key, old, d, at(), 'device')
       sync(d); activity('device.enrolled', d, 'device', key, req.id); res.code(201)
       return { device_id: key, device_token: token, approval: d.approval, heartbeat_interval_seconds: s.heartbeat_interval_seconds }
     }
@@ -60,6 +85,7 @@ export function devices(ctx: Context) {
       const d = loadDevice(id)
       if (method === 'get') return visible(d, actor.role)
       if (method === 'patch') {
+        if ("group_id" in b) repo.assignDevice(id, b.group_id)
         repo.editDevice(b.name ?? d.name, b.note ?? d.note, at(), id)
         audit('device.updated', 'device', id)
       } else {
@@ -68,7 +94,10 @@ export function devices(ctx: Context) {
         repo.approval(approve ? 'APPROVED' : 'REVOKED', approve ? at() : null, +approve, at(), id)
         audit(approve ? 'device.approved' : 'device.revoked', 'device', id)
       }
-      const updated = loadDevice(id); sync(updated); return updated
+      const updated = loadDevice(id)
+      recordChange(repo, 'devices', id, d, updated, at(), actor.username)
+      sync(updated)
+      return updated
     }
     case '/devices':
     case '/devices/export.csv': {
