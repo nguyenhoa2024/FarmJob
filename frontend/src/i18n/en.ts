@@ -4,6 +4,7 @@ export const en: Record<TranslationKey, string> = {
   // App & Shell
   'app.name': 'FarmJob Console',
   'app.subtitle': 'Standalone Server Operations Console',
+  'env.stagingBadge': 'Test data',
   'nav.section.server': 'Server & Operations',
   'nav.section.devices': 'Devices Module',
   'nav.section.admin': 'Administration & Platform',
@@ -267,6 +268,9 @@ export const en: Record<TranslationKey, string> = {
   'alerts.hostTarget': 'Ubuntu Host',
   'alerts.ackBtn': 'Acknowledge',
   'alerts.ackedToast': 'Alert acknowledged.',
+  'alerts.toastOpened': 'New alert: {type} — {target}',
+  'alerts.toastView': 'View alert',
+  'alerts.navOpenCount': '{count} open alerts',
   'alerts.emptyTitle': 'No alerts found',
   'alerts.emptyDesc': 'All monitored systems match your current filter criteria.',
 
@@ -303,6 +307,7 @@ export const en: Record<TranslationKey, string> = {
   'system.memory': 'Memory Usage',
   'system.disk': 'Disk Utilization',
   'system.load': 'System Load (1m)',
+  'system.loadHint': '1-minute load average',
   'system.swap': 'Swap used: {mb} MB',
   'system.lastSample': 'Latest sample: {time}',
   'system.empty': 'No host telemetry samples available for this time window.',

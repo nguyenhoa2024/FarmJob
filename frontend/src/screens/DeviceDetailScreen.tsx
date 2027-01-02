@@ -224,15 +224,19 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             <IconChevronLeft width={14} height={14} />
             <span>{t('deviceDetail.back')}</span>
           </a>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight">{device.name}</h1>
-            <Badge tone={device.status === 'ONLINE' ? 'success' : 'neutral'}>
-              {t(`status.${device.status}`)}
-            </Badge>
-            <Badge tone={approvalTone}>{t(`approval.${device.approval}`)}</Badge>
-            {device.outdated ? (
-              <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
-            ) : null}
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+            <h1 className="text-lg font-semibold tracking-tight break-words">
+              {device.name}
+            </h1>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={device.status === 'ONLINE' ? 'success' : 'neutral'}>
+                {t(`status.${device.status}`)}
+              </Badge>
+              <Badge tone={approvalTone}>{t(`approval.${device.approval}`)}</Badge>
+              {device.outdated ? (
+                <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -259,7 +263,7 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
             </>
           ) : null}
           <Button onClick={() => reload()} aria-label={t('common.refresh')}>
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>
@@ -490,16 +494,20 @@ export function DeviceDetailScreen({ deviceId }: { deviceId: string }) {
                       {act.action}
                     </td>
                     <td className="px-3 py-2.5 text-[var(--fg-secondary)]">
-                      <div className="flex flex-wrap gap-1.5">
-                        {Object.entries(act.details ?? {}).map(([k, v]) => (
-                          <span
-                            key={k}
-                            className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs"
-                          >
-                            {k}={String(v)}
-                          </span>
-                        ))}
-                      </div>
+                      {Object.keys(act.details ?? {}).length === 0 ? (
+                        <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(act.details ?? {}).map(([k, v]) => (
+                            <span
+                              key={k}
+                              className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs"
+                            >
+                              {k}={String(v)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

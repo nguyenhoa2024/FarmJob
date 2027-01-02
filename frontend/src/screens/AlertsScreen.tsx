@@ -25,6 +25,7 @@ export function AlertsScreen() {
     navigate,
     session,
     devicesEnabled,
+    notifyAlertAcked,
     t,
     tError,
     fmtDateTime,
@@ -49,6 +50,7 @@ export function AlertsScreen() {
   const pageParam = Math.max(1, Number.parseInt(route.query.get('page') ?? '1', 10) || 1);
   const sizeRaw = Number.parseInt(route.query.get('page_size') ?? '25', 10) || 25;
   const pageSizeParam = [10, 25, 50, 100].includes(sizeRaw) ? sizeRaw : 25;
+  const highlightId = route.query.get('highlight') ?? '';
 
   const [items, setItems] = useState<Alert[]>([]);
   const [total, setTotal] = useState(0);
@@ -111,6 +113,7 @@ export function AlertsScreen() {
     try {
       const updated = await apiClient.ackAlert(id);
       setItems((prev) => prev.map((row) => (row.id === id ? updated : row)));
+      notifyAlertAcked(id);
       reload(true);
       pushToast({ kind: 'success', message: t('alerts.ackedToast') });
     } catch (err) {
@@ -139,7 +142,7 @@ export function AlertsScreen() {
           <p className="text-[13px] text-[var(--fg-muted)]">{t('alerts.subtitle')}</p>
         </div>
         <Button onClick={() => reload()} className="self-start sm:self-auto">
-          <IconRefresh width={14} height={14} />
+          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           <span>{t('common.refresh')}</span>
         </Button>
       </div>
@@ -206,17 +209,31 @@ export function AlertsScreen() {
           <EmptyState
             title={t('alerts.emptyTitle')}
             description={t('alerts.emptyDesc')}
+            action={
+              activeFilterCount > 0 ? (
+                <Button onClick={() => navigate('/alerts')}>
+                  {t('common.resetFilters')}
+                </Button>
+              ) : undefined
+            }
           />
         ) : isMobile ? (
-          /* Mobile List of Rows (< 768px) */
+          /* Mobile & Tablet List of Rows (< 1024px) */
           <div className="divide-y divide-[var(--border-subtle)]" data-testid="alerts-mobile-list">
             {items.map((al) => {
               let stateTone: 'danger' | 'warning' | 'neutral' = 'neutral';
               if (al.state === 'OPEN') stateTone = 'danger';
               else if (al.state === 'ACKED') stateTone = 'warning';
+              const isHighlighted = highlightId !== '' && al.id === highlightId;
 
               return (
-                <div key={al.id} className="p-3.5 space-y-2 hover:bg-[var(--bg-hover)]">
+                <div
+                  key={al.id}
+                  data-highlighted={isHighlighted ? 'true' : undefined}
+                  className={`p-3.5 space-y-2 hover:bg-[var(--bg-hover)] ${
+                    isHighlighted ? 'bg-[var(--accent-soft)]' : ''
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={al.severity === 'critical' ? 'danger' : 'warning'}>
@@ -321,9 +338,16 @@ export function AlertsScreen() {
                   let stateTone: 'danger' | 'warning' | 'neutral' = 'neutral';
                   if (al.state === 'OPEN') stateTone = 'danger';
                   else if (al.state === 'ACKED') stateTone = 'warning';
+                  const isHighlighted = highlightId !== '' && al.id === highlightId;
 
                   return (
-                    <tr key={al.id} className="hover:bg-[var(--bg-hover)]">
+                    <tr
+                      key={al.id}
+                      data-highlighted={isHighlighted ? 'true' : undefined}
+                      className={`hover:bg-[var(--bg-hover)] ${
+                        isHighlighted ? 'bg-[var(--accent-soft)]' : ''
+                      }`}
+                    >
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <Badge tone={al.severity === 'critical' ? 'danger' : 'warning'}>
                           {t(`alerts.severity.${al.severity}`)}

@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext.tsx';
 import { ThemeLangControls } from '../components/Layout.tsx';
-import { Button, INPUT_CLS, PANEL_CLS } from '../components/ui.tsx';
+import { Badge, Button, INPUT_CLS, PANEL_CLS } from '../components/ui.tsx';
 import { ApiError } from '../lib/api.ts';
 
 export function LoginScreen() {
-  const { login, t, tError, sessionExpiredNotice } = useApp();
+  const { login, t, tError, sessionExpiredNotice, isStaging } = useApp();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -32,14 +32,19 @@ export function LoginScreen() {
 
   return (
     <div className="min-h-screen w-full bg-[var(--bg-canvas)] text-[var(--fg-primary)] flex flex-col">
-      <header className="flex h-13 items-center justify-between gap-2 px-3 sm:px-6">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent)] text-xs font-bold text-white">
+      <header className="flex flex-wrap min-h-13 items-center justify-between gap-2 px-3 py-2 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-solid)] text-xs font-bold text-white">
             FJ
           </span>
-          <span className="hidden sm:inline truncate text-sm font-semibold tracking-tight">
+          <span className="truncate text-sm font-semibold tracking-tight">
             {t('app.name')}
           </span>
+          {isStaging ? (
+            <Badge tone="warning" data-testid="staging-badge">
+              {t('env.stagingBadge')}
+            </Badge>
+          ) : null}
         </div>
         <ThemeLangControls />
       </header>

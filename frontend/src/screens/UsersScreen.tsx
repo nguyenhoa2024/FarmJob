@@ -220,7 +220,7 @@ export function UsersScreen() {
             <span>{t('users.createBtn')}</span>
           </Button>
           <Button onClick={() => reload()} aria-label={t('common.refresh')}>
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>

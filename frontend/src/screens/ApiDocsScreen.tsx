@@ -138,6 +138,12 @@ export function ApiDocsScreen() {
 
   const expandAll = () => setCollapsedOps(new Set());
   const collapseAll = () => setCollapsedOps(new Set(allOperationIds));
+  const allExpanded =
+    allOperationIds.length === 0 ||
+    allOperationIds.every((id) => !collapsedOps.has(id));
+  const allCollapsed =
+    allOperationIds.length === 0 ||
+    allOperationIds.every((id) => collapsedOps.has(id));
 
   return (
     <div className="space-y-4">
@@ -157,14 +163,14 @@ export function ApiDocsScreen() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button compact onClick={expandAll}>
+          <Button compact disabled={allExpanded} onClick={expandAll}>
             {t('apiDocs.expandAll')}
           </Button>
-          <Button compact onClick={collapseAll}>
+          <Button compact disabled={allCollapsed} onClick={collapseAll}>
             {t('apiDocs.collapseAll')}
           </Button>
           <Button onClick={() => void loadSpec()} aria-label={t('common.refresh')}>
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>
@@ -208,6 +214,13 @@ export function ApiDocsScreen() {
           <EmptyState
             title={t('apiDocs.emptyTitle')}
             description={t('apiDocs.emptyDesc')}
+            action={
+              search.trim() ? (
+                <Button onClick={() => setSearch('')}>
+                  {t('common.resetFilters')}
+                </Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (
@@ -235,26 +248,28 @@ export function ApiDocsScreen() {
                         type="button"
                         aria-expanded={isOpen}
                         onClick={() => toggleOp(op.id)}
-                        className="flex min-h-10 lg:min-h-8 w-full items-center justify-between gap-3 text-left cursor-pointer"
+                        className="flex min-h-10 lg:min-h-8 w-full items-start justify-between gap-3 text-left cursor-pointer"
                       >
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <Badge tone={methodTone(op.method)}>{op.method}</Badge>
-                          <code className="font-mono text-[13px] font-semibold text-[var(--fg-primary)] break-all">
-                            {op.path}
-                          </code>
-                          <Badge tone="neutral">
-                            {t(`apiDocs.auth.${op.authKind}`)}
-                          </Badge>
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={methodTone(op.method)}>{op.method}</Badge>
+                            <code className="font-mono text-[13px] font-semibold text-[var(--fg-primary)] break-all">
+                              {op.path}
+                            </code>
+                            <Badge tone="neutral">
+                              {t(`apiDocs.auth.${op.authKind}`)}
+                            </Badge>
+                          </div>
                           {op.summary ? (
-                            <span className="text-[13px] text-[var(--fg-secondary)]">
-                              — {op.summary}
-                            </span>
+                            <p className="text-[13px] text-[var(--fg-secondary)]">
+                              {op.summary}
+                            </p>
                           ) : null}
                         </div>
                         <IconChevronDown
                           width={16}
                           height={16}
-                          className={`shrink-0 text-[var(--fg-muted)] transition-transform ${
+                          className={`mt-1 shrink-0 text-[var(--fg-muted)] transition-transform ${
                             isOpen ? 'rotate-180' : ''
                           }`}
                         />

@@ -39,9 +39,12 @@ export function EnrollmentCodesScreen() {
   const [page, setPage] = useState(1);
 
   const [label, setLabel] = useState('');
-  const [ttlMinutes, setTtlMinutes] = useState(60);
+  const [ttlInput, setTtlInput] = useState('60');
   const [creating, setCreating] = useState(false);
   const [revealedCode, setRevealedCode] = useState<EnrollmentCodeCreated | null>(null);
+
+  const parsedTtl = Number.parseInt(ttlInput, 10);
+  const validTtl = Number.isFinite(parsedTtl) && parsedTtl >= 5 && parsedTtl <= 1440;
 
   const fetchCodes = useCallback(
     (signal: AbortSignal) => apiClient.getEnrollmentCodes({ page, page_size: PAGE_SIZE }, signal),
@@ -92,10 +95,10 @@ export function EnrollmentCodesScreen() {
   const handleCreate = async (ev: FormEvent) => {
     ev.preventDefault();
     const trimmed = label.trim();
-    if (!trimmed) return;
+    if (!trimmed || !validTtl) return;
     setCreating(true);
     try {
-      const created = await apiClient.createEnrollmentCode(trimmed, ttlMinutes);
+      const created = await apiClient.createEnrollmentCode(trimmed, parsedTtl);
       setRevealedCode(created);
       setLabel('');
       // the newest code is first
@@ -121,7 +124,7 @@ export function EnrollmentCodesScreen() {
           <p className="text-[13px] text-[var(--fg-muted)]">{t('enrollment.subtitle')}</p>
         </div>
         <Button onClick={() => reload()} className="self-start sm:self-auto">
-          <IconRefresh width={14} height={14} />
+          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           <span>{t('common.refresh')}</span>
         </Button>
       </div>
@@ -206,12 +209,8 @@ export function EnrollmentCodesScreen() {
               required
               min={5}
               max={1440}
-              value={ttlMinutes}
-              onChange={(e) =>
-                setTtlMinutes(
-                  Math.max(5, Math.min(1440, Number.parseInt(e.target.value, 10) || 60)),
-                )
-              }
+              value={ttlInput}
+              onChange={(e) => setTtlInput(e.target.value)}
               className={`${INPUT_CLS} tabular-nums`}
             />
           </div>
@@ -220,7 +219,7 @@ export function EnrollmentCodesScreen() {
             <Button
               type="submit"
               variant="primary"
-              disabled={creating || !label.trim()}
+              disabled={creating || !label.trim() || !validTtl}
               className="w-full"
             >
               <IconPlus width={14} height={14} />
@@ -228,23 +227,28 @@ export function EnrollmentCodesScreen() {
             </Button>
           </div>
         </form>
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center text-xs text-[var(--fg-muted)]">
           <span>{t('enrollment.ttlHint')}:</span>
-          {[15, 60, 240, 1440].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              aria-pressed={ttlMinutes === preset}
-              onClick={() => setTtlMinutes(preset)}
-              className={`min-h-10 min-w-10 lg:min-h-7 lg:min-w-0 rounded border px-2.5 text-xs font-mono cursor-pointer ${
-                ttlMinutes === preset
-                  ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              {preset}m
-            </button>
-          ))}
+          <div className="grid grid-cols-4 gap-1.5 sm:flex sm:items-center">
+            {[15, 60, 240, 1440].map((preset) => {
+              const active = parsedTtl === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTtlInput(String(preset))}
+                  className={`min-h-10 lg:min-h-7 rounded border px-2.5 text-xs font-mono cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {preset}m
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

@@ -2,6 +2,7 @@ export const vi = {
   // App & Shell
   'app.name': 'FarmJob Console',
   'app.subtitle': 'Bảng điều khiển vận hành máy chủ độc lập',
+  'env.stagingBadge': 'Dữ liệu thử nghiệm',
   'nav.section.server': 'Máy chủ & Vận hành',
   'nav.section.devices': 'Module Thiết bị',
   'nav.section.admin': 'Quản trị & Nền tảng',
@@ -265,6 +266,9 @@ export const vi = {
   'alerts.hostTarget': 'Máy chủ Ubuntu',
   'alerts.ackBtn': 'Tiếp nhận',
   'alerts.ackedToast': 'Đã xác nhận tiếp nhận cảnh báo.',
+  'alerts.toastOpened': 'Cảnh báo mới: {type} — {target}',
+  'alerts.toastView': 'Xem cảnh báo',
+  'alerts.navOpenCount': '{count} cảnh báo đang mở',
   'alerts.emptyTitle': 'Không có cảnh báo phù hợp',
   'alerts.emptyDesc': 'Hệ thống đang hoạt động bình thường với bộ lọc hiện tại.',
 
@@ -301,6 +305,7 @@ export const vi = {
   'system.memory': 'Bộ nhớ RAM',
   'system.disk': 'Dung lượng ổ đĩa',
   'system.load': 'Tải trung bình (Load 1m)',
+  'system.loadHint': 'Tải trung bình 1 phút',
   'system.swap': 'Swap đang dùng: {mb} MB',
   'system.lastSample': 'Mẫu gần nhất: {time}',
   'system.empty': 'Chưa thu thập được mẫu giám sát nào trong khoảng thời gian này.',

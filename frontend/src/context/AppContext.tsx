@@ -9,6 +9,13 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiError, apiClient } from '../lib/api.ts';
+import { reconcileAlertBatch } from '../lib/alertNotifications.ts';
+import {
+  formatDocumentTitle,
+  getStoredEnvironment,
+  persistEnvironment,
+  resolveEnvironment,
+} from '../lib/environment.ts';
 import {
   adoptInitialLocationIfNeeded,
   parseHashRoute,
@@ -37,11 +44,12 @@ import {
   type TranslationKey,
 } from '../i18n/index.ts';
 import type {
+  AppEnvironment,
   Session,
   SseBatchPatch,
   SseConnectionState,
 } from '../types/api.ts';
-import type { ToastItem } from '../components/ToastViewport.tsx';
+import type { ToastAction, ToastItem } from '../components/ToastViewport.tsx';
 
 export interface AppContextValue {
   // Routing
@@ -52,10 +60,16 @@ export interface AppContextValue {
   authReady: boolean;
   session: Session | null;
   devicesEnabled: boolean;
+  environment: AppEnvironment;
+  isStaging: boolean;
   sessionExpiredNotice: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
+
+  // Alerts notifications
+  openAlertsCount: number;
+  notifyAlertAcked: (alertId: string) => void;
 
   // I18n
   lang: Language;
@@ -75,10 +89,13 @@ export interface AppContextValue {
   // Toasts
   toasts: ToastItem[];
   pushToast: (opts: {
-    kind: 'success' | 'error' | 'info';
+    kind: 'success' | 'error' | 'warning' | 'info';
     message: string;
     requestId?: string | null;
-  }) => void;
+    role?: 'status' | 'alert';
+    action?: ToastAction;
+    durationMs?: number;
+  }) => number;
   dismissToast: (id: number) => void;
 
   // SSE Realtime
@@ -105,9 +122,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [authReady, setAuthReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [environment, setEnvironment] = useState<AppEnvironment>(() =>
+    getStoredEnvironment(),
+  );
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
 
   const [lang, setLangState] = useState<Language>(() => getInitialLanguage());
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getStoredThemeMode());
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
     resolveTheme(getStoredThemeMode(), getSystemPrefersDark()),
@@ -116,12 +138,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(1);
 
+  const [openAlertsCount, setOpenAlertsCount] = useState(0);
+  const openAlertsCountRef = useRef(0);
+  openAlertsCountRef.current = openAlertsCount;
+  const knownOpenAlertIdsRef = useRef<Set<string>>(new Set());
+
   const [sseState, setSseState] = useState<SseConnectionState>('disconnected');
   const sseRef = useRef<SharedSse | null>(null);
   const batchListenersRef = useRef(new Set<(patch: SseBatchPatch) => void>());
   const reconnectListenersRef = useRef(new Set<(poll: boolean) => void>());
 
   const devicesEnabled = Boolean(session?.modules?.devices);
+  const isStaging = environment === 'staging';
+
+  const applySessionEnvironment = useCallback((nextSession: Session) => {
+    const nextEnv = resolveEnvironment(nextSession.environment);
+    persistEnvironment(nextEnv);
+    setEnvironment(nextEnv);
+  }, []);
 
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
     const clean = to.startsWith('#') ? to.slice(1) : to;
@@ -154,6 +188,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const handleUnauthorized = useCallback(() => {
     sseRef.current?.stop();
     setSession(null);
+    knownOpenAlertIdsRef.current = new Set();
+    openAlertsCountRef.current = 0;
+    setOpenAlertsCount(0);
     const current = routeRef.current;
     if (current.path !== '/login') {
       setSessionExpiredNotice(true);
@@ -176,6 +213,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const me = await apiClient.getMe(true);
         if (cancelled) return;
+        applySessionEnvironment(me);
         setSession(me);
         if (routeRef.current.path === '/login') {
           const next = sanitizeNextRoute(routeRef.current.query.get('next'));
@@ -199,7 +237,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, applySessionEnvironment]);
 
   // Guard protected routes when unauthenticated after authReady
   useEffect(() => {
@@ -227,16 +265,76 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [authReady, session, devicesEnabled, route.path, navigate]);
 
-  // SSE lifecycle tied to active session
+  // Toasts
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (opts: {
+      kind: 'success' | 'error' | 'warning' | 'info';
+      message: string;
+      requestId?: string | null;
+      role?: 'status' | 'alert';
+      action?: ToastAction;
+      durationMs?: number;
+    }) => {
+      const id = toastSeqRef.current++;
+      const { durationMs = 4500, ...item } = opts;
+      setToasts((prev) => [...prev.slice(-3), { id, ...item }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
+      }, durationMs);
+      return id;
+    },
+    [],
+  );
+
+  const notifyAlertAcked = useCallback((alertId: string) => {
+    if (knownOpenAlertIdsRef.current.has(alertId)) {
+      knownOpenAlertIdsRef.current.delete(alertId);
+      const next = Math.max(0, openAlertsCountRef.current - 1);
+      openAlertsCountRef.current = next;
+      setOpenAlertsCount(next);
+    }
+  }, []);
+
+  // SSE lifecycle & live open alerts tracking tied to active session
   useEffect(() => {
     if (!session) {
       sseRef.current?.stop();
       sseRef.current = null;
       setSseState('disconnected');
+      knownOpenAlertIdsRef.current = new Set();
+      openAlertsCountRef.current = 0;
+      setOpenAlertsCount(0);
       return;
     }
 
+    let disposed = false;
+    let alertsAc: AbortController | null = null;
+
+    const syncOpenAlerts = () => {
+      alertsAc?.abort();
+      const ac = new AbortController();
+      alertsAc = ac;
+      void apiClient
+        .getAlerts({ state: 'OPEN', page: 1, page_size: 100 }, ac.signal)
+        .then((res) => {
+          if (disposed || ac.signal.aborted) return;
+          knownOpenAlertIdsRef.current = new Set(res.items.map((a) => a.id));
+          openAlertsCountRef.current = res.total;
+          setOpenAlertsCount(res.total);
+        })
+        .catch(() => {
+          // Ignore aborts/401/transient errors; resynced on SSE reconnect
+        });
+    };
+
+    syncOpenAlerts();
+
     const triggerActiveRefetch = (poll: boolean) => {
+      syncOpenAlerts();
       for (const fn of reconnectListenersRef.current) {
         fn(poll);
       }
@@ -250,6 +348,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSseState(nextState);
       },
       onBatch: (patch) => {
+        if (patch.alerts.size > 0 || patch.overview !== null) {
+          const reconciled = reconcileAlertBatch(
+            knownOpenAlertIdsRef.current,
+            openAlertsCountRef.current,
+            patch,
+          );
+          knownOpenAlertIdsRef.current = reconciled.nextOpenIds;
+          openAlertsCountRef.current = reconciled.nextCount;
+          setOpenAlertsCount(reconciled.nextCount);
+
+          for (const alert of reconciled.newlyOpened) {
+            const curLang = langRef.current;
+            const target =
+              alert.device_name ||
+              alert.device_id ||
+              translate(curLang, 'alerts.hostTarget');
+            const alertTypeLabel = translate(
+              curLang,
+              `alerts.type.${alert.type}` as TranslationKey,
+            );
+            const routeTarget = `/alerts?state=OPEN&highlight=${encodeURIComponent(alert.id)}`;
+            let createdToastId = 0;
+            createdToastId = pushToast({
+              kind: alert.severity === 'critical' ? 'error' : 'warning',
+              role: 'status',
+              durationMs: 8000,
+              message: translate(curLang, 'alerts.toastOpened', {
+                type: alertTypeLabel,
+                target,
+              }),
+              action: {
+                label: translate(curLang, 'alerts.toastView'),
+                href: `#${routeTarget}`,
+                onClick: () => {
+                  navigate(routeTarget);
+                  if (createdToastId) dismissToast(createdToastId);
+                },
+              },
+            });
+          }
+        }
+
         for (const fn of batchListenersRef.current) {
           fn(patch);
         }
@@ -261,11 +401,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         void apiClient
           .getMe(false)
           .then((fresh) => {
+            applySessionEnvironment(fresh);
             setSession((prev) =>
               prev &&
               prev.user.role === fresh.user.role &&
               prev.csrf_token === fresh.csrf_token &&
-              Boolean(prev.modules?.devices) === Boolean(fresh.modules?.devices)
+              Boolean(prev.modules?.devices) === Boolean(fresh.modules?.devices) &&
+              resolveEnvironment(prev.environment) === resolveEnvironment(fresh.environment)
                 ? prev
                 : fresh,
             );
@@ -280,14 +422,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     client.start();
 
     return () => {
+      disposed = true;
+      alertsAc?.abort();
       client.stop();
       if (sseRef.current === client) {
         sseRef.current = null;
       }
     };
-  }, [session?.user.id, session?.csrf_token, handleUnauthorized]);
+  }, [
+    session?.user.id,
+    session?.csrf_token,
+    handleUnauthorized,
+    applySessionEnvironment,
+    pushToast,
+    dismissToast,
+    navigate,
+  ]);
 
-  // Language & Theme effects
+  // Language, Theme & Document Title effects
   const setLang = useCallback((next: Language) => {
     persistLanguage(next);
     setLangState(next);
@@ -296,6 +448,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     persistLanguage(lang);
   }, [lang]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = formatDocumentTitle(
+        translate(lang, 'app.name'),
+        environment,
+        translate(lang, 'env.stagingBadge'),
+      );
+    }
+  }, [lang, environment]);
 
   const setThemeMode = useCallback((next: ThemeMode) => {
     const resolved = applyThemeToDocument(next);
@@ -321,31 +483,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [themeMode]);
 
-  // Toasts
-  const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const pushToast = useCallback(
-    (opts: {
-      kind: 'success' | 'error' | 'info';
-      message: string;
-      requestId?: string | null;
-    }) => {
-      const id = toastSeqRef.current++;
-      setToasts((prev) => [...prev.slice(-3), { id, ...opts }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 4500);
-    },
-    [],
-  );
-
   // Auth actions
   const login = useCallback(
     async (username: string, password: string) => {
       const nextSession = await apiClient.login(username, password);
       setSessionExpiredNotice(false);
+      applySessionEnvironment(nextSession);
       setSession(nextSession);
       const rawNext = sanitizeNextRoute(routeRef.current.query.get('next'));
       const devEnabled = Boolean(nextSession.modules?.devices);
@@ -359,13 +502,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         replace: true,
       });
     },
-    [navigate],
+    [navigate, applySessionEnvironment],
   );
 
   const refreshSession = useCallback(async () => {
     const fresh = await apiClient.getMe(false);
+    applySessionEnvironment(fresh);
     setSession(fresh);
-  }, []);
+  }, [applySessionEnvironment]);
 
   // I18n helpers
   const t = useCallback(
@@ -397,6 +541,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sseRef.current?.stop();
     setSession(null);
     setSessionExpiredNotice(false);
+    knownOpenAlertIdsRef.current = new Set();
+    openAlertsCountRef.current = 0;
+    setOpenAlertsCount(0);
     navigate('/login', { replace: true });
   }, [navigate, pushToast, tError]);
 
@@ -445,10 +592,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authReady,
       session,
       devicesEnabled,
+      environment,
+      isStaging,
       sessionExpiredNotice,
       login,
       logout,
       refreshSession,
+      openAlertsCount,
+      notifyAlertAcked,
       lang,
       setLang,
       t,
@@ -474,10 +625,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authReady,
       session,
       devicesEnabled,
+      environment,
+      isStaging,
       sessionExpiredNotice,
       login,
       logout,
       refreshSession,
+      openAlertsCount,
+      notifyAlertAcked,
       lang,
       setLang,
       t,

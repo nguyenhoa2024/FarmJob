@@ -407,7 +407,7 @@ export function DevicesScreen() {
           ) : null}
 
           <Button onClick={() => reload()} aria-label={t('common.refresh')}>
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>
@@ -420,7 +420,7 @@ export function DevicesScreen() {
         onReset={resetAllFilters}
       >
         <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center">
-          <div className="relative md:min-w-60 md:flex-1">
+          <div className="relative md:min-w-44 md:flex-1">
             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[var(--fg-muted)]">
               <IconSearch width={15} height={15} />
             </span>
@@ -577,22 +577,25 @@ export function DevicesScreen() {
                   data-device-row={dev.id}
                   className="p-3.5 space-y-2 hover:bg-[var(--bg-hover)]"
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-1.5">
                     <a
                       href={`#/devices/${encodeURIComponent(dev.id)}`}
                       onClick={(ev) => {
                         ev.preventDefault();
                         navigate(`/devices/${encodeURIComponent(dev.id)}`);
                       }}
-                      className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--accent)] hover:underline"
+                      className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--accent)] hover:underline break-words"
                     >
                       {dev.name}
                     </a>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
                         {t(`status.${dev.status}`)}
                       </Badge>
                       <Badge tone={approvalTone}>{t(`approval.${dev.approval}`)}</Badge>
+                      {dev.outdated ? (
+                        <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
+                      ) : null}
                     </div>
                   </div>
 
@@ -603,9 +606,6 @@ export function DevicesScreen() {
                     <span className="font-mono tabular-nums">
                       v{dev.app_version} ({dev.app_build})
                     </span>
-                    {dev.outdated ? (
-                      <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
-                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)] tabular-nums">
@@ -692,16 +692,17 @@ export function DevicesScreen() {
                       data-device-row={dev.id}
                       className="hover:bg-[var(--bg-hover)]"
                     >
-                      <td className="px-4 py-2.5 whitespace-nowrap">
+                      <td className="px-4 py-2.5 max-w-xs">
                         <a
                           href={`#/devices/${encodeURIComponent(dev.id)}`}
                           onClick={(ev) => {
                             ev.preventDefault();
                             navigate(`/devices/${encodeURIComponent(dev.id)}`);
                           }}
-                          className="inline-flex min-h-10 lg:min-h-7 items-center font-medium text-[var(--accent)] hover:underline"
+                          title={dev.name}
+                          className="inline-flex min-h-10 lg:min-h-7 max-w-full items-center font-medium text-[var(--accent)] hover:underline"
                         >
-                          {dev.name}
+                          <span className="truncate">{dev.name}</span>
                         </a>
                         {dev.note ? (
                           <p className="max-w-56 truncate text-xs text-[var(--fg-muted)]">

@@ -53,8 +53,35 @@ describe('e2e mock-server OpenAPI contract compliance', () => {
         password: 'admin-password-123',
       }),
     });
-    const adminSession = (await adminLogin.json()) as { csrf_token: string };
+    const adminSession = (await adminLogin.json()) as {
+      csrf_token: string;
+      environment?: string;
+    };
+    expect(adminSession.environment).toBe('production');
     const adminCookie = adminLogin.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+    // GET /users must list newest first per contract: viewer, operator, admin
+    const usersRes = await fetch(`${mock.url}/api/v1/users`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(usersRes.status).toBe(200);
+    const usersBody = (await usersRes.json()) as {
+      items: Array<{ username: string }>;
+    };
+    expect(usersBody.items.map((u) => u.username)).toEqual([
+      'viewer',
+      'operator',
+      'admin',
+    ]);
+
+    // Staging environment flows through /auth/me
+    mock.setEnvironment('staging');
+    const meStaging = await fetch(`${mock.url}/api/v1/auth/me`, {
+      headers: { Cookie: adminCookie },
+    });
+    const meStagingBody = (await meStaging.json()) as { environment?: string };
+    expect(meStagingBody.environment).toBe('staging');
+    mock.setEnvironment('production');
 
     const missingCsrf = await fetch(`${mock.url}/api/v1/settings`, {
       method: 'PATCH',

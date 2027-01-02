@@ -242,7 +242,7 @@ export function ActivityScreen() {
             </Button>
           ) : null}
           <Button onClick={() => reload()} aria-label={t('common.refresh')}>
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>
@@ -371,6 +371,13 @@ export function ActivityScreen() {
           <EmptyState
             title={t('activity.emptyTitle')}
             description={t('activity.emptyDesc')}
+            action={
+              activeFilterCount > 0 ? (
+                <Button onClick={resetAllFilters}>
+                  {t('common.resetFilters')}
+                </Button>
+              ) : undefined
+            }
           />
         ) : isMobile ? (
           /* Mobile List of Rows (< 768px) */
@@ -468,7 +475,7 @@ export function ActivityScreen() {
                     <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[var(--fg-primary)]">
                       {act.action}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
+                    <td className="px-3 py-2.5 max-w-52">
                       {act.device_id && devicesEnabled ? (
                         <a
                           href={`#/devices/${encodeURIComponent(act.device_id)}`}
@@ -476,12 +483,19 @@ export function ActivityScreen() {
                             ev.preventDefault();
                             navigate(`/devices/${encodeURIComponent(act.device_id!)}`);
                           }}
-                          className="font-mono text-[var(--accent)] hover:underline"
+                          title={act.device_id}
+                          className="block truncate font-mono text-[var(--accent)] hover:underline"
                         >
                           {act.device_id}
                         </a>
                       ) : act.device_id || act.target_id ? (
-                        <span className="font-mono text-[var(--fg-secondary)]">
+                        <span
+                          title={
+                            act.device_id ??
+                            `${act.target_type ? `${act.target_type}:` : ''}${act.target_id}`
+                          }
+                          className="block truncate font-mono text-[var(--fg-secondary)]"
+                        >
                           {act.device_id ??
                             `${act.target_type ? `${act.target_type}:` : ''}${act.target_id}`}
                         </span>
@@ -490,18 +504,25 @@ export function ActivityScreen() {
                       )}
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        {Object.entries(act.details ?? {}).map(([k, v]) => (
-                          <span
-                            key={k}
-                            className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
-                          >
-                            {k}={String(v)}
-                          </span>
-                        ))}
-                      </div>
+                      {Object.keys(act.details ?? {}).length === 0 ? (
+                        <span className="text-[var(--fg-muted)]">{t('common.none')}</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(act.details ?? {}).map(([k, v]) => (
+                            <span
+                              key={k}
+                              className="inline-block rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-xs text-[var(--fg-secondary)]"
+                            >
+                              {k}={String(v)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-muted)]">
+                    <td
+                      className="px-3 py-2.5 max-w-28 truncate font-mono text-xs text-[var(--fg-muted)]"
+                      title={act.request_id ?? undefined}
+                    >
                       {act.request_id ?? t('common.none')}
                     </td>
                   </tr>

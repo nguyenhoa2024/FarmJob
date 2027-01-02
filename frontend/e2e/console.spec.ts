@@ -562,4 +562,72 @@ test.describe('FarmJob Device Console E2E', () => {
       await harness.close();
     }
   });
+
+  test('Staging environment badge & title prefix, plus live alert menu badge & toast navigation', async ({
+    page,
+  }) => {
+    const harness = await createTestHarness();
+    const errs = trackPageErrors(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 1. Production shows nothing extra
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await expect(page.getByTestId('staging-badge')).toHaveCount(0);
+      await expect(page).toHaveTitle('FarmJob Console');
+
+      // 2. Live alert count in menu + toast with link when a new alert opens
+      const navAlerts = page.getByRole('navigation', { name: 'Menu chính' }).getByTestId('nav-alerts-count');
+      await expect(navAlerts).toHaveText('2');
+
+      const opened = harness.mock.openAlertAndBroadcast({
+        type: 'HOST_CPU',
+        severity: 'critical',
+        value: 97.2,
+      });
+      await expect(navAlerts).toHaveText('3');
+      const alertToast = page.getByTestId('alert-toast');
+      await expect(alertToast).toBeVisible();
+      await alertToast.getByTestId('toast-action-link').click();
+      await expect(page).toHaveURL(new RegExp(`#/alerts\\?state=OPEN&highlight=${opened.id}`));
+      await expect(page.locator(`[data-highlighted="true"]`)).toBeVisible();
+
+      // Acknowledge the highlighted alert -> menu badge decrements back to 2
+      await page.locator('[data-highlighted="true"]').getByRole('button').click();
+      await expect(navAlerts).toHaveText('2');
+
+      // Sign out and switch server to staging
+      await page.getByRole('button', { name: 'Đăng xuất' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('staging-badge')).toHaveCount(0);
+
+      harness.mock.setEnvironment('staging');
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+
+      // Staging badge & title prefix in VI
+      await expect(page.getByTestId('staging-badge').first()).toContainText('Dữ liệu thử nghiệm');
+      await expect(page).toHaveTitle('[Dữ liệu thử nghiệm] FarmJob Console');
+
+      // Switch to EN -> badge and title switch to EN
+      await page.getByRole('button', { name: 'en', exact: true }).click();
+      await expect(page.getByTestId('staging-badge').first()).toContainText('Test data');
+      await expect(page).toHaveTitle('[Test data] FarmJob Console');
+
+      // Sign out -> staging badge and title prefix persist on login screen after first session
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('staging-badge')).toContainText('Test data');
+      await expect(page).toHaveTitle('[Test data] FarmJob Console');
+
+      // Check 375x667 mobile login with staging badge has zero horizontal overflow
+      await page.setViewportSize({ width: 375, height: 667 });
+      await expect(page.getByTestId('staging-badge')).toBeVisible();
+      await assertNoHorizontalOverflow(page, '375x667 staging login');
+
+      expect(errs.pageErrors).toEqual([]);
+      expect(errs.cspErrors).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
 });
