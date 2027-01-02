@@ -677,20 +677,23 @@ export function DevicesScreen() {
     const toAdd = scanResults.filter((r) => scanSelectedDevices.has(r.ip) && !r.already_added);
     if (toAdd.length === 0) return;
     setScanAddingIp('batch');
-    let added = 0;
-    for (const item of toAdd) {
-      try {
-        await apiClient.addManualDevice({ name: item.name, ip: item.ip, model: item.model || undefined });
-        setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
-        added++;
-      } catch { /* skip duplicates */ }
+    try {
+      let added = 0;
+      for (const item of toAdd) {
+        try {
+          await apiClient.addManualDevice({ name: item.name, ip: item.ip, model: item.model || undefined });
+          setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
+          added++;
+        } catch { /* skip duplicates */ }
+      }
+      setScanSelectedDevices(new Set());
+      if (added > 0) {
+        pushToast({ kind: 'success', message: `Đã thêm ${added} thiết bị` });
+        reload();
+      }
+    } finally {
+      setScanAddingIp(null);
     }
-    setScanSelectedDevices(new Set());
-    if (added > 0) {
-      pushToast({ kind: 'success', message: `Đã thêm ${added} thiết bị` });
-      reload();
-    }
-    setScanAddingIp(null);
   };
 
   const filterChips: FilterChip[] = [];

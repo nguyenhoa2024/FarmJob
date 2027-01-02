@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { onDataChanged, useLiveLoad, usePageInRange } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient, triggerCsvDownload } from '../lib/api.ts';
@@ -161,6 +161,7 @@ export function PagesScreen() {
 
   // Selection surviving paging
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const selectedPagesCache = useRef(new Map<string, ManagedPage>());
   const [bulkAccount, setBulkAccount] = useState<AccountOption | null>(null);
   const [bulkStatus, setBulkStatus] = useState<AccessStatus>('AUTHORIZED');
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -297,6 +298,7 @@ export function PagesScreen() {
   );
 
   const pageIds = items.map((p) => p.id);
+  for (const p of items) selectedPagesCache.current.set(p.id, p);
   const allOnPageSelected =
     pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
   const someOnPageSelected =
@@ -306,7 +308,7 @@ export function PagesScreen() {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (allOnPageSelected) {
-        for (const id of pageIds) next.delete(id);
+        for (const id of pageIds) { next.delete(id); selectedPagesCache.current.delete(id); }
       } else {
         for (const id of pageIds) next.add(id);
       }
@@ -317,7 +319,7 @@ export function PagesScreen() {
   const toggleSelectRow = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
+      if (next.has(id)) { next.delete(id); selectedPagesCache.current.delete(id); }
       else next.add(id);
       return next;
     });
@@ -501,7 +503,7 @@ export function PagesScreen() {
     if (selectedIds.size === 0 || !interactionDeviceId) return;
     setInteractionBusy(true);
     try {
-      const selectedPages = items.filter(p => selectedIds.has(p.id));
+      const selectedPages = Array.from(selectedIds).map(id => selectedPagesCache.current.get(id)).filter((p): p is ManagedPage => !!p);
       let created = 0;
       for (const page of selectedPages) {
         const payload: Record<string, unknown> = {};
@@ -526,6 +528,7 @@ export function PagesScreen() {
       pushToast({ kind: 'success', message: t('pages.interaction.createdToast', { count: created }) });
       setInteractionOpen(false);
       setSelectedIds(new Set());
+      selectedPagesCache.current.clear();
       apiClient.getInteractionStats().then(setIStats).catch(() => {});
     } catch (err) {
       pushToast({
@@ -1503,7 +1506,8 @@ export function PagesScreen() {
         open={interactionOpen}
         onClose={() => setInteractionOpen(false)}
         title={t('pages.interaction.title')}
-        width="lg"
+        closeLabel={t('common.close')}
+        maxWidthClass="max-w-2xl"
       >
         <form onSubmit={(ev) => void handleCreateInteractions(ev)} className="space-y-4">
           <p className="text-[13px] text-[var(--fg-muted)]">

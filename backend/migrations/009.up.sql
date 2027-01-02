@@ -1,4 +1,6 @@
+-- @addcolumn
 ALTER TABLE pages ADD COLUMN note2 TEXT DEFAULT '';
+-- @addcolumn
 ALTER TABLE pages ADD COLUMN note3 TEXT DEFAULT '';
 
 DROP TRIGGER IF EXISTS pages_search_au;
