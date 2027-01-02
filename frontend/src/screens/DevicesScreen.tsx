@@ -1095,104 +1095,148 @@ export function DevicesScreen() {
             }
           />
         ) : isMobile ? (
-          /* Mobile List of Rows (< 768px) */
-          <div className="divide-y divide-[var(--border-subtle)]" data-testid="devices-mobile-list">
+          /* Mobile: XXTouch-style device cards */
+          <div className="space-y-2 p-2" data-testid="devices-mobile-list">
             {items.map((dev, idx) => {
               const stt = (pageParam - 1) * pageSizeParam + idx + 1;
-              let approvalTone: 'success' | 'warning' | 'danger' = 'success';
-              if (dev.approval === 'PENDING') approvalTone = 'warning';
-              else if (dev.approval === 'REVOKED') approvalTone = 'danger';
               const checked = selectedIds.has(dev.id);
+              const isOnline = dev.status === 'ONLINE';
+              const bat = dev.battery_level ?? -1;
+              const batPct = bat >= 0 ? Math.min(bat, 100) : -1;
+              const batColor = batPct > 50 ? '#34d399' : batPct > 20 ? '#fbbf24' : '#f87171';
 
               return (
                 <div
                   key={dev.id}
                   data-device-row={dev.id}
-                  className={`p-3.5 space-y-2 hover:bg-[var(--bg-hover)] ${
-                    checked ? 'bg-[var(--accent-soft)]' : ''
+                  className={`relative rounded-xl border transition-colors ${
+                    checked
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {allowModify ? (
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          aria-label={t('common.selectRow', { name: dev.name })}
-                          onChange={() => toggleSelectRow(dev.id)}
-                          className="h-5 w-5 accent-[var(--accent)] shrink-0"
-                        />
-                      ) : null}
-                      <span className="font-mono text-xs text-[var(--fg-muted)] tabular-nums">
-                        #{stt}
-                      </span>
-                      <a
-                        href={`#/devices/${encodeURIComponent(dev.id)}`}
-                        onClick={(ev) => {
-                          ev.preventDefault();
-                          navigate(`/devices/${encodeURIComponent(dev.id)}`);
-                        }}
-                        className="inline-flex min-h-10 items-center text-sm font-semibold text-[var(--accent)] hover:underline break-words"
-                      >
-                        {dev.name}
-                      </a>
-                    </div>
+                  <div className="flex items-center gap-3 p-3">
+                    {/* Checkbox */}
                     {allowModify ? (
-                      <Button
-                        compact
-                        variant="ghost"
-                        aria-label={`${t('common.edit')} ${dev.name}`}
-                        onClick={() => openInlineEdit(dev)}
-                      >
-                        <IconEdit width={14} height={14} />
-                      </Button>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={t('common.selectRow', { name: dev.name })}
+                        onChange={() => toggleSelectRow(dev.id)}
+                        className="h-5 w-5 accent-[var(--accent)] shrink-0"
+                      />
                     ) : null}
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={dev.status === 'ONLINE' ? 'success' : 'neutral'}>
-                      {t(`status.${dev.status}`)}
-                    </Badge>
-                    <Badge tone={approvalTone}>{t(`approval.${dev.approval}`)}</Badge>
-                    {dev.outdated ? (
-                      <Badge tone="warning">{t('device.outdatedBadge')}</Badge>
-                    ) : null}
-                    {dev.group_name ? (
-                      <Badge tone="neutral">{dev.group_name}</Badge>
-                    ) : null}
-                  </div>
-
-                  {dev.install_id ? (
-                    <div className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)] font-mono">
-                      <span title={dev.install_id}>{shortenId(dev.install_id)}</span>
-                      <InlineCopyButton
-                        value={dev.install_id}
-                        copyLabel={t('common.copy')}
-                        copiedLabel={t('common.copied')}
+                    {/* Device icon with status dot */}
+                    <div className="relative shrink-0">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-xl">
+                        📱
+                      </div>
+                      <span
+                        className={`absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--bg-surface)] ${
+                          isOnline ? 'bg-emerald-400' : 'bg-gray-400'
+                        }`}
                       />
                     </div>
-                  ) : null}
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--fg-secondary)]">
-                    <span>
-                      {dev.model ?? '—'}{dev.os_version ? ` · iOS ${dev.os_version}` : ''}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {dev.app_version ? `v${dev.app_version}` : '—'}{dev.app_build ? ` (${dev.app_build})` : ''}
-                    </span>
+                    {/* Info block */}
+                    <div className="min-w-0 flex-1">
+                      {/* Row 1: Name + STT */}
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={`#/devices/${encodeURIComponent(dev.id)}`}
+                          onClick={(ev) => { ev.preventDefault(); navigate(`/devices/${encodeURIComponent(dev.id)}`); }}
+                          className="text-sm font-semibold text-[var(--fg-primary)] truncate"
+                        >
+                          {dev.name}
+                        </a>
+                        <span className="shrink-0 text-[10px] font-mono text-[var(--fg-muted)]">#{stt}</span>
+                      </div>
+
+                      {/* Row 2: Model · iOS · Engine */}
+                      <div className="flex items-center gap-1.5 mt-0.5 text-xs text-[var(--fg-muted)]">
+                        {dev.model ? (
+                          <span className="inline-flex items-center rounded bg-[var(--bg-subtle)] px-1.5 py-px text-[10px] font-medium">
+                            {dev.model}
+                          </span>
+                        ) : null}
+                        {dev.os_version ? <span>iOS {dev.os_version}</span> : null}
+                        {dev.app_version ? <span className="font-mono">v{dev.app_version}</span> : null}
+                      </div>
+
+                      {/* Row 3: IP + Last seen */}
+                      <div className="flex items-center gap-2 mt-1 text-[11px] text-[var(--fg-muted)] font-mono">
+                        {showIpValues && dev.last_ip ? (
+                          <span>{dev.last_ip}</span>
+                        ) : null}
+                        <span className="tabular-nums">{fmtRelative(dev.last_seen_at)}</span>
+                      </div>
+                    </div>
+
+                    {/* Right side: battery + actions */}
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      {/* Battery bar */}
+                      {batPct >= 0 ? (
+                        <div className="flex items-center gap-1">
+                          <div className="relative h-2.5 w-8 overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+                            <div
+                              className="absolute inset-y-0 left-0 rounded-sm transition-all"
+                              style={{ width: `${batPct}%`, backgroundColor: batColor }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono tabular-nums" style={{ color: batColor }}>{batPct}%</span>
+                        </div>
+                      ) : null}
+
+                      {/* Approval badge */}
+                      {dev.approval !== 'APPROVED' ? (
+                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${
+                          dev.approval === 'PENDING' ? 'text-amber-400' : 'text-red-400'
+                        }`}>
+                          {t(`approval.${dev.approval}`)}
+                        </span>
+                      ) : null}
+
+                      {/* Quick actions */}
+                      {allowModify && !dev.deleted_at ? (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`${t('common.edit')} ${dev.name}`}
+                            onClick={() => openInlineEdit(dev)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <IconEdit width={14} height={14} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${t('devices.deleteBtn')} ${dev.name}`}
+                            onClick={() => setDeleteTarget(dev)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-red-400 cursor-pointer"
+                          >
+                            <IconTrash width={13} height={13} />
+                          </button>
+                        </div>
+                      ) : null}
+                      {dev.deleted_at ? (
+                        <Button compact variant="primary" onClick={() => void handleRestoreDevice(dev.id)}>
+                          {t('devices.restoreBtn')}
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
 
-                  {dev.note ? (
-                    <p className="text-xs text-[var(--fg-muted)] break-words">{dev.note}</p>
+                  {/* Bottom meta bar: group + note */}
+                  {(dev.group_name || dev.note) ? (
+                    <div className="flex items-center gap-2 border-t border-[var(--border-subtle)] px-3 py-1.5 text-[11px] text-[var(--fg-muted)]">
+                      {dev.group_name ? (
+                        <span className="inline-flex items-center rounded bg-[var(--bg-subtle)] px-1.5 py-px font-medium">{dev.group_name}</span>
+                      ) : null}
+                      {dev.note ? (
+                        <span className="truncate">{dev.note}</span>
+                      ) : null}
+                    </div>
                   ) : null}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)] tabular-nums">
-                    <span>
-                      {t('devices.col.battery')}: {formatBattery(dev.battery_level)} ·{' '}
-                      {t('devices.col.disk')}: {formatDiskMb(dev.free_disk_mb)}
-                    </span>
-                    <span>{fmtRelative(dev.last_seen_at)}</span>
-                  </div>
                 </div>
               );
             })}
@@ -1790,70 +1834,112 @@ export function DevicesScreen() {
         closeLabel={t('common.close')}
         busy={scanning}
         onClose={() => setScanOpen(false)}
-        maxWidthClass="max-w-2xl"
+        maxWidthClass={isMobile ? 'max-w-full' : 'max-w-2xl'}
       >
         {scanning ? (
-          <div className="space-y-3 py-6">
-            <div className="flex items-center justify-center gap-3">
-              <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--accent)]" />
+          <div className="space-y-4 py-8">
+            <div className="flex flex-col items-center gap-3">
+              <div className="relative h-16 w-16">
+                <div className="absolute inset-0 animate-ping rounded-full bg-[var(--accent)] opacity-20" />
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[var(--bg-subtle)]">
+                  <IconSearch width={28} height={28} className="text-[var(--accent)] animate-pulse" />
+                </div>
+              </div>
               <p className="text-sm font-medium text-[var(--fg-secondary)]">{t('devices.scanLanDesc')}</p>
             </div>
-            <div className="mx-auto h-1.5 w-64 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-              <div className="h-full animate-pulse rounded-full bg-[var(--accent)]" style={{width:'60%'}} />
+            <div className="mx-auto h-1.5 w-48 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div className="h-full rounded-full bg-[var(--accent)] animate-[scan_1.5s_ease-in-out_infinite]" />
             </div>
+            <style>{`@keyframes scan { 0% { width: 0%; margin-left: 0; } 50% { width: 60%; margin-left: 20%; } 100% { width: 0%; margin-left: 100%; } }`}</style>
           </div>
         ) : scanResults.length === 0 ? (
-          <p className="py-6 text-center text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
+          <div className="flex flex-col items-center gap-3 py-8">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-2xl">📡</div>
+            <p className="text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
+          </div>
         ) : (
           <>
-            <p className="mb-3 text-sm text-[var(--fg-secondary)]">
-              {t('devices.scanLanFound').replace('{count}', String(scanResults.length))}
-            </p>
-            <div className="max-h-[400px] space-y-2 overflow-y-auto">
+            {/* Summary bar */}
+            <div className="flex items-center justify-between mb-3 rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+              <span className="text-xs font-semibold text-[var(--fg-secondary)]">
+                {t('devices.scanLanFound').replace('{count}', String(scanResults.length))}
+              </span>
+              <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                {scanResults.filter(r => !r.already_added).length} {isMobile ? 'mới' : 'thiết bị mới'}
+              </span>
+            </div>
+
+            {/* Device list */}
+            <div className="max-h-[60vh] space-y-2 overflow-y-auto">
               {scanResults.map((item) => {
-                const batColor = item.battery > 50 ? 'text-[var(--status-ok)]' : item.battery > 20 ? 'text-[var(--status-warn)]' : 'text-[var(--status-err)]';
+                const bat = item.battery ?? -1;
+                const batPct = bat >= 0 ? Math.min(bat, 100) : -1;
+                const batColor = batPct > 50 ? '#34d399' : batPct > 20 ? '#fbbf24' : '#f87171';
                 return (
                   <div
                     key={item.ip}
-                    className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 ${
+                    className={`rounded-xl border p-3 transition-colors ${
                       item.already_added
-                        ? 'border-[var(--status-ok-border)] bg-[var(--status-ok-bg)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                        ? 'border-emerald-500/30 bg-emerald-500/5'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/30'
                     }`}
                   >
-                    {/* Device icon */}
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-lg">
-                      📱
-                    </div>
-                    {/* Info */}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-[var(--fg-primary)] truncate">{item.name}</span>
-                        <Badge tone="neutral">{item.model || item.service}</Badge>
+                    <div className="flex items-center gap-3">
+                      {/* Device icon with status */}
+                      <div className="relative shrink-0">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-xl">
+                          📱
+                        </div>
+                        <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 ${
+                          item.already_added
+                            ? 'border-emerald-500/10 bg-emerald-400'
+                            : 'border-[var(--bg-surface)] bg-blue-400'
+                        }`} />
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-xs text-[var(--fg-muted)]">
-                        <span className="font-mono">{item.ip}:{item.port}</span>
-                        {item.os_version ? <span>iOS {item.os_version}</span> : null}
-                        {item.engine_version ? <span>Engine {item.engine_version}</span> : null}
-                        {item.battery >= 0 ? (
-                          <span className={batColor}>🔋 {item.battery}%</span>
+
+                      {/* Info */}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm text-[var(--fg-primary)] truncate">{item.name}</span>
+                          {item.model ? (
+                            <span className="shrink-0 inline-flex items-center rounded bg-[var(--bg-subtle)] px-1.5 py-px text-[10px] font-medium text-[var(--fg-muted)]">
+                              {item.model}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                          <span className="font-mono">{item.ip}:{item.port}</span>
+                          {item.os_version ? <span>iOS {item.os_version}</span> : null}
+                          {item.engine_version ? <span className="font-mono">v{item.engine_version}</span> : null}
+                        </div>
+                      </div>
+
+                      {/* Right: battery + action */}
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        {batPct >= 0 ? (
+                          <div className="flex items-center gap-1">
+                            <div className="relative h-2.5 w-7 overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+                              <div className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${batPct}%`, backgroundColor: batColor }} />
+                            </div>
+                            <span className="text-[10px] font-mono tabular-nums" style={{ color: batColor }}>{batPct}%</span>
+                          </div>
                         ) : null}
+                        {item.already_added ? (
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400">
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                            Đã thêm
+                          </span>
+                        ) : (
+                          <Button
+                            compact
+                            variant="primary"
+                            disabled={scanAddingIp === item.ip}
+                            onClick={() => void handleScanAdd(item)}
+                          >
+                            {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
+                          </Button>
+                        )}
                       </div>
-                    </div>
-                    {/* Action */}
-                    <div className="shrink-0">
-                      {item.already_added ? (
-                        <Badge tone="success">✓ Đã thêm</Badge>
-                      ) : (
-                        <Button
-                          compact
-                          variant="primary"
-                          disabled={scanAddingIp === item.ip}
-                          onClick={() => void handleScanAdd(item)}
-                        >
-                          {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
-                        </Button>
-                      )}
                     </div>
                   </div>
                 );
