@@ -728,6 +728,9 @@ export async function startMockServer(opts?: {
         updated_at: isoOffset(-10 + i),
         group_id: grp?.id ?? null,
         group_name: grp?.name ?? null,
+        source: 'enrollment' as const,
+        deleted_at: null,
+        deleted_by: null,
       };
     });
 

@@ -130,12 +130,14 @@ export function open(path: string, slow: (name: string) => void = name => consol
     },
     devices(q: Row, since: string, min: string | null, exporting: boolean) {
       const clauses: string[] = [], args: Value[] = []
+      if (q.deleted === 'true') { clauses.push('deleted_at IS NOT NULL') }
+      else { clauses.push('deleted_at IS NULL') }
       if ('group_id' in q) { clauses.push('group_id is ?'); args.push(q.group_id === 'none' ? null : q.group_id) }
       if ('ids' in q) { clauses.push('id in (select value from json_each(?))'); args.push(JSON.stringify(q.ids.split(','))) }
       if (q.approval) { clauses.push('approval=?'); args.push(q.approval) }
       if (q.status) { clauses.push("case when approval='APPROVED' and last_seen_at>=? then 'ONLINE' else 'OFFLINE' end=?"); args.push(since, q.status) }
       if (q.outdated !== undefined) { clauses.push('outdated(app_version,?)=?'); args.push(min, +q.outdated) }
-      if (q.q) { clauses.push('(containsText(name,?) or containsText(model,?) or containsText(install_id,?))'); args.push(q.q, q.q, q.q) }
+      if (q.q) { clauses.push('(containsText(name,?) or containsText(model,?) or containsText(install_id,?) or containsText(last_ip,?))'); args.push(q.q, q.q, q.q, q.q) }
       const sort = q.sort === 'app_version' ? 'versionKey(app_version)' : ['name', 'last_seen_at', 'battery_level', 'model', 'os_version'].includes(q.sort) ? q.sort : 'created_at'
       return page('devices', clauses, args, sort + (q.order === 'asc' ? ' asc' : ' desc') + ',rowid desc', q, exporting ? -1 : undefined)
     },
@@ -175,7 +177,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     deviceByToken: (token: Value) => namedOne('deviceByToken', 'select * from devices where token=?', token),
     touch: (now: Value, sid: Value, before: Value) => namedRun('touch', 'update sessions set seen=? where hash=? and seen<=?', now, sid, before),
     passwordFor: (username: Value) => namedOne('passwordFor', 'select password from users where username=?', username),
-    authorized: (id: Value, token: Value) => namedOne('authorized', "select id from devices where id=? and token=? and approval='APPROVED'", id, token),
+    authorized: (id: Value, token: Value) => namedOne('authorized', "select id from devices where id=? and token=? and approval='APPROVED' and deleted_at is null", id, token),
     deviceById: (id: Value) => namedOne('deviceById', 'select * from devices where id=?', id),
     userByName: (username: Value) => namedOne('userByName', 'select * from users where username=?', username),
     loggedIn: (at: Value, id: Value) => namedRun('loggedIn', 'update users set last_login_at=? where id=?', at, id),
@@ -203,6 +205,10 @@ export function open(path: string, slow: (name: string) => void = name => consol
     incrementHour: (hour: Value) => namedRun('incrementHour', 'insert into hourly values(?,1) on conflict(hour) do update set count=count+1', hour),
     history: (device: Value, limit: Value) => namedAll('history', 'select received_at,app_version,battery_level,free_disk_mb,network from heartbeats where device_id=? order by received_at desc,rowid desc limit ?', device, limit),
     editDevice: (name: Value, note: Value, updated: Value, id: Value) => namedRun('editDevice', 'update devices set name=?,note=?,updated_at=? where id=?', name, note, updated, id),
+    softDeleteDevice: (id: Value, deletedAt: Value, deletedBy: Value) => namedRun('softDeleteDevice', 'update devices set deleted_at=?,deleted_by=?,token=null,updated_at=? where id=?', deletedAt, deletedBy, deletedAt, id),
+    restoreDevice: (id: Value, updated: Value) => namedRun('restoreDevice', "update devices set deleted_at=null,deleted_by=null,approval='PENDING',updated_at=? where id=?", updated, id),
+    addManualDevice: (id: Value, name: Value, ip: Value, model: Value, note: Value, groupId: Value, source: Value, created: Value) => namedRun('addManualDevice', "insert into devices(id,name,last_ip,model,note,group_id,source,approval,created_at,updated_at) values(?,?,?,?,?,?,?,'PENDING',?,?)", id, name, ip, model, note, groupId, source, created, created),
+    deviceByIp: (ip: Value) => namedOne('deviceByIp', 'select * from devices where last_ip=? and deleted_at is null', ip),
     approval: (state: Value, approvedAt: Value, keepToken: Value, updated: Value, id: Value) => namedRun('approval', 'update devices set approval=?,approved_at=?,token=case when ? then token else null end,updated_at=? where id=?', state, approvedAt, keepToken, updated, id),
     alert: (id: Value) => namedOne('alert', 'select * from alerts where id=?', id),
     ack: (user: Value, at: Value, id: Value) => namedRun('ack', "update alerts set state='ACKED',acked_by=?,acked_at=? where id=?", user, at, id),

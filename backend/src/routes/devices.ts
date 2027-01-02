@@ -23,12 +23,24 @@ export function devices(ctx: Context) {
     }
     case '/devices/bulk': {
       const edit = b.action === 'set_group'
-      if (edit !== ('group_id' in b)) fail(400, 'VALIDATION')
+      const del = b.action === 'delete'
+      if (edit !== ('group_id' in b) && !del) fail(400, 'VALIDATION')
       let changed = 0
       for (const key of b.ids) {
         const d = loadDevice(key)
-        if (edit ? d.group_id === b.group_id : d.approval === 'REVOKED' || b.action === 'approve' && d.approval !== 'PENDING') continue
-        devices({ ...ctx, id: key, path: edit ? '/devices/{id}' : '/devices/{id}/' + b.action, method: edit ? 'patch' : 'post', b: edit ? { group_id: b.group_id } : {} })
+        if (del) {
+          if (d.deleted_at) continue
+          repo.softDeleteDevice(key, at(), actor.username)
+          audit('device.deleted', 'device', key)
+          recordChange(repo, 'devices', key, d, { ...d, deleted_at: at(), deleted_by: actor.username }, at(), actor.username)
+          sync({ ...d, deleted_at: at() })
+        } else if (edit) {
+          if (d.group_id === b.group_id) continue
+          devices({ ...ctx, id: key, path: '/devices/{id}', method: 'patch', b: { group_id: b.group_id } })
+        } else {
+          if (d.approval === 'REVOKED' || b.action === 'approve' && d.approval !== 'PENDING') continue
+          devices({ ...ctx, id: key, path: '/devices/{id}/' + b.action, method: 'post', b: {} })
+        }
         changed++
       }
       return { changed, skipped: b.ids.length - changed }
@@ -79,11 +91,30 @@ export function devices(ctx: Context) {
     case '/devices/{id}/heartbeats':
       loadDevice(id)
       return { items: repo.history(id, q.limit ?? 100) }
+    case '/devices/{id}/restore': {
+      const d = loadDevice(id)
+      if (!d.deleted_at) fail(409, 'NOT_DELETED')
+      repo.restoreDevice(id, at())
+      audit('device.restored', 'device', id)
+      const updated = loadDevice(id)
+      recordChange(repo, 'devices', id, d, updated, at(), actor.username)
+      sync(updated)
+      return updated
+    }
     case '/devices/{id}':
     case '/devices/{id}/approve':
     case '/devices/{id}/revoke': {
       const d = loadDevice(id)
       if (method === 'get') return visible(d, actor.role)
+      if (method === 'delete') {
+        if (d.deleted_at) fail(409, 'ALREADY_DELETED')
+        repo.softDeleteDevice(id, at(), actor.username)
+        audit('device.deleted', 'device', id)
+        const updated = loadDevice(id)
+        recordChange(repo, 'devices', id, d, updated, at(), actor.username)
+        sync(updated)
+        return updated
+      }
       if (method === 'patch') {
         if ("group_id" in b) repo.assignDevice(id, b.group_id)
         repo.editDevice(b.name ?? d.name, b.note ?? d.note, at(), id)
@@ -101,6 +132,22 @@ export function devices(ctx: Context) {
     }
     case '/devices':
     case '/devices/export.csv': {
+      if (method === 'post' && path === '/devices') {
+        const name = (b.name ?? '').trim()
+        if (!name) fail(400, 'VALIDATION')
+        const ip = (b.ip ?? '').trim()
+        if (ip) {
+          const existing = repo.deviceByIp(ip)
+          if (existing) fail(409, 'DUPLICATE_IP')
+        }
+        const key = randomUUID()
+        repo.addManualDevice(key, name, ip || null, b.model ?? null, b.note ?? '', b.group_id ?? null, 'manual', at())
+        audit('device.created', 'device', key)
+        const d = loadDevice(key)
+        recordChange(repo, 'devices', key, null, d, at(), actor.username)
+        sync(d); res.code(201)
+        return d
+      }
       const result = repo.devices(q, iso(clock() - s.offline_after_seconds * 1000), s.min_app_version, path !== '/devices')
       const rows = result.items.map(r => visible(device(r, s), actor.role))
       if (path === '/devices') return { ...result, items: rows }

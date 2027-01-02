@@ -236,15 +236,38 @@ export const en: Record<TranslationKey, string> = {
   'devices.bulk.applyGroup': 'Apply group',
   'devices.bulk.approve': 'Approve selected',
   'devices.bulk.revoke': 'Revoke selected',
+  'devices.bulk.delete': 'Delete selected',
   'devices.bulk.approveTitle': 'Approve {count} selected phones',
   'devices.bulk.approveDesc':
     'Pending phones will be approved to report heartbeats. Phones in other states are skipped.',
   'devices.bulk.revokeTitle': 'Revoke {count} selected phones',
   'devices.bulk.revokeDesc':
     'Tokens for these phones stop working immediately and their open alerts are resolved.',
+  'devices.bulk.deleteTitle': 'Delete {count} selected phones',
+  'devices.bulk.deleteDesc':
+    'These phones will be soft-deleted and their tokens revoked. You can restore them later. No data on the phones is affected.',
+  'devices.addDevice': 'Add device',
+  'devices.addDeviceTitle': 'Add device by IP',
+  'devices.addDeviceNameLabel': 'Device name',
+  'devices.addDeviceIpLabel': 'IP address (LAN)',
+  'devices.addDeviceIpPlaceholder': '192.168.1.x',
+  'devices.addDeviceModelLabel': 'Model (optional)',
+  'devices.addDeviceModelPlaceholder': 'iPhone 15 Pro',
+  'devices.addedToast': 'Device added. Approval is PENDING.',
+  'devices.deleteBtn': 'Delete',
+  'devices.deleteTitle': 'Delete phone',
+  'devices.deleteDesc':
+    'This removes the management record and revokes the connection token. No data on the phone itself is affected. You can restore it later.',
+  'devices.deletedToast': 'Phone deleted.',
+  'devices.restoreBtn': 'Restore',
+  'devices.restoreTitle': 'Restore phone',
+  'devices.restoreDesc':
+    'The phone will be restored with PENDING approval. It needs to be re-approved before it can connect.',
+  'devices.restoredToast': 'Phone restored. Approval set to PENDING.',
+  'devices.showDeleted': 'Show deleted',
   'devices.emptyTitle': 'No matching phones',
   'devices.emptyDesc':
-    'Create an enrollment code to register a phone or adjust your active filters.',
+    'Create an enrollment code to register a phone, add one manually, or adjust your active filters.',
 
   // Device detail
   'deviceDetail.back': 'Back to phones',

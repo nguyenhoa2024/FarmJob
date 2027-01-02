@@ -157,6 +157,9 @@ export interface Device {
   updated_at: string;
   group_id: string | null;
   group_name: string | null;
+  source: 'enrollment' | 'manual' | 'mdns';
+  deleted_at: string | null;
+  deleted_by: string | null;
 }
 
 export interface Connection {
@@ -311,7 +314,7 @@ export interface GroupPatch {
 
 export interface DeviceBulkRequest {
   ids: string[];
-  action: 'set_group' | 'approve' | 'revoke';
+  action: 'set_group' | 'approve' | 'revoke' | 'delete';
   group_id?: string | null;
 }
 

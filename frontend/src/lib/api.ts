@@ -97,6 +97,7 @@ export interface DevicesQuery {
   order?: SortOrder;
   page?: number;
   page_size?: number;
+  deleted?: boolean;
 }
 
 export interface AccountsQuery {
@@ -387,6 +388,7 @@ export class ApiClient {
       order: query.order,
       page: query.page,
       page_size: query.page_size,
+      deleted: query.deleted || undefined,
     });
     return this.request<PaginatedResponse<Device>>('GET', `/devices${qs}`, { signal });
   }
@@ -434,6 +436,24 @@ export class ApiClient {
 
   async revokeDevice(id: string): Promise<Device> {
     return this.request<Device>('POST', `/devices/${encodeURIComponent(id)}/revoke`);
+  }
+
+  async deleteDevice(id: string): Promise<Device> {
+    return this.request<Device>('DELETE', `/devices/${encodeURIComponent(id)}`);
+  }
+
+  async restoreDevice(id: string): Promise<Device> {
+    return this.request<Device>('POST', `/devices/${encodeURIComponent(id)}/restore`);
+  }
+
+  async addManualDevice(body: {
+    name: string;
+    ip?: string;
+    model?: string;
+    note?: string;
+    group_id?: string | null;
+  }): Promise<Device> {
+    return this.request<Device>('POST', '/devices', { body });
   }
 
   async getDeviceHeartbeats(

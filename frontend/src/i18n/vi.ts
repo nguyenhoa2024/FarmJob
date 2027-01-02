@@ -233,15 +233,38 @@ export const vi = {
   'devices.bulk.applyGroup': 'Áp dụng nhóm',
   'devices.bulk.approve': 'Duyệt hàng loạt',
   'devices.bulk.revoke': 'Thu hồi hàng loạt',
+  'devices.bulk.delete': 'Xóa hàng loạt',
   'devices.bulk.approveTitle': 'Duyệt {count} điện thoại đã chọn',
   'devices.bulk.approveDesc':
     'Các thiết bị đang ở trạng thái chờ duyệt sẽ được cấp quyền gửi heartbeat. Các thiết bị khác sẽ được bỏ qua.',
   'devices.bulk.revokeTitle': 'Thu hồi quyền {count} điện thoại đã chọn',
   'devices.bulk.revokeDesc':
     'Token của các thiết bị này sẽ bị vô hiệu hóa ngay lập tức và cảnh báo mở sẽ được đóng.',
+  'devices.bulk.deleteTitle': 'Xóa {count} điện thoại đã chọn',
+  'devices.bulk.deleteDesc':
+    'Các thiết bị này sẽ bị xóa mềm và thu hồi token. Bạn có thể khôi phục sau. Dữ liệu trên điện thoại không bị ảnh hưởng.',
+  'devices.addDevice': 'Thêm thiết bị',
+  'devices.addDeviceTitle': 'Thêm thiết bị bằng IP',
+  'devices.addDeviceNameLabel': 'Tên thiết bị',
+  'devices.addDeviceIpLabel': 'Địa chỉ IP (LAN)',
+  'devices.addDeviceIpPlaceholder': '192.168.1.x',
+  'devices.addDeviceModelLabel': 'Model (tùy chọn)',
+  'devices.addDeviceModelPlaceholder': 'iPhone 15 Pro',
+  'devices.addedToast': 'Đã thêm thiết bị. Trạng thái duyệt: CHỜ DUYỆT.',
+  'devices.deleteBtn': 'Xóa',
+  'devices.deleteTitle': 'Xóa điện thoại',
+  'devices.deleteDesc':
+    'Thao tác này xóa bản ghi quản lý và thu hồi token kết nối. Dữ liệu trên điện thoại không bị ảnh hưởng. Bạn có thể khôi phục sau.',
+  'devices.deletedToast': 'Đã xóa điện thoại.',
+  'devices.restoreBtn': 'Khôi phục',
+  'devices.restoreTitle': 'Khôi phục điện thoại',
+  'devices.restoreDesc':
+    'Thiết bị sẽ được khôi phục với trạng thái CHỜ DUYỆT. Cần duyệt lại trước khi kết nối.',
+  'devices.restoredToast': 'Đã khôi phục. Trạng thái duyệt: CHỜ DUYỆT.',
+  'devices.showDeleted': 'Hiện đã xóa',
   'devices.emptyTitle': 'Chưa có điện thoại phù hợp',
   'devices.emptyDesc':
-    'Tạo mã ghép nối để đăng ký điện thoại mới hoặc xóa bộ lọc hiện tại.',
+    'Tạo mã ghép nối để đăng ký điện thoại mới, thêm thủ công, hoặc xóa bộ lọc hiện tại.',
 
   // Device detail
   'deviceDetail.back': 'Danh sách điện thoại',

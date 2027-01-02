@@ -41,8 +41,10 @@ import {
   IconDownload,
   IconEdit,
   IconKey,
+  IconPlus,
   IconRefresh,
   IconSearch,
+  IconTrash,
 } from '../components/icons.tsx';
 
 type OptionalColumnKey =
@@ -180,8 +182,25 @@ export function DevicesScreen() {
   // Persistent selection across pages
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkGroupId, setBulkGroupId] = useState<string>('');
-  const [bulkConfirm, setBulkConfirm] = useState<'approve' | 'revoke' | null>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<'approve' | 'revoke' | 'delete' | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Add device dialog
+  const [addOpen, setAddOpen] = useState(false);
+  const [addName, setAddName] = useState('');
+  const [addIp, setAddIp] = useState('');
+  const [addModel, setAddModel] = useState('');
+  const [addNote, setAddNote] = useState('');
+  const [addGroupId, setAddGroupId] = useState('');
+  const [addSaving, setAddSaving] = useState(false);
+  const [addErr, setAddErr] = useState<unknown>(null);
+
+  // Single delete confirm
+  const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // Show deleted devices toggle
+  const [showDeleted, setShowDeleted] = useState(false);
 
   // Inline edit name/note/group dialog
   const [editTarget, setEditTarget] = useState<Device | null>(null);
@@ -277,6 +296,7 @@ export function DevicesScreen() {
             order: orderParam,
             page: pageParam,
             page_size: pageSizeParam,
+            deleted: showDeleted || undefined,
           },
           signal,
         ),
@@ -292,6 +312,7 @@ export function DevicesScreen() {
       orderParam,
       pageParam,
       pageSizeParam,
+      showDeleted,
     ],
   );
 
@@ -506,6 +527,94 @@ export function DevicesScreen() {
     }
   };
 
+  const handleAddDevice = async (ev: FormEvent) => {
+    ev.preventDefault();
+    setAddSaving(true);
+    setAddErr(null);
+    try {
+      await apiClient.addManualDevice({
+        name: addName.trim(),
+        ip: addIp.trim() || undefined,
+        model: addModel.trim() || undefined,
+        note: addNote.trim() || undefined,
+        group_id: addGroupId === '' ? null : addGroupId,
+      });
+      pushToast({ kind: 'success', message: t('devices.addedToast') });
+      setAddOpen(false);
+      setAddName('');
+      setAddIp('');
+      setAddModel('');
+      setAddNote('');
+      setAddGroupId('');
+      reload(true);
+    } catch (err) {
+      setAddErr(err);
+    } finally {
+      setAddSaving(false);
+    }
+  };
+
+  const handleDeleteDevice = async () => {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
+    try {
+      await apiClient.deleteDevice(deleteTarget.id);
+      pushToast({ kind: 'success', message: t('devices.deletedToast') });
+      setDeleteTarget(null);
+      reload(true);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+      setDeleteTarget(null);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleRestoreDevice = async (id: string) => {
+    try {
+      await apiClient.restoreDevice(id);
+      pushToast({ kind: 'success', message: t('devices.restoredToast') });
+      reload(true);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiClient.bulkDevices({
+        ids: Array.from(selectedIds),
+        action: 'delete',
+      });
+      pushToast({
+        kind: 'success',
+        message: t('common.bulkResult', { changed: res.changed, skipped: res.skipped }),
+      });
+      setBulkConfirm(null);
+      setSelectedIds(new Set());
+      reload(true);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        message: tError(err),
+        requestId: err instanceof ApiError ? err.requestId : null,
+      });
+      setBulkConfirm(null);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const filterChips: FilterChip[] = [];
   if (qParam) {
     filterChips.push({
@@ -578,9 +687,19 @@ export function DevicesScreen() {
           <p className="text-[13px] text-[var(--fg-muted)]">{t('devices.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {allowEnroll ? (
+          {allowModify ? (
             <Button
               variant="primary"
+              onClick={() => { setAddOpen(true); setAddErr(null); }}
+              data-testid="add-device-btn"
+            >
+              <IconPlus width={14} height={14} />
+              <span>{t('devices.addDevice')}</span>
+            </Button>
+          ) : null}
+
+          {allowEnroll ? (
+            <Button
               onClick={() => navigate('/enrollment-codes')}
               data-testid="open-enrollment-codes-btn"
             >
@@ -645,6 +764,18 @@ export function DevicesScreen() {
               <IconDownload width={14} height={14} />
               <span>{exporting ? t('common.exporting') : t('common.exportCsv')}</span>
             </Button>
+          ) : null}
+
+          {allowModify ? (
+            <label className="flex min-h-10 lg:min-h-8 items-center gap-1.5 text-[13px] text-[var(--fg-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showDeleted}
+                onChange={() => setShowDeleted((v) => !v)}
+                className="accent-[var(--accent)]"
+              />
+              <span>{t('devices.showDeleted')}</span>
+            </label>
           ) : null}
 
           <Button onClick={() => reload()} aria-label={t('common.refresh')}>
@@ -859,6 +990,15 @@ export function DevicesScreen() {
               onClick={() => setBulkConfirm('revoke')}
             >
               {t('devices.bulk.revoke')}
+            </Button>
+            <Button
+              compact
+              variant="danger"
+              disabled={bulkBusy}
+              onClick={() => setBulkConfirm('delete')}
+            >
+              <IconTrash width={13} height={13} />
+              <span>{t('devices.bulk.delete')}</span>
             </Button>
             {allowExport ? (
               <Button
@@ -1272,15 +1412,38 @@ export function DevicesScreen() {
 
                       {allowModify ? (
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <Button
-                            compact
-                            variant="ghost"
-                            aria-label={`${t('common.edit')} ${dev.name}`}
-                            onClick={() => openInlineEdit(dev)}
-                          >
-                            <IconEdit width={13} height={13} />
-                            <span>{t('common.edit')}</span>
-                          </Button>
+                          <div className="inline-flex items-center gap-1">
+                            {dev.deleted_at ? (
+                              <Button
+                                compact
+                                variant="primary"
+                                aria-label={`${t('devices.restoreBtn')} ${dev.name}`}
+                                onClick={() => void handleRestoreDevice(dev.id)}
+                              >
+                                <span>{t('devices.restoreBtn')}</span>
+                              </Button>
+                            ) : (
+                              <>
+                                <Button
+                                  compact
+                                  variant="ghost"
+                                  aria-label={`${t('common.edit')} ${dev.name}`}
+                                  onClick={() => openInlineEdit(dev)}
+                                >
+                                  <IconEdit width={13} height={13} />
+                                  <span>{t('common.edit')}</span>
+                                </Button>
+                                <Button
+                                  compact
+                                  variant="ghost"
+                                  aria-label={`${t('devices.deleteBtn')} ${dev.name}`}
+                                  onClick={() => setDeleteTarget(dev)}
+                                >
+                                  <IconTrash width={13} height={13} />
+                                </Button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       ) : null}
                     </tr>
@@ -1397,18 +1560,22 @@ export function DevicesScreen() {
         </form>
       </Dialog>
 
-      {/* Bulk Approve / Revoke Confirm Dialog */}
+      {/* Bulk Approve / Revoke / Delete Confirm Dialog */}
       <Dialog
         open={bulkConfirm !== null}
         title={
           bulkConfirm === 'approve'
             ? t('devices.bulk.approveTitle', { count: selectedIds.size })
-            : t('devices.bulk.revokeTitle', { count: selectedIds.size })
+            : bulkConfirm === 'delete'
+              ? t('devices.bulk.deleteTitle', { count: selectedIds.size })
+              : t('devices.bulk.revokeTitle', { count: selectedIds.size })
         }
         description={
           bulkConfirm === 'approve'
             ? t('devices.bulk.approveDesc')
-            : t('devices.bulk.revokeDesc')
+            : bulkConfirm === 'delete'
+              ? t('devices.bulk.deleteDesc')
+              : t('devices.bulk.revokeDesc')
         }
         closeLabel={t('common.close')}
         busy={bulkBusy}
@@ -1419,13 +1586,133 @@ export function DevicesScreen() {
             {t('common.cancel')}
           </Button>
           <Button
-            variant={bulkConfirm === 'revoke' ? 'danger' : 'primary'}
+            variant={bulkConfirm === 'approve' ? 'primary' : 'danger'}
             disabled={bulkBusy}
-            onClick={() => void handleBulkApproveOrRevoke()}
+            onClick={() => {
+              if (bulkConfirm === 'delete') void handleBulkDelete();
+              else void handleBulkApproveOrRevoke();
+            }}
           >
             {bulkConfirm === 'approve'
               ? t('devices.bulk.approve')
-              : t('devices.bulk.revoke')}
+              : bulkConfirm === 'delete'
+                ? t('devices.bulk.delete')
+                : t('devices.bulk.revoke')}
+          </Button>
+        </div>
+      </Dialog>
+
+      {/* Add Device Dialog */}
+      <Dialog
+        open={addOpen}
+        title={t('devices.addDeviceTitle')}
+        closeLabel={t('common.close')}
+        busy={addSaving}
+        onClose={() => setAddOpen(false)}
+      >
+        <form onSubmit={(e) => void handleAddDevice(e)} className="space-y-3">
+          {addErr ? (
+            <div
+              role="alert"
+              className="rounded-md border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3 py-2.5 text-[13px] text-[var(--status-err)]"
+            >
+              {tError(addErr)}
+            </div>
+          ) : null}
+
+          <div>
+            <label htmlFor="add-dev-name" className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]">
+              {t('devices.addDeviceNameLabel')}
+            </label>
+            <input
+              id="add-dev-name"
+              type="text"
+              required
+              minLength={1}
+              maxLength={80}
+              value={addName}
+              onChange={(e) => setAddName(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="add-dev-ip" className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]">
+              {t('devices.addDeviceIpLabel')}
+            </label>
+            <input
+              id="add-dev-ip"
+              type="text"
+              maxLength={45}
+              placeholder={t('devices.addDeviceIpPlaceholder')}
+              value={addIp}
+              onChange={(e) => setAddIp(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="add-dev-model" className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]">
+              {t('devices.addDeviceModelLabel')}
+            </label>
+            <input
+              id="add-dev-model"
+              type="text"
+              maxLength={80}
+              placeholder={t('devices.addDeviceModelPlaceholder')}
+              value={addModel}
+              onChange={(e) => setAddModel(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="add-dev-group" className="mb-1 block text-[13px] font-medium text-[var(--fg-secondary)]">
+              {t('deviceDetail.groupLabel')}
+            </label>
+            <select
+              id="add-dev-group"
+              value={addGroupId}
+              onChange={(e) => setAddGroupId(e.target.value)}
+              className={`${SELECT_CLS} w-full`}
+            >
+              <option value="">{t('common.noGroup')}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button disabled={addSaving} onClick={() => setAddOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={addSaving}>
+              {addSaving ? t('common.saving') : t('devices.addDevice')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Single Delete Confirm Dialog */}
+      <Dialog
+        open={deleteTarget !== null}
+        title={t('devices.deleteTitle')}
+        description={t('devices.deleteDesc')}
+        closeLabel={t('common.close')}
+        busy={deleteBusy}
+        onClose={() => setDeleteTarget(null)}
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <Button disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={deleteBusy}
+            onClick={() => void handleDeleteDevice()}
+          >
+            {t('devices.deleteBtn')}
           </Button>
         </div>
       </Dialog>
