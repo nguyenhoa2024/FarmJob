@@ -743,6 +743,9 @@ export async function startMockServer(opts?: {
         source: 'enrollment' as const,
         deleted_at: null,
         deleted_by: null,
+        last_sync_at: i < 5 ? isoOffset(-60 + i * 10) : null,
+        sync_page_count: i < 5 ? 3 + i : 0,
+        account_uid: i < 5 ? `10000000000${num}` : null,
       };
     });
 
@@ -3627,6 +3630,64 @@ export async function startMockServer(opts?: {
           return;
         }
         sendJson(res, 200, pageOf(syncRunErrors.get(runId) ?? [], sp), reqId);
+        return;
+      }
+
+      // GET /sync/page-runs
+      if (method === 'GET' && subPath === '/sync/page-runs') {
+        sendJson(res, 200, pageOf([], sp), reqId);
+        return;
+      }
+
+      // GET /sync/page-runs/:id
+      const pageSyncRunMatch = /^\/sync\/page-runs\/([^/]+)$/.exec(subPath);
+      if (pageSyncRunMatch && method === 'GET') {
+        sendError(res, 404, 'NOT_FOUND', 'Page sync run not found', reqId);
+        return;
+      }
+
+      // GET /jobs
+      if (method === 'GET' && subPath === '/jobs') {
+        sendJson(res, 200, pageOf([], sp), reqId);
+        return;
+      }
+
+      // GET /jobs/:id
+      const jobIdMatch = /^\/jobs\/([^/]+)$/.exec(subPath);
+      if (jobIdMatch && method === 'GET') {
+        sendError(res, 404, 'NOT_FOUND', 'Job not found', reqId);
+        return;
+      }
+
+      // POST /jobs
+      if (method === 'POST' && subPath === '/jobs') {
+        const body = (await readJsonBody(req)) as { device_id: string; action: string; payload?: Record<string, unknown>; priority?: number };
+        sendJson(res, 201, {
+          id: crypto.randomUUID(),
+          device_id: body.device_id,
+          account_uid: null,
+          page_uid: null,
+          action: body.action,
+          payload: body.payload ?? {},
+          status: 'CREATED',
+          priority: body.priority ?? 0,
+          idempotency_key: null,
+          retry_count: 0,
+          max_retries: 3,
+          result_code: null,
+          error_code: null,
+          created_at: new Date().toISOString(),
+          claimed_at: null,
+          started_at: null,
+          completed_at: null,
+          expired_at: null,
+        }, reqId);
+        return;
+      }
+
+      // DELETE /jobs/:id (cancel)
+      if (jobIdMatch && method === 'DELETE') {
+        sendError(res, 404, 'NOT_FOUND', 'Job not found', reqId);
         return;
       }
 

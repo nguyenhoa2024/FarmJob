@@ -28,7 +28,7 @@ export function save(repo: Repo, table: string, old: Row | undefined, input: Row
     repo.run('insert into ' + table + '(search_text,name,status,note,' + link + ',source,synced_at,updated_at' + extra + ',id,uid,created_at) values(?,?,?,?,?,?,?,?' + ',?'.repeat(extraArgs.length) + ',?,?,?)', ...args, ...extraArgs, id, row.uid, at)
   }
   if (!accounts && row.account_id) {
-    repo.run('insert or ignore into page_managers(page_id,account_id,created_at) values(?,?,?)', id, row.account_id, at)
+    repo.run('insert or ignore into account_pages(page_id,account_id,created_at) values(?,?,?)', id, row.account_id, at)
   }
   return id
 }
@@ -89,6 +89,57 @@ export function metadata(c: Context) {
     if (!b.dry_run) audit(b.kind + '.imported', 'run', result.run_id!)
     return result
   }
+  if (table === 'jobs') {
+    if (method === 'get') {
+      if (id) {
+        const job = required(r.one('select * from jobs where id=?', id))
+        job.payload = JSON.parse(String(job.payload || '{}'))
+        job.attempts = r.jobAttempts(id)
+        return job
+      }
+      const result = r.jobs(q)
+      for (const j of result.items) j.payload = JSON.parse(String(j.payload || '{}'))
+      return result
+    }
+    if (method === 'delete' && id) {
+      const job = required(r.one('select * from jobs where id=?', id))
+      if (!['CREATED', 'QUEUED'].includes(String(job.status))) fail(409, 'INVALID_STATE')
+      r.cancelJob(id, now)
+      audit('job.cancelled', 'job', id)
+      return r.one('select * from jobs where id=?', id)
+    }
+    if (method === 'post') {
+      const deviceId = b.device_id
+      if (!deviceId) fail(400, 'VALIDATION')
+      required(r.deviceById(deviceId))
+      const action = (b.action ?? '').trim()
+      if (!action) fail(400, 'VALIDATION')
+
+      if (b.idempotency_key) {
+        const existing = r.jobByIdempotencyKey(b.idempotency_key)
+        if (existing) { existing.payload = JSON.parse(String(existing.payload || '{}')); return existing }
+      }
+
+      const jobId = randomUUID()
+      r.createJob(
+        jobId, deviceId,
+        b.account_uid ? String(b.account_uid) : null,
+        b.page_uid ? String(b.page_uid) : null,
+        action,
+        JSON.stringify(b.payload ?? {}),
+        b.priority ?? 0,
+        b.idempotency_key ?? null,
+        b.max_retries ?? 3,
+        now
+      )
+      audit('job.created', 'job', jobId)
+      res.code(201)
+      const created = r.job(jobId)!
+      created.payload = JSON.parse(String(created.payload || '{}'))
+      return created
+    }
+    fail(405, 'METHOD_NOT_ALLOWED')
+  }
   if (table === 'groups') {
     if (method === 'get') return { items: r.all(groups + (q.kind ? ' where kind=?' : '') + ' order by norm', ...q.kind ? [q.kind] : []) }
     const old = id ? required(r.one('select * from groups where id=?', id)) : undefined
@@ -115,7 +166,7 @@ export function metadata(c: Context) {
     return { items: r.all(
       'select p.id,p.uid,p.name,p.avatar,p.check_status,p.permission_status,p.status,p.note,p.last_checked_at,p.synced_at,p.created_at,p.updated_at,' +
       '(select uid from accounts where id=p.account_id) account_uid ' +
-      'from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=? order by p.name', id
+      'from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=? order by p.name', id
     ) }
   }
   const link = accounts ? 'group_id' : 'account_id'
@@ -123,9 +174,9 @@ export function metadata(c: Context) {
     ? 'a.id,a.uid,a.name,a.group_id,a.device_id,a.note,a.status,a.source,a.synced_at,a.created_at,a.updated_at,a.pages_count,' +
       "(select name from groups where id=a.group_id) group_name," +
       "(select name from devices where id=a.device_id) device_name," +
-      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='LIVE') live_count," +
-      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='DIE') die_count," +
-      "(select count(*) from page_managers pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status NOT IN ('LIVE','DIE')) unknown_count"
+      "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='LIVE') live_count," +
+      "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status='DIE') die_count," +
+      "(select count(*) from account_pages pm join pages p on p.id=pm.page_id where pm.account_id=a.id and p.check_status NOT IN ('LIVE','DIE')) unknown_count"
     : 'a.id,a.uid,a.name,a.note,a.status,a.account_id,a.avatar,a.check_status,a.permission_status,a.last_checked_at,a.created_at,a.updated_at,a.source,a.synced_at,' +
       '(select uid from accounts where id=a.account_id) account_uid,(select name from accounts where id=a.account_id) account_name'
   const get = (key: string) => required(r.one('select ' + fields + ' from ' + table + ' a where id=?', key))
@@ -165,9 +216,9 @@ export function metadata(c: Context) {
     if (del) {
       if (accounts) {
         for (const p of r.all('select * from pages where account_id=?', target)) save(r, 'pages', p, { account_id: null }, now, user)
-        r.run('delete from page_managers where account_id=?', target)
+        r.run('delete from account_pages where account_id=?', target)
       } else {
-        r.run('delete from page_managers where page_id=?', target)
+        r.run('delete from account_pages where page_id=?', target)
       }
       recordChange(r, table, target, old, undefined, now, user)
       r.run('delete from ' + table + ' where id=?', target)

@@ -210,6 +210,35 @@ export function open(path: string, slow: (name: string) => void = name => consol
     addManualDevice: (id: Value, name: Value, ip: Value, model: Value, note: Value, groupId: Value, source: Value, created: Value) => namedRun('addManualDevice', "insert into devices(id,name,last_ip,model,note,group_id,source,approval,created_at,updated_at) values(?,?,?,?,?,?,?,'PENDING',?,?)", id, name, ip, model, note, groupId, source, created, created),
     deviceByIp: (ip: Value) => namedOne('deviceByIp', 'select * from devices where last_ip=? and deleted_at is null', ip),
     allDeviceIps: () => all('select last_ip from devices where last_ip is not null and deleted_at is null').map((r: Row) => r.last_ip as string),
+    syncRunByDeviceAndSyncId: (deviceId: Value, syncId: Value) => namedOne('syncRunByDeviceAndSyncId', 'select * from page_sync_runs where device_id=? and sync_id=?', deviceId, syncId),
+    syncRuns: (q: Row) => {
+      const clauses: string[] = [], args: Value[] = []
+      if (q.device_id) { clauses.push('device_id=?'); args.push(q.device_id) }
+      if (q.account_uid) { clauses.push('account_uid=?'); args.push(q.account_uid) }
+      if (q.status) { clauses.push('status=?'); args.push(q.status) }
+      return page('page_sync_runs', clauses, args, 'received_at desc', q)
+    },
+    syncRunItems: (runId: Value) => namedAll('syncRunItems', 'select * from page_sync_items where run_id=? order by id', runId),
+    jobs: (q: Row) => {
+      const clauses: string[] = [], args: Value[] = []
+      if (q.device_id) { clauses.push('device_id=?'); args.push(q.device_id) }
+      if (q.account_uid) { clauses.push('account_uid=?'); args.push(q.account_uid) }
+      if (q.status) { clauses.push('status=?'); args.push(q.status) }
+      if (q.action) { clauses.push('action=?'); args.push(q.action) }
+      return page('jobs', clauses, args, q.sort === 'priority' ? 'priority desc,created_at desc' : 'created_at desc', q)
+    },
+    job: (id: Value) => namedOne('job', 'select * from jobs where id=?', id),
+    jobAttempts: (jobId: Value) => namedAll('jobAttempts', 'select * from job_attempts where job_id=? order by attempt', jobId),
+    createJob: (id: Value, deviceId: Value, accountUid: Value, pageUid: Value, action: Value, payload: Value, priority: Value, idempotencyKey: Value, maxRetries: Value, created: Value) => namedRun('createJob', "insert into jobs(id,device_id,account_uid,page_uid,action,payload,status,priority,idempotency_key,max_retries,created_at) values(?,?,?,?,?,?,'QUEUED',?,?,?,?)", id, deviceId, accountUid, pageUid, action, payload, priority, idempotencyKey, maxRetries, created),
+    jobByIdempotencyKey: (key: Value) => namedOne('jobByIdempotencyKey', 'select * from jobs where idempotency_key=?', key),
+    cancelJob: (id: Value, at: Value) => namedRun('cancelJob', "update jobs set status='CANCELLED',completed_at=? where id=? and status in ('CREATED','QUEUED')", at, id),
+    statusChecks: (q: Row) => {
+      const clauses: string[] = [], args: Value[] = []
+      if (q.page_id) { clauses.push('page_id=?'); args.push(q.page_id) }
+      if (q.status) { clauses.push('status=?'); args.push(q.status) }
+      return page('page_status_checks', clauses, args, 'created_at desc', q)
+    },
+    createStatusCheck: (pageId: Value, pageUid: Value, checkType: Value, created: Value) => namedRun('createStatusCheck', "insert into page_status_checks(page_id,page_uid,check_type,status,created_at) values(?,?,?,'PENDING',?)", pageId, pageUid, checkType, created),
     approval: (state: Value, approvedAt: Value, keepToken: Value, updated: Value, id: Value) => namedRun('approval', 'update devices set approval=?,approved_at=?,token=case when ? then token else null end,updated_at=? where id=?', state, approvedAt, keepToken, updated, id),
     alert: (id: Value) => namedOne('alert', 'select * from alerts where id=?', id),
     ack: (user: Value, at: Value, id: Value) => namedRun('ack', "update alerts set state='ACKED',acked_by=?,acked_at=? where id=?", user, at, id),

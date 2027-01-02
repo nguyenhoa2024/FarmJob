@@ -37,6 +37,8 @@ import type {
   Integration,
   IntegrationsResponse,
   ItemsResponse,
+  Job,
+  JobCreate,
   ManagedPage,
   ManagedPageBulkRequest,
   ManagedPageCreate,
@@ -45,6 +47,8 @@ import type {
   MetricRange,
   Overview,
   PageQuery,
+  PageSyncItem,
+  PageSyncRun,
   PaginatedResponse,
   Permission,
   Role,
@@ -709,6 +713,43 @@ export class ApiClient {
       `/sync/runs/${encodeURIComponent(id)}/errors${buildQueryString({ ...query })}`,
       { signal },
     );
+  }
+
+  // Page Sync Runs (phone sync history)
+  async getPageSyncRuns(
+    query: { device_id?: string; account_uid?: string; status?: string; page?: number; page_size?: number },
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<PageSyncRun>> {
+    const qs = buildQueryString(query);
+    return this.request<PaginatedResponse<PageSyncRun>>('GET', `/sync/page-runs${qs}`, { signal });
+  }
+
+  async getPageSyncRunDetail(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<PageSyncRun & { items: PageSyncItem[] }> {
+    return this.request('GET', `/sync/page-runs/${encodeURIComponent(id)}`, { signal });
+  }
+
+  // Jobs
+  async getJobs(
+    query: { device_id?: string; account_uid?: string; status?: string; action?: string; page?: number; page_size?: number },
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<Job>> {
+    const qs = buildQueryString(query);
+    return this.request<PaginatedResponse<Job>>('GET', `/jobs${qs}`, { signal });
+  }
+
+  async getJob(id: string, signal?: AbortSignal): Promise<Job> {
+    return this.request<Job>('GET', `/jobs/${encodeURIComponent(id)}`, { signal });
+  }
+
+  async createJob(body: JobCreate): Promise<Job> {
+    return this.request<Job>('POST', '/jobs', { body });
+  }
+
+  async cancelJob(id: string): Promise<Job> {
+    return this.request<Job>('DELETE', `/jobs/${encodeURIComponent(id)}`);
   }
 
   // Integrations (Admin)

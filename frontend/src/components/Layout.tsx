@@ -269,6 +269,20 @@ export function Layout({ children }: { children: ReactNode }) {
       section: 'management',
       visible: true,
     },
+    {
+      path: '/jobs',
+      labelKey: 'nav.jobs',
+      icon: (p) => <IconActivity {...p} />,
+      section: 'management',
+      visible: true,
+    },
+    {
+      path: '/page-sync-history',
+      labelKey: 'nav.pageSyncHistory',
+      icon: (p) => <IconHistory {...p} />,
+      section: 'management',
+      visible: true,
+    },
     // TÍCH HỢP
     {
       path: '/integrations',

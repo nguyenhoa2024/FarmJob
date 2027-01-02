@@ -51,6 +51,7 @@ const VALID_DATA_CHANGES = new Set<DataChange>([
   'devices',
   'sync',
   'integrations',
+  'jobs',
 ]);
 
 type StreamEventName = (typeof STREAM_EVENT_NAMES)[number];

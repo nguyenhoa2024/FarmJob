@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FarmJob Console API
-  version: 1.6.0
+  version: 2.0.0
   description: |
     Times are UTC ISO-8601 strings with milliseconds. Every object schema rejects unknown fields (400 VALIDATION).
     Errors always use the Error schema and carry x-request-id. Lists return {items, total, page, page_size}.
@@ -105,6 +105,150 @@ paths:
         content) or INVALID_EVENT. One bad event never fails the batch.
       requestBody: {content: {application/json: {schema: {type: object, additionalProperties: false, required: [schema_version, events], properties: {schema_version: {const: 1}, events: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DeviceEvent'}}}}}}}
       responses: {'200': {description: '{results: [{event_id, result, code?}]}', content: {application/json: {schema: {$ref: '#/components/schemas/Batch'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /phone/register:
+    post:
+      security: []
+      summary: 'Lua bridge registration. Creates a PENDING device with source=lua. Returns device_id and approval status. If install_id already exists and not REVOKED, returns ALREADY_REGISTERED.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [install_id, name]
+              properties:
+                install_id: {type: string, minLength: 1}
+                name: {type: string, minLength: 1, maxLength: 80}
+                model: {type: string, maxLength: 80}
+                ios_version: {type: string, maxLength: 20}
+                app_version: {type: string, maxLength: 20}
+                app_id: {type: string, maxLength: 100}
+      responses:
+        '200': {description: '{device_id, approval, message}'}
+        '4XX': {$ref: '#/components/responses/Error'}
+  /phone/heartbeat:
+    post:
+      security: [{device: []}]
+      summary: 'Lua bridge heartbeat. Updates device info and optional account_uid. Returns server_time and config.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ios_version: {type: string}
+                app_version: {type: string}
+                app_build: {type: string}
+                battery_level: {type: number}
+                free_disk_mb: {type: integer}
+                network: {type: string}
+                account_uid: {type: string}
+      responses:
+        '200': {description: '{server_time, heartbeat_interval_seconds, min_app_version}'}
+        '4XX': {$ref: '#/components/responses/Error'}
+  /phone/page-sync:
+    post:
+      security: [{device: []}]
+      summary: |
+        Lua bridge page sync. Receives pages from FarmKit via Lua, upserts accounts and pages.
+        Deduplicates by sync_id — returns DUPLICATE for already-processed syncs.
+        Pages missing from payload are marked STALE, never auto-deleted.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sync_id, account, pages]
+              properties:
+                schema_version: {type: integer, default: 1}
+                sync_id: {type: string, minLength: 1}
+                install_id: {type: string}
+                app_id: {type: string}
+                app_version: {type: string}
+                ios_version: {type: string}
+                occurred_at: {type: string, format: date-time}
+                account:
+                  type: object
+                  required: [uid]
+                  properties:
+                    uid: {type: string, minLength: 1}
+                    name: {type: string}
+                pages:
+                  type: array
+                  items:
+                    type: object
+                    required: [uid]
+                    properties:
+                      uid: {type: string, minLength: 1}
+                      name: {type: string}
+                      avatar_url: {type: [string, 'null']}
+                      status: {type: string, enum: [LIVE, DIE, UNKNOWN]}
+                      source: {type: string, default: farmkit}
+                      observed_at: {type: string, format: date-time}
+      responses:
+        '200':
+          description: '{sync_id, run_id, status, total_pages, new_pages, updated_pages, removed_pages}'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sync_id: {type: string}
+                  run_id: {type: string}
+                  status: {type: string, enum: [ACCEPTED, DUPLICATE]}
+                  total_pages: {type: integer}
+                  new_pages: {type: integer}
+                  updated_pages: {type: integer}
+                  removed_pages: {type: integer}
+        '4XX': {$ref: '#/components/responses/Error'}
+  /phone/sync-status:
+    get:
+      security: [{device: []}]
+      summary: 'Returns sync history for the authenticated device. Newest first.'
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200': {description: '{device_id, last_sync, recent_syncs[]}'}
+        '4XX': {$ref: '#/components/responses/Error'}
+  /phone/jobs/pull:
+    post:
+      security: [{device: []}]
+      summary: 'Pull pending jobs for this device. Claims jobs with a 5-minute lease. Expired leases are auto-released.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                limit: {type: integer, minimum: 1, maximum: 20, default: 5}
+      responses:
+        '200':
+          description: '{jobs: [{job_id, action, status, account_uid, page_uid, payload, lease_token, lease_expires_at}], server_time}'
+        '4XX': {$ref: '#/components/responses/Error'}
+  /phone/jobs/report:
+    post:
+      security: [{device: []}]
+      summary: 'Report job result. Auto-retries on FAILED if under max_retries. Valid statuses: SUCCESS, FAILED, SKIPPED.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [job_id, status]
+              properties:
+                job_id: {type: string}
+                status: {type: string, enum: [SUCCESS, FAILED, SKIPPED]}
+                result_code: {type: string}
+                error_code: {type: string}
+                error_message: {type: string}
+      responses:
+        '200': {description: '{job_id, status, acknowledged}'}
+        '409': {description: 'INVALID_STATE — job not in CLAIMED/RUNNING state'}
+        '4XX': {$ref: '#/components/responses/Error'}
   /activity:
     get:
       summary: System and audit log, newest first. Rows are append-only.
@@ -273,6 +417,57 @@ paths:
       summary: 'operator+. Body up to 6 MB, at most 20000 rows, one transaction. dry_run checks everything and writes nothing. A file with a column or value that looks like a password, cookie, access token or 2FA secret is refused as a whole: 400 FORBIDDEN_FIELD, and nothing of it is stored or logged. 400 UNREADABLE_FILE, 400 TOO_MANY_ROWS. Formats: see ImportRequest.'
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/ImportRequest'}}}}
       responses: {'200': {description: ImportResult, content: {application/json: {schema: {$ref: '#/components/schemas/ImportResult'}}}}, '4XX': {$ref: '#/components/responses/Error'}, '5XX': {$ref: '#/components/responses/Error'}}
+  /sync/page-runs:
+    get:
+      summary: 'Page sync history from phones. Newest first.'
+      parameters:
+        - {name: device_id, in: query, schema: {type: string}}
+        - {name: account_uid, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [ACCEPTED, DUPLICATE, FAILED]}}
+        - {$ref: '#/components/parameters/page'}
+        - {$ref: '#/components/parameters/page_size'}
+      responses: {'200': {description: PageSyncRunList}, '4XX': {$ref: '#/components/responses/Error'}}
+  /sync/page-runs/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      summary: 'Details of a single page sync run with its items.'
+      responses: {'200': {description: PageSyncRunDetail}, '4XX': {$ref: '#/components/responses/Error'}}
+  /jobs:
+    get:
+      summary: 'operator+. List jobs with filters.'
+      parameters:
+        - {name: device_id, in: query, schema: {type: string}}
+        - {name: account_uid, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [CREATED, QUEUED, CLAIMED, RUNNING, SUCCESS, FAILED, RETRYING, SKIPPED, CANCELLED, EXPIRED]}}
+        - {name: action, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/page'}
+        - {$ref: '#/components/parameters/page_size'}
+      responses: {'200': {description: JobList}, '4XX': {$ref: '#/components/responses/Error'}}
+    post:
+      summary: 'operator+. Create a job for a device.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [device_id, action]
+              properties:
+                device_id: {type: string}
+                account_uid: {type: string}
+                page_uid: {type: string}
+                action: {type: string, minLength: 1}
+                payload: {type: object}
+                priority: {type: integer, default: 0}
+                idempotency_key: {type: string}
+                max_retries: {type: integer, default: 3}
+      responses: {'201': {description: Job}, '409': {description: 'DUPLICATE_KEY'}, '4XX': {$ref: '#/components/responses/Error'}}
+  /jobs/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {summary: 'Job details with attempts.', responses: {'200': {description: JobDetail}, '4XX': {$ref: '#/components/responses/Error'}}}
+    delete:
+      summary: 'operator+. Cancel a CREATED or QUEUED job.'
+      responses: {'200': {description: Job}, '409': {description: 'INVALID_STATE'}, '4XX': {$ref: '#/components/responses/Error'}}
   /sync/status:
     get:
       summary: 'Freshness of every data source.'

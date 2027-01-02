@@ -3,6 +3,14 @@ import { required, type Context } from './context.ts'
 import { list } from './metadata.ts'
 
 export function reports({ path, repo: r, q, id, devicesEnabled, service, clock }: Context) {
+  if (path === '/sync/page-runs/{id}') {
+    const run = required(r.one('select * from page_sync_runs where id=?', id))
+    const items = r.syncRunItems(id)
+    return { ...run, items }
+  }
+  if (path === '/sync/page-runs') {
+    return r.syncRuns(q)
+  }
   if (path.endsWith('/errors')) {
     required(r.one('select id from runs where id=?', id))
     return list(r, q, 'line,uid,code', 'row_errors where run_id=?', [id], 'line')

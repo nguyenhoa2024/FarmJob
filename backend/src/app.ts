@@ -9,6 +9,7 @@ import { Failure, fail, publicUser, type Context } from './routes/context.ts'
 import { users } from './routes/users.ts'
 import { dashboard } from './routes/dashboard.ts'
 import { devices } from './routes/devices.ts'
+import { phone } from './routes/phone.ts'
 import { alerts } from './routes/alerts.ts'
 
 import { resolve, sep } from 'node:path'
@@ -133,7 +134,7 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
             if (!importing && clock() - u.seen >= 60000) repo.touch(clock(), sid, clock() - 60000)
             return u
           }
-          const deviceRoute = path.startsWith('/device') || path === '/enrollment-codes'
+          const deviceRoute = path.startsWith('/device') || path.startsWith('/phone/') || path === '/enrollment-codes'
           if (!c.devicesEnabled && security[0]?.device) fail(404, 'MODULE_DISABLED')
           while (importing && !path.startsWith('/health/') && (c.dbPath === ':memory:' || method !== 'get' || path.endsWith('.csv') || path.endsWith('/callback'))) await importing.catch(() => { })
           const auth = authorize()
@@ -220,8 +221,9 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
               changed: () => { dirty = true }, notify: (name, row) => pending.push([name, row])
             }
             if (path === '/stats' || path.startsWith('/sync/')) return reports(ctx)
-            if (/^\/(accounts|pages|groups|imports)/.test(path)) return metadata(ctx)
+            if (/^\/(accounts|pages|groups|imports|jobs)/.test(path)) return metadata(ctx)
             if (path.startsWith('/auth/') || path.startsWith('/users')) return users(ctx)
+            if (path.startsWith('/phone/')) return phone(ctx)
             if (path.startsWith('/device') || path === '/enrollment-codes') return devices(ctx)
             if (path.startsWith('/alerts') || path.startsWith('/activity')) return alerts(ctx)
             return dashboard(ctx)
@@ -232,7 +234,9 @@ export function buildApp({ config, clock = Date.now, loops = true, readMetrics, 
               case 'imports': invalidate('sync', 'groups', 'accounts', 'pages'); break
               case 'groups': invalidate('groups', 'devices', 'accounts'); break
               case 'devices': case 'device': invalidate('devices', 'groups'); break
+              case 'phone': invalidate('devices', 'accounts', 'pages', 'sync'); break
               case 'accounts': case 'pages': invalidate('accounts', 'pages', 'groups', 'integrations'); break
+              case 'jobs': invalidate('jobs'); break
             }
           }
           return answer

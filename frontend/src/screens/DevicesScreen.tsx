@@ -60,7 +60,10 @@ type OptionalColumnKey =
   | 'disk'
   | 'network'
   | 'lastIp'
-  | 'installId';
+  | 'installId'
+  | 'lastSync'
+  | 'syncPages'
+  | 'accountUid';
 
 const ALL_OPTIONAL_COLUMNS: Array<{
   key: OptionalColumnKey;
@@ -80,6 +83,9 @@ const ALL_OPTIONAL_COLUMNS: Array<{
   { key: 'network', labelKey: 'devices.col.network', defaultVisible: false },
   { key: 'lastIp', labelKey: 'devices.col.lastIp', defaultVisible: false },
   { key: 'installId', labelKey: 'devices.col.installId', defaultVisible: false },
+  { key: 'lastSync', labelKey: 'devices.col.lastSync', defaultVisible: false },
+  { key: 'syncPages', labelKey: 'devices.col.syncPages', defaultVisible: false },
+  { key: 'accountUid', labelKey: 'devices.col.accountUid', defaultVisible: false },
 ];
 
 const DEFAULT_VISIBLE_SET = new Set<OptionalColumnKey>(
@@ -1280,6 +1286,21 @@ export function DevicesScreen() {
                       {t('devices.col.installId')}
                     </th>
                   ) : null}
+                  {visibleCols.has('lastSync') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.lastSync')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('syncPages') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.syncPages')}
+                    </th>
+                  ) : null}
+                  {visibleCols.has('accountUid') ? (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      {t('devices.col.accountUid')}
+                    </th>
+                  ) : null}
                   {allowModify ? (
                     <th className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
                       {t('common.actions')}
@@ -1451,6 +1472,24 @@ export function DevicesScreen() {
                       {visibleCols.has('installId') ? (
                         <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-muted)]">
                           {dev.install_id}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('lastSync') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-muted)]">
+                          {fmtDateTime(dev.last_sync_at)}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('syncPages') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-[var(--fg-secondary)]">
+                          {dev.sync_page_count}
+                        </td>
+                      ) : null}
+
+                      {visibleCols.has('accountUid') ? (
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-[var(--fg-secondary)]">
+                          {dev.account_uid ?? '—'}
                         </td>
                       ) : null}
 

@@ -300,6 +300,23 @@ export function integrationStateTone(
   return 'neutral';
 }
 
+export function jobStatusTone(status: string): BadgeTone {
+  if (status === 'SUCCESS') return 'success';
+  if (status === 'RUNNING' || status === 'CLAIMED') return 'accent';
+  if (status === 'CREATED' || status === 'QUEUED') return 'neutral';
+  if (status === 'RETRYING') return 'warning';
+  if (status === 'FAILED' || status === 'EXPIRED') return 'danger';
+  if (status === 'CANCELLED' || status === 'SKIPPED') return 'neutral';
+  return 'neutral';
+}
+
+export function syncRunStatusTone(status: string): BadgeTone {
+  if (status === 'ACCEPTED') return 'success';
+  if (status === 'DUPLICATE') return 'warning';
+  if (status === 'FAILED') return 'danger';
+  return 'neutral';
+}
+
 export function checkStatusTone(
   status: string,
 ): BadgeTone {

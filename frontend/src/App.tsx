@@ -24,6 +24,8 @@ import { ApiDocsScreen } from './screens/ApiDocsScreen.tsx';
 import { AiBoardScreen } from './screens/AiBoardScreen.tsx';
 import { UsersScreen } from './screens/UsersScreen.tsx';
 import { PermissionsScreen } from './screens/PermissionsScreen.tsx';
+import { JobsScreen } from './screens/JobsScreen.tsx';
+import { PageSyncHistoryScreen } from './screens/PageSyncHistoryScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 
 function AppRouter() {
@@ -102,6 +104,10 @@ function AppRouter() {
       screen = <SyncStatusScreen />;
     } else if (route.path === '/sync-history') {
       screen = <SyncHistoryScreen />;
+    } else if (route.path === '/jobs') {
+      screen = <JobsScreen />;
+    } else if (route.path === '/page-sync-history') {
+      screen = <PageSyncHistoryScreen />;
     } else if (route.path === '/integrations') {
       screen = <IntegrationsScreen />;
     } else if (route.path === '/alerts') {

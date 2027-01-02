@@ -40,7 +40,8 @@ export type DataChange =
   | 'groups'
   | 'devices'
   | 'sync'
-  | 'integrations';
+  | 'integrations'
+  | 'jobs';
 export type RunState = 'RUNNING' | 'SUCCESS' | 'PARTIAL' | 'FAILED';
 export type ImportFormat = 'txt' | 'csv' | 'json';
 export type DuplicatePolicy = 'skip' | 'update';
@@ -157,9 +158,12 @@ export interface Device {
   updated_at: string;
   group_id: string | null;
   group_name: string | null;
-  source: 'enrollment' | 'manual' | 'mdns';
+  source: 'enrollment' | 'manual' | 'mdns' | 'lua';
   deleted_at: string | null;
   deleted_by: string | null;
+  last_sync_at: string | null;
+  sync_page_count: number;
+  account_uid: string | null;
 }
 
 export interface Connection {
@@ -323,7 +327,10 @@ export interface BulkResult {
   skipped: number;
 }
 
-export type CheckStatus = 'LIVE' | 'DIE' | 'UNKNOWN' | 'PERMISSION_DENIED' | 'RATE_LIMITED' | 'NO_INTERNET' | 'INVALID_UID';
+export type CheckStatus = 'LIVE' | 'DIE' | 'UNKNOWN' | 'STALE' | 'PERMISSION_DENIED' | 'RATE_LIMITED' | 'NO_INTERNET' | 'INVALID_UID';
+
+export type JobStatus = 'CREATED' | 'QUEUED' | 'CLAIMED' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'RETRYING' | 'SKIPPED' | 'CANCELLED' | 'EXPIRED';
+export type SyncRunStatus = 'ACCEPTED' | 'DUPLICATE' | 'FAILED';
 
 export interface Account {
   id: string;
@@ -600,6 +607,83 @@ export interface SystemMetricsResponse {
 export interface AiTasksResponse {
   available: boolean;
   items: AiTask[];
+}
+
+export interface PageSyncRun {
+  id: string;
+  device_id: string;
+  sync_id: string;
+  account_uid: string;
+  account_name: string | null;
+  schema_version: number;
+  app_id: string | null;
+  app_version: string | null;
+  ios_version: string | null;
+  install_id: string | null;
+  total_pages: number;
+  new_pages: number;
+  updated_pages: number;
+  removed_pages: number;
+  status: SyncRunStatus;
+  occurred_at: string | null;
+  received_at: string;
+}
+
+export interface PageSyncItem {
+  id: number;
+  run_id: string;
+  page_uid: string;
+  page_name: string | null;
+  avatar_url: string | null;
+  status: string | null;
+  source: string;
+  observed_at: string | null;
+  action: 'CREATED' | 'UPDATED' | 'UNCHANGED' | 'REMOVED';
+}
+
+export interface Job {
+  id: string;
+  device_id: string | null;
+  account_uid: string | null;
+  page_uid: string | null;
+  action: string;
+  payload: Record<string, unknown>;
+  status: JobStatus;
+  priority: number;
+  idempotency_key: string | null;
+  retry_count: number;
+  max_retries: number;
+  result_code: string | null;
+  error_code: string | null;
+  created_at: string;
+  claimed_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  expired_at: string | null;
+  attempts?: JobAttempt[];
+}
+
+export interface JobAttempt {
+  id: number;
+  job_id: string;
+  attempt: number;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  result_code: string | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface JobCreate {
+  device_id: string;
+  account_uid?: string;
+  page_uid?: string;
+  action: string;
+  payload?: Record<string, unknown>;
+  priority?: number;
+  idempotency_key?: string;
+  max_retries?: number;
 }
 
 export type SseConnectionState =
