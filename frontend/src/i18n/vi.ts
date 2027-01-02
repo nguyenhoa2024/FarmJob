@@ -262,6 +262,13 @@ export const vi = {
     'Thiết bị sẽ được khôi phục với trạng thái CHỜ DUYỆT. Cần duyệt lại trước khi kết nối.',
   'devices.restoredToast': 'Đã khôi phục. Trạng thái duyệt: CHỜ DUYỆT.',
   'devices.showDeleted': 'Hiện đã xóa',
+  'devices.scanLan': 'Quét mạng LAN',
+  'devices.scanLanTitle': 'Quét thiết bị trong mạng LAN',
+  'devices.scanLanDesc': 'Đang quét mạng qua mDNS/Bonjour…',
+  'devices.scanLanEmpty': 'Không tìm thấy thiết bị nào trên mạng.',
+  'devices.scanLanFound': 'Tìm thấy {count} thiết bị trên mạng.',
+  'devices.scanLanAdd': 'Thêm',
+  'devices.scanLanAlready': 'Đã thêm',
   'devices.emptyTitle': 'Chưa có điện thoại phù hợp',
   'devices.emptyDesc':
     'Tạo mã ghép nối để đăng ký điện thoại mới, thêm thủ công, hoặc xóa bộ lọc hiện tại.',

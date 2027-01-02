@@ -209,6 +209,7 @@ export function open(path: string, slow: (name: string) => void = name => consol
     restoreDevice: (id: Value, updated: Value) => namedRun('restoreDevice', "update devices set deleted_at=null,deleted_by=null,approval='PENDING',updated_at=? where id=?", updated, id),
     addManualDevice: (id: Value, name: Value, ip: Value, model: Value, note: Value, groupId: Value, source: Value, created: Value) => namedRun('addManualDevice', "insert into devices(id,name,last_ip,model,note,group_id,source,approval,created_at,updated_at) values(?,?,?,?,?,?,?,'PENDING',?,?)", id, name, ip, model, note, groupId, source, created, created),
     deviceByIp: (ip: Value) => namedOne('deviceByIp', 'select * from devices where last_ip=? and deleted_at is null', ip),
+    allDeviceIps: () => all('select last_ip from devices where last_ip is not null and deleted_at is null').map((r: Row) => r.last_ip as string),
     approval: (state: Value, approvedAt: Value, keepToken: Value, updated: Value, id: Value) => namedRun('approval', 'update devices set approval=?,approved_at=?,token=case when ? then token else null end,updated_at=? where id=?', state, approvedAt, keepToken, updated, id),
     alert: (id: Value) => namedOne('alert', 'select * from alerts where id=?', id),
     ack: (user: Value, at: Value, id: Value) => namedRun('ack', "update alerts set state='ACKED',acked_by=?,acked_at=? where id=?", user, at, id),

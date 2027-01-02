@@ -285,6 +285,9 @@ function buildOpenApiDoc(): Record<string, unknown> {
       '/devices/bulk': {
         post: { summary: 'Bulk set_group, approve, or revoke phones', responses: { '200': { description: 'BulkResult' } } },
       },
+      '/devices/scan': {
+        post: { summary: 'Scan LAN for mDNS/Bonjour devices', responses: { '200': { description: 'ScanResult' } } },
+      },
       '/devices/{id}/connections': {
         get: { summary: 'Device online connection periods', responses: { '200': { description: 'ConnectionList' } } },
       },
@@ -1692,6 +1695,22 @@ export async function startMockServer(opts?: {
       // GET /devices
       if (method === 'GET' && subPath === '/devices') {
         sendJson(res, 200, pageOf(getFilteredSortedDevices(), sp), reqId);
+        return;
+      }
+
+      // POST /devices/scan (operator+)
+      if (method === 'POST' && subPath === '/devices/scan') {
+        if (currentUser.role === 'viewer') {
+          sendError(res, 403, 'FORBIDDEN', 'Operator role required', reqId);
+          return;
+        }
+        sendJson(res, 200, {
+          items: [
+            { name: 'iPhone-Test', host: 'iPhone-Test.local', ip: '192.168.1.50', port: 8080, service: '_http._tcp', txt: { model: 'iPhone 14' }, already_added: false },
+            { name: 'XtouchPR-01', host: 'XtouchPR-01.local', ip: '192.168.1.51', port: 8080, service: '_http._tcp', txt: { model: 'iPhone 12' }, already_added: true },
+          ],
+          scanned_at: new Date().toISOString(),
+        }, reqId);
         return;
       }
 

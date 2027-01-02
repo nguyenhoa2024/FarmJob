@@ -1,10 +1,49 @@
 import { recordChange } from '../store/history.ts'
 import { list } from './metadata.ts'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { equal, secret, hash, iso, type Row } from '../db.ts'
 import { hour, visible } from '../engine.ts'
 import { validEvent, spec } from '../contract.ts'
 import { csv, required, fail, type Context } from './context.ts'
+
+interface ScanResult {
+  name: string
+  host: string
+  ip: string
+  port: number
+  service: string
+  txt: Record<string, string>
+}
+
+function scanLan(timeoutMs = 5000): Promise<ScanResult[]> {
+  return new Promise((resolve) => {
+    const results: ScanResult[] = []
+    const proc = execFile('avahi-browse', ['-t', '-r', '-p', '--all'], { timeout: timeoutMs + 1000 }, (err, stdout) => {
+      if (!stdout) { resolve(results); return }
+      const lines = stdout.split('\n')
+      for (const line of lines) {
+        if (!line.startsWith('=')) continue
+        const parts = line.split(';')
+        if (parts.length < 10) continue
+        const [, , , name, svc, , host, ip, port, txt] = parts
+        if (!ip || !name) continue
+        const txtObj: Record<string, string> = {}
+        if (txt) {
+          for (const kv of txt.replace(/^"|"$/g, '').split('" "')) {
+            const eq = kv.indexOf('=')
+            if (eq > 0) txtObj[kv.slice(0, eq)] = kv.slice(eq + 1)
+          }
+        }
+        if (!results.some(r => r.ip === ip && r.name === name)) {
+          results.push({ name: name!, host: host ?? '', ip, port: parseInt(port ?? '0', 10), service: svc ?? '', txt: txtObj })
+        }
+      }
+      resolve(results)
+    })
+    setTimeout(() => { try { proc.kill() } catch {} }, timeoutMs)
+  })
+}
 
 export function devices(ctx: Context) {
   const { path, method, repo, actor, b, q, req, res, s, id, clock, at, audit, changed } = ctx
@@ -129,6 +168,17 @@ export function devices(ctx: Context) {
       recordChange(repo, 'devices', id, d, updated, at(), actor.username)
       sync(updated)
       return updated
+    }
+    case '/devices/scan': {
+      if (method !== 'post') fail(405, 'METHOD_NOT_ALLOWED')
+      const timeout = Math.min(Math.max(Number(b?.timeout) || 5000, 2000), 15000)
+      const existingIps = new Set(repo.allDeviceIps())
+      const scannedAt = at()
+      audit('devices.scanned')
+      return scanLan(timeout).then(results => ({
+        items: results.map(r => ({ ...r, already_added: existingIps.has(r.ip) })),
+        scanned_at: scannedAt,
+      }))
     }
     case '/devices':
     case '/devices/export.csv': {

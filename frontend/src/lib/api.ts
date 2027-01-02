@@ -459,6 +459,21 @@ export class ApiClient {
     return this.request<Device>('POST', '/devices', { body });
   }
 
+  async scanLanDevices(timeout = 5000): Promise<{
+    items: Array<{
+      name: string;
+      host: string;
+      ip: string;
+      port: number;
+      service: string;
+      txt: Record<string, string>;
+      already_added: boolean;
+    }>;
+    scanned_at: string;
+  }> {
+    return this.request('POST', '/devices/scan', { body: { timeout } });
+  }
+
   async getDeviceHeartbeats(
     id: string,
     limit = 100,

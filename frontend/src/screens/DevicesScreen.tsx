@@ -202,6 +202,13 @@ export function DevicesScreen() {
   // Show deleted devices toggle
   const [showDeleted, setShowDeleted] = useState(false);
 
+  // LAN scan
+  type ScanItem = { name: string; host: string; ip: string; port: number; service: string; txt: Record<string, string>; already_added: boolean };
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanResults, setScanResults] = useState<ScanItem[]>([]);
+  const [scanAddingIp, setScanAddingIp] = useState<string | null>(null);
+
   // Inline edit name/note/group dialog
   const [editTarget, setEditTarget] = useState<Device | null>(null);
   const [editName, setEditName] = useState('');
@@ -615,6 +622,34 @@ export function DevicesScreen() {
     }
   };
 
+  const handleScanLan = async () => {
+    setScanning(true);
+    setScanResults([]);
+    setScanOpen(true);
+    try {
+      const res = await apiClient.scanLanDevices(5000);
+      setScanResults(res.items);
+    } catch (err) {
+      pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleScanAdd = async (item: ScanItem) => {
+    setScanAddingIp(item.ip);
+    try {
+      await apiClient.addManualDevice({ name: item.name || item.host, ip: item.ip, model: item.txt?.model });
+      pushToast({ kind: 'success', message: t('devices.addedToast') });
+      setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
+      reload();
+    } catch (err) {
+      pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
+    } finally {
+      setScanAddingIp(null);
+    }
+  };
+
   const filterChips: FilterChip[] = [];
   if (qParam) {
     filterChips.push({
@@ -688,14 +723,23 @@ export function DevicesScreen() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {allowModify ? (
-            <Button
-              variant="primary"
-              onClick={() => { setAddOpen(true); setAddErr(null); }}
-              data-testid="add-device-btn"
-            >
-              <IconPlus width={14} height={14} />
-              <span>{t('devices.addDevice')}</span>
-            </Button>
+            <>
+              <Button
+                variant="primary"
+                onClick={() => { setAddOpen(true); setAddErr(null); }}
+                data-testid="add-device-btn"
+              >
+                <IconPlus width={14} height={14} />
+                <span>{t('devices.addDevice')}</span>
+              </Button>
+              <Button
+                onClick={() => void handleScanLan()}
+                data-testid="scan-lan-btn"
+              >
+                <IconSearch width={14} height={14} />
+                <span>{t('devices.scanLan')}</span>
+              </Button>
+            </>
           ) : null}
 
           {allowEnroll ? (
@@ -1692,6 +1736,80 @@ export function DevicesScreen() {
             </Button>
           </div>
         </form>
+      </Dialog>
+
+      {/* Scan LAN Dialog */}
+      <Dialog
+        open={scanOpen}
+        title={t('devices.scanLanTitle')}
+        closeLabel={t('common.close')}
+        busy={scanning}
+        onClose={() => setScanOpen(false)}
+        maxWidthClass="max-w-lg"
+      >
+        {scanning ? (
+          <div className="flex flex-col items-center gap-3 py-6">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--accent)]" />
+            <p className="text-sm text-[var(--fg-secondary)]">{t('devices.scanLanDesc')}</p>
+          </div>
+        ) : scanResults.length === 0 ? (
+          <p className="py-4 text-center text-sm text-[var(--fg-secondary)]">{t('devices.scanLanEmpty')}</p>
+        ) : (
+          <>
+            <p className="mb-3 text-sm text-[var(--fg-secondary)]">
+              {t('devices.scanLanFound').replace('{count}', String(scanResults.length))}
+            </p>
+            <div className="max-h-80 overflow-y-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-xs text-[var(--fg-secondary)]">
+                    <th className="pb-2 font-medium">{t('devices.col.name')}</th>
+                    <th className="pb-2 font-medium">IP</th>
+                    <th className="pb-2 font-medium">Service</th>
+                    <th className="pb-2 text-right font-medium" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {scanResults.map((item) => (
+                    <tr key={item.ip} className="border-b border-[var(--border)]">
+                      <td className="py-2 pr-2">
+                        <div className="font-medium">{item.name || item.host}</div>
+                        {item.name && item.host !== item.name && (
+                          <div className="text-xs text-[var(--fg-secondary)]">{item.host}</div>
+                        )}
+                      </td>
+                      <td className="py-2 pr-2 font-mono text-xs">{item.ip}</td>
+                      <td className="py-2 pr-2 text-xs text-[var(--fg-secondary)]">{item.service}</td>
+                      <td className="py-2 text-right">
+                        {item.already_added ? (
+                          <span className="text-xs text-[var(--fg-secondary)]">{t('devices.scanLanAlready')}</span>
+                        ) : (
+                          <Button
+                            compact
+                            variant="primary"
+                            disabled={scanAddingIp === item.ip}
+                            onClick={() => void handleScanAdd(item)}
+                          >
+                            {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        <div className="flex justify-end gap-2 pt-3">
+          <Button onClick={() => setScanOpen(false)}>{t('common.close')}</Button>
+          {!scanning && (
+            <Button variant="primary" onClick={() => void handleScanLan()}>
+              <IconRefresh width={14} height={14} />
+              <span>{t('devices.scanLan')}</span>
+            </Button>
+          )}
+        </div>
       </Dialog>
 
       {/* Single Delete Confirm Dialog */}

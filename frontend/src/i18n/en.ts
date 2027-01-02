@@ -265,6 +265,13 @@ export const en: Record<TranslationKey, string> = {
     'The phone will be restored with PENDING approval. It needs to be re-approved before it can connect.',
   'devices.restoredToast': 'Phone restored. Approval set to PENDING.',
   'devices.showDeleted': 'Show deleted',
+  'devices.scanLan': 'Scan LAN',
+  'devices.scanLanTitle': 'Scan LAN for devices',
+  'devices.scanLanDesc': 'Scanning network for devices via mDNS/Bonjour…',
+  'devices.scanLanEmpty': 'No devices found on the local network.',
+  'devices.scanLanFound': 'Found {count} device(s) on the network.',
+  'devices.scanLanAdd': 'Add',
+  'devices.scanLanAlready': 'Already added',
   'devices.emptyTitle': 'No matching phones',
   'devices.emptyDesc':
     'Create an enrollment code to register a phone, add one manually, or adjust your active filters.',
