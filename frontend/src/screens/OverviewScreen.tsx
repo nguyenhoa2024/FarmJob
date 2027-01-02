@@ -30,6 +30,7 @@ export function OverviewScreen() {
   const {
     session,
     devicesEnabled,
+    notifyAlertAcked,
     navigate,
     t,
     tError,
@@ -89,6 +90,7 @@ export function OverviewScreen() {
           ? { ...prev, alerts_open: Math.max(0, prev.alerts_open - 1) }
           : prev,
       );
+      notifyAlertAcked(alertId);
       pushToast({ kind: 'success', message: t('alerts.ackedToast') });
     } catch (err) {
       pushToast({
@@ -333,7 +335,7 @@ export function OverviewScreen() {
             </p>
           </div>
           <Button onClick={() => reload()} className="self-start sm:self-auto">
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
             <span>{t('common.refresh')}</span>
           </Button>
         </div>
@@ -625,7 +627,7 @@ export function OverviewScreen() {
           </p>
         </div>
         <Button onClick={() => reload()} className="self-start sm:self-auto">
-          <IconRefresh width={14} height={14} />
+          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           <span>{t('common.refresh')}</span>
         </Button>
       </div>

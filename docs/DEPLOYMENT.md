@@ -35,9 +35,9 @@ tools/ubuntu/farmjobctl activate <tên-bản>
 Tạo tài khoản quản trị đầu tiên. Mật khẩu đi qua stdin nên không nằm trong lịch sử lệnh:
 
 ```bash
-cd .farmjob/build/state/current/backend
-export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
-read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin; unset P
+( cd .farmjob/build/state/current/backend
+  export DB_PATH=/home/hoanguyen/QuanLyPort/FarmJob/.farmjob/data/devices.db
+  read -rsp 'Mật khẩu (ít nhất 10 ký tự): ' P; printf '%s\n' "$P" | /home/hoanguyen/QuanLyPort/FarmJob/.farmjob/cache/node/bin/node src/cli.ts create-admin admin )
 ```
 
 Kiểm tra trước khi chạy. Lệnh này chỉ đọc, `FAIL` là thứ phải sửa:
@@ -113,7 +113,7 @@ Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
 ## 4. Backup và restore
 
 - Backup: nút trong trang Sao lưu cơ sở dữ liệu (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày trong khoảng 03:20 đến 03:30. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
-- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Đặt `OFFSITE_DEST` trong `backend.env` để timer tự chép sang ổ hoặc máy khác, ví dụ `/mnt/usb/farmjob` hoặc `user@may-khac:/backup/farmjob`. Với máy khác cần SSH key không hỏi mật khẩu. Chạy thử: `tools/ubuntu/farmjobctl copy-backups`. Lệnh so từng tệp sau khi chép, không ghi đè và không xóa gì ở nơi nhận.
+- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Đặt `OFFSITE_DEST` trong `backend.env` để timer tự chép sang ổ hoặc máy khác, ví dụ `/mnt/usb/farmjob` hoặc `user@may-khac:/backup/farmjob`. Với máy khác cần SSH key không hỏi mật khẩu. Lần đầu với ổ gắn ngoài: gắn ổ, kiểm tra bằng `findmnt -T <đường dẫn>`, rồi chạy `tools/ubuntu/farmjobctl copy-backups <đường dẫn> --first-time`. Lệnh đặt file đánh dấu `.farmjob-offsite` lên ổ đó; những lần sau không thấy file này thì báo lỗi, vì ổ chưa được gắn. Chạy thử: `tools/ubuntu/farmjobctl copy-backups`. Lệnh so từng tệp sau khi chép, không ghi đè và không xóa gì ở nơi nhận. Nếu nơi nhận nằm cùng ổ với backup, thường do ổ ngoài chưa được gắn, lệnh báo lỗi và không chép.
 - Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
 - File backup chứa hash mật khẩu và nhật ký. Giữ quyền 0600.
 

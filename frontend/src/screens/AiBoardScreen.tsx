@@ -87,7 +87,7 @@ export function AiBoardScreen() {
           <p className="text-[13px] text-[var(--fg-muted)]">{t('ai.subtitle')}</p>
         </div>
         <Button onClick={() => reload()} className="self-start sm:self-auto">
-          <IconRefresh width={14} height={14} />
+          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           <span>{t('common.refresh')}</span>
         </Button>
       </div>

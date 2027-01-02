@@ -102,7 +102,7 @@ export function BackupsScreen() {
             onClick={() => reload()}
             aria-label={t('common.refresh')}
           >
-            <IconRefresh width={14} height={14} />
+            <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           </Button>
         </div>
       </div>
@@ -160,8 +160,8 @@ export function BackupsScreen() {
           />
         ) : (
           <>
-            {/* Mobile row list (< 768px) */}
-            <div className="divide-y divide-[var(--border-subtle)] md:hidden">
+            {/* Mobile & tablet row list (< 1024px) */}
+            <div className="divide-y divide-[var(--border-subtle)] lg:hidden">
               {backups.map((b) => (
                 <div key={b.name} className="p-4 space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -184,8 +184,8 @@ export function BackupsScreen() {
               ))}
             </div>
 
-            {/* Desktop table (md+) */}
-            <div className="hidden md:block overflow-x-auto max-w-full">
+            {/* Desktop table (lg+) */}
+            <div className="hidden lg:block overflow-x-auto max-w-full">
               <table className="w-full text-left text-[13px]">
                 <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs uppercase tracking-wider text-[var(--fg-muted)]">
                   <tr>

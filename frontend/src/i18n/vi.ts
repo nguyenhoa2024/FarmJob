@@ -2,6 +2,7 @@ export const vi = {
   // App & Shell
   'app.name': 'FarmJob Console',
   'app.subtitle': 'Bảng điều khiển vận hành máy chủ độc lập',
+  'env.stagingBadge': 'Dữ liệu thử nghiệm',
   'nav.section.server': 'Máy chủ & Vận hành',
   'nav.section.devices': 'Module Thiết bị',
   'nav.section.admin': 'Quản trị & Nền tảng',
@@ -265,6 +266,9 @@ export const vi = {
   'alerts.hostTarget': 'Máy chủ Ubuntu',
   'alerts.ackBtn': 'Tiếp nhận',
   'alerts.ackedToast': 'Đã xác nhận tiếp nhận cảnh báo.',
+  'alerts.toastOpened': 'Cảnh báo mới: {type} — {target}',
+  'alerts.toastView': 'Xem cảnh báo',
+  'alerts.navOpenCount': '{count} cảnh báo đang mở',
   'alerts.emptyTitle': 'Không có cảnh báo phù hợp',
   'alerts.emptyDesc': 'Hệ thống đang hoạt động bình thường với bộ lọc hiện tại.',
 
@@ -301,6 +305,7 @@ export const vi = {
   'system.memory': 'Bộ nhớ RAM',
   'system.disk': 'Dung lượng ổ đĩa',
   'system.load': 'Tải trung bình (Load 1m)',
+  'system.loadHint': 'Tải trung bình 1 phút',
   'system.swap': 'Swap đang dùng: {mb} MB',
   'system.lastSample': 'Mẫu gần nhất: {time}',
   'system.empty': 'Chưa thu thập được mẫu giám sát nào trong khoảng thời gian này.',
@@ -422,6 +427,7 @@ export const vi = {
   'settings.retentionDays': 'Thời gian lưu nhật ký hoạt động (ngày)',
   'settings.retentionHint': 'Từ 7 đến 730 ngày',
   'settings.validationOfflineRatio': 'Ngưỡng ngoại tuyến phải lớn hơn hoặc bằng 2 lần chu kỳ heartbeat.',
+  'settings.validationWholeNumber': 'Chỉ nhập số nguyên trong khoảng cho phép, không dùng dấu chấm hay chữ e.',
   'settings.validationVersionFormat': 'Phiên bản ứng dụng phải có định dạng số phân cách bởi dấu chấm (ví dụ: 1.4.2).',
   'settings.savedToast': 'Đã lưu cấu hình hệ thống.',
   'settings.conflictBanner': 'Cấu hình vừa được thay đổi từ phiên khác (409 VERSION_CONFLICT). Đã tự động tải lại giá trị mới nhất — vui lòng kiểm tra và lưu lại nếu cần.',

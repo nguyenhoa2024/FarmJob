@@ -49,11 +49,14 @@ export interface SessionModules {
   devices?: boolean;
 }
 
+export type AppEnvironment = 'production' | 'staging';
+
 export interface Session {
   user: User;
   csrf_token: string;
   expires_at: string;
   modules?: SessionModules;
+  environment?: AppEnvironment;
 }
 
 export interface Backup {

@@ -23,6 +23,7 @@ export interface Context {
   clock: () => number
   at: () => string
   session: (user: Row, raw: string, created: number) => Row
+  sessionCookie: string
   cookieOpts: { path: string, httpOnly: boolean, sameSite: 'strict', secure: boolean }
   coordinatorDbPath: string
   audit: (action: string, target?: string, id?: string, did?: string, details?: Row) => void

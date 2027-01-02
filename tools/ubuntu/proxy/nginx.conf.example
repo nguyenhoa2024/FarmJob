@@ -32,6 +32,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Connection "";
         proxy_buffering off;
+        gzip off;
         proxy_read_timeout 90s; # the server sends something every 15 s
     }
 }

@@ -562,4 +562,127 @@ test.describe('FarmJob Device Console E2E', () => {
       await harness.close();
     }
   });
+
+  test('Staging environment badge & title prefix, plus live alert menu badge & toast navigation', async ({
+    page,
+  }) => {
+    const harness = await createTestHarness();
+    const errs = trackPageErrors(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 1. Production shows nothing extra
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await expect(page.getByTestId('staging-badge')).toHaveCount(0);
+      await expect(page).toHaveTitle('FarmJob Console');
+
+      // 2. Live alert count in menu + toast with link when a new alert opens
+      const navAlerts = page.getByRole('navigation', { name: 'Menu chính' }).getByTestId('nav-alerts-count');
+      await expect(navAlerts).toHaveText('2');
+
+      const opened = harness.mock.openAlertAndBroadcast({
+        type: 'HOST_CPU',
+        severity: 'critical',
+        value: 97.2,
+      });
+      await expect(navAlerts).toHaveText('3');
+      const alertToast = page.getByTestId('alert-toast');
+      await expect(alertToast).toBeVisible();
+      await alertToast.getByTestId('toast-action-link').click();
+      await expect(page).toHaveURL(new RegExp(`#/alerts\\?state=OPEN&highlight=${opened.id}`));
+      await expect(page.locator(`[data-highlighted="true"]`)).toBeVisible();
+
+      // Acknowledge the highlighted alert -> menu badge decrements back to 2
+      await page.locator('[data-highlighted="true"]').getByRole('button').click();
+      await expect(navAlerts).toHaveText('2');
+
+      // Sign out and switch server to staging
+      await page.getByRole('button', { name: 'Đăng xuất' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('staging-badge')).toHaveCount(0);
+
+      harness.mock.setEnvironment('staging');
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+
+      // Staging badge & title prefix in VI
+      await expect(page.getByTestId('staging-badge').first()).toContainText('Dữ liệu thử nghiệm');
+      await expect(page).toHaveTitle('[Dữ liệu thử nghiệm] FarmJob Console');
+
+      // Switch to EN -> badge and title switch to EN
+      await page.getByRole('button', { name: 'en', exact: true }).click();
+      await expect(page.getByTestId('staging-badge').first()).toContainText('Test data');
+      await expect(page).toHaveTitle('[Test data] FarmJob Console');
+
+      // Sign out -> staging badge and title prefix persist on login screen after first session
+      await page.getByRole('button', { name: 'Sign out' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('staging-badge')).toContainText('Test data');
+      await expect(page).toHaveTitle('[Test data] FarmJob Console');
+
+      // Check 375x667 mobile login with staging badge has zero horizontal overflow
+      await page.setViewportSize({ width: 375, height: 667 });
+      await expect(page.getByTestId('staging-badge')).toBeVisible();
+      await assertNoHorizontalOverflow(page, '375x667 staging login');
+
+      expect(errs.pageErrors).toEqual([]);
+      expect(errs.cspErrors).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('A late alert list, odd numbers, a rotated tablet and the next person at the screen', async ({ page }) => {
+    const harness = await createTestHarness();
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // the first list is answered only after a new alert was announced
+      let release = () => {};
+      const held = new Promise<void>((done) => (release = done));
+      let first = true;
+      await page.route('**/api/v1/alerts?*page_size=100*', async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        const answer = await route.fetch();
+        await held;
+        await route.fulfill({ response: answer });
+      });
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await expect(page.getByTestId('sse-status').first()).toContainText('Trực tuyến');
+      expect(first).toBe(false);
+      harness.mock.openAlertAndBroadcast({ type: 'HOST_CPU', severity: 'critical', value: 97 });
+      await expect(page.getByTestId('alert-toast')).toBeVisible();
+      const answered = page.waitForResponse((r) => r.url().includes('page_size=100'));
+      release();
+      await answered;
+      await page.waitForTimeout(300);
+      await expect(page.getByRole('navigation', { name: 'Menu chính' }).getByTestId('nav-alerts-count')).toHaveText('3');
+
+      // signing out takes the alert away at once
+      await expect(page.getByTestId('alert-toast')).toBeVisible();
+      await page.getByRole('button', { name: 'Đăng xuất' }).click();
+      await expect(page.locator('#login-username')).toBeVisible();
+      await expect(page.getByTestId('alert-toast')).toHaveCount(0, { timeout: 500 });
+
+      // 10e1 is 100 to the browser: it is refused, not saved as 10
+      await loginAs(page, harness.baseUrl, 'admin', 'admin-password-123');
+      await page.goto(`${harness.baseUrl}/#/settings`);
+      const save = page.getByRole('button', { name: 'Lưu', exact: false }).last();
+      await expect(save).toBeDisabled();
+      let patches = 0;
+      page.on('request', (r) => { if (r.method() === 'PATCH') patches++; });
+      await page.locator('#cfg-retention').fill('10e1');
+      await save.click();
+      await expect(page.getByText('Chỉ nhập số nguyên')).toBeVisible();
+      expect(patches).toBe(0);
+
+      // an open menu does not lock the page when the tablet is turned
+      await page.setViewportSize({ width: 900, height: 1200 });
+      await page.locator('header button').first().click();
+      await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+      await page.setViewportSize({ width: 1200, height: 900 });
+      await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
+    } finally {
+      await harness.close();
+    }
+  });
 });

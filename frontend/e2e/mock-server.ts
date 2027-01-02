@@ -8,6 +8,7 @@ import type {
   Alert,
   AlertState,
   AlertType,
+  AppEnvironment,
   Approval,
   Device,
   DeviceSortField,
@@ -50,11 +51,13 @@ export interface MockServerInstance {
   close: () => Promise<void>;
   reset: () => void;
   setAiAvailable: (available: boolean) => void;
+  setEnvironment: (env: AppEnvironment) => void;
   bumpSettingsVersionExternally: (patch?: Partial<Settings>) => Settings;
   expireAllSessions: () => void;
   dropSseConnections: () => void;
   emitSseEvent: (eventName: string, payload: unknown) => void;
   updateDeviceAndBroadcast: (id: string, patch: Partial<Device>) => Device | null;
+  openAlertAndBroadcast: (partial?: Partial<Alert>) => Alert;
 }
 
 function csvCell(val: unknown): string {
@@ -100,11 +103,14 @@ function hasUnknownKeys(obj: Record<string, unknown>, allowed: readonly string[]
   return Object.keys(obj).some((k) => !allowedSet.has(k));
 }
 
-export async function startMockServer(): Promise<MockServerInstance> {
+export async function startMockServer(opts?: {
+  environment?: AppEnvironment;
+}): Promise<MockServerInstance> {
   const baseNow = Date.now();
   const isoOffset = (deltaMinutes: number) =>
     new Date(baseNow + deltaMinutes * 60_000).toISOString();
 
+  let environment: AppEnvironment = opts?.environment ?? 'production';
   let users: StoredUser[] = [];
   let sessions = new Map<string, StoredSession>();
   let devices: Device[] = [];
@@ -246,13 +252,13 @@ export async function startMockServer(): Promise<MockServerInstance> {
 
     users = [
       {
-        id: 'usr-admin',
-        username: 'admin',
-        password: 'admin-password-123',
-        role: 'admin',
+        id: 'usr-viewer',
+        username: 'viewer',
+        password: 'viewer-password-123',
+        role: 'viewer',
         disabled: false,
-        created_at: isoOffset(-20_000),
-        last_login_at: isoOffset(-30),
+        created_at: isoOffset(-10_000),
+        last_login_at: null,
       },
       {
         id: 'usr-operator',
@@ -264,13 +270,13 @@ export async function startMockServer(): Promise<MockServerInstance> {
         last_login_at: isoOffset(-120),
       },
       {
-        id: 'usr-viewer',
-        username: 'viewer',
-        password: 'viewer-password-123',
-        role: 'viewer',
+        id: 'usr-admin',
+        username: 'admin',
+        password: 'admin-password-123',
+        role: 'admin',
         disabled: false,
-        created_at: isoOffset(-10_000),
-        last_login_at: null,
+        created_at: isoOffset(-20_000),
+        last_login_at: isoOffset(-30),
       },
     ];
 
@@ -662,6 +668,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           csrf_token: csrfToken,
           expires_at: expiresAt,
           modules: { devices: true },
+          environment,
         };
 
         sendJson(res, 200, payload, reqId, {
@@ -699,6 +706,7 @@ export async function startMockServer(): Promise<MockServerInstance> {
           csrf_token: storedSess.csrfToken,
           expires_at: storedSess.expiresAt,
           modules: { devices: true },
+          environment,
         };
         sendJson(res, 200, payload, reqId);
         return;
@@ -1588,6 +1596,9 @@ export async function startMockServer(): Promise<MockServerInstance> {
     setAiAvailable: (available: boolean) => {
       aiAvailable = available;
     },
+    setEnvironment: (env: AppEnvironment) => {
+      environment = env;
+    },
     bumpSettingsVersionExternally: (patch?: Partial<Settings>) => {
       settings = {
         ...settings,
@@ -1633,6 +1644,26 @@ export async function startMockServer(): Promise<MockServerInstance> {
       devices[idx] = updated;
       broadcastSse('device.updated', updated);
       return updated;
+    },
+    openAlertAndBroadcast: (partial?: Partial<Alert>) => {
+      const created: Alert = {
+        id: `alt-live-${crypto.randomUUID().slice(0, 6)}`,
+        type: 'HOST_CPU',
+        state: 'OPEN',
+        severity: 'critical',
+        device_id: null,
+        device_name: null,
+        value: 96.4,
+        opened_at: new Date().toISOString(),
+        acked_at: null,
+        acked_by: null,
+        resolved_at: null,
+        ...partial,
+      };
+      alerts.unshift(created);
+      broadcastSse('alert.updated', created);
+      broadcastSse('overview.changed', buildOverview());
+      return created;
     },
     close: async () => {
       for (const sub of Array.from(sseClients)) {

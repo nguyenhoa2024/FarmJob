@@ -5,6 +5,7 @@ import {
   canManageUsers,
   isAdmin,
 } from '../lib/permissions.ts';
+import { useIsMobileLayout } from '../lib/useIsMobile.ts';
 import type { ThemeMode } from '../lib/theme.ts';
 import type { TranslationKey } from '../i18n/index.ts';
 import { ChangePasswordDialog } from './ChangePasswordDialog.tsx';
@@ -122,6 +123,8 @@ export function Layout({ children }: { children: ReactNode }) {
     navigate,
     session,
     devicesEnabled,
+    isStaging,
+    openAlertsCount,
     logout,
     t,
     sseState,
@@ -157,6 +160,12 @@ export function Layout({ children }: { children: ReactNode }) {
   useEffect(() => {
     setDrawerOpen(false);
   }, [route.fullRoute]);
+
+  // The wide layout hides the drawer, so it must not keep the page locked
+  const narrow = useIsMobileLayout();
+  useEffect(() => {
+    if (!narrow) setDrawerOpen(false);
+  }, [narrow]);
 
   // Accessible mobile drawer focus trap & Escape handler
   useEffect(() => {
@@ -318,6 +327,10 @@ export function Layout({ children }: { children: ReactNode }) {
               {items.map((item) => {
                 const active = isActivePath(item.path);
                 const label = t(item.labelKey);
+                const showAlertCount = item.path === '/alerts' && openAlertsCount > 0;
+                const collapsedLabel = showAlertCount
+                  ? `${label} (${openAlertsCount})`
+                  : label;
                 return (
                   <a
                     key={item.path}
@@ -326,11 +339,11 @@ export function Layout({ children }: { children: ReactNode }) {
                       ev.preventDefault();
                       navigate(item.path);
                     }}
-                    title={isCollapsedRail ? label : undefined}
-                    aria-label={isCollapsedRail ? label : undefined}
+                    title={isCollapsedRail ? collapsedLabel : undefined}
+                    aria-label={isCollapsedRail ? collapsedLabel : undefined}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex min-h-10 lg:min-h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors ${
-                      isCollapsedRail ? 'justify-center px-0' : ''
+                    className={`flex min-h-10 lg:min-h-8 items-center rounded-md text-[13px] font-medium transition-colors ${
+                      isCollapsedRail ? 'justify-center gap-1 px-1' : 'gap-2.5 px-2.5'
                     } ${
                       active
                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -339,6 +352,19 @@ export function Layout({ children }: { children: ReactNode }) {
                   >
                     <span className="shrink-0">{item.icon({ width: 16, height: 16 })}</span>
                     {!isCollapsedRail ? <span className="truncate">{label}</span> : null}
+                    {showAlertCount ? (
+                      <span
+                        data-testid="nav-alerts-count"
+                        aria-label={t('alerts.navOpenCount', { count: openAlertsCount })}
+                        className={
+                          isCollapsedRail
+                            ? 'text-xs font-semibold tabular-nums text-[var(--status-err)]'
+                            : 'ml-auto inline-flex min-w-5 items-center justify-center rounded-full border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-1.5 text-xs font-semibold tabular-nums text-[var(--status-err)]'
+                        }
+                      >
+                        {openAlertsCount > 99 ? '99+' : openAlertsCount}
+                      </span>
+                    ) : null}
                   </a>
                 );
               })}
@@ -370,31 +396,38 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--fg-primary)] flex">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-[var(--accent)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-[var(--accent-solid)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
       >
         {t('shell.skipToContent')}
       </a>
 
-      {/* Desktop Collapsible Sidebar */}
+      {/* Desktop Collapsible Sidebar (sticky viewport height so footer stays visible) */}
       <aside
         aria-label={t('shell.sidebar')}
-        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
+        className={`hidden lg:flex lg:flex-col lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
           collapsed ? 'lg:w-14' : 'lg:w-60'
         }`}
       >
         <div
-          className={`flex h-12 items-center border-b border-[var(--border-subtle)] px-3 ${
-            collapsed ? 'justify-center' : 'justify-between'
+          className={`flex min-h-12 items-center border-b border-[var(--border-subtle)] px-3 py-2 ${
+            collapsed ? 'justify-center' : 'justify-between gap-2'
           }`}
         >
           {!collapsed ? (
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent)] text-xs font-bold text-white">
-                FJ
-              </span>
-              <span className="truncate text-sm font-semibold tracking-tight">
-                {t('app.name')}
-              </span>
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-solid)] text-xs font-bold text-white">
+                  FJ
+                </span>
+                <span className="truncate text-sm font-semibold tracking-tight">
+                  {t('app.name')}
+                </span>
+              </div>
+              {isStaging ? (
+                <Badge tone="warning" className="self-start" data-testid="staging-badge">
+                  {t('env.stagingBadge')}
+                </Badge>
+              ) : null}
             </div>
           ) : null}
           <button
@@ -466,14 +499,19 @@ export function Layout({ children }: { children: ReactNode }) {
             aria-label={t('app.name')}
             className="relative z-10 flex h-full w-76 max-w-[86vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
           >
-            <div className="flex h-13 items-center justify-between border-b border-[var(--border-subtle)] px-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent)] text-xs font-bold text-white">
+            <div className="flex min-h-13 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--accent-solid)] text-xs font-bold text-white">
                   FJ
                 </span>
                 <span className="truncate text-sm font-semibold">
                   {t('app.name')}
                 </span>
+                {isStaging ? (
+                  <Badge tone="warning" data-testid="staging-badge">
+                    {t('env.stagingBadge')}
+                  </Badge>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -530,8 +568,8 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Single-row top header on mobile (< 768px): Menu + Title + SSE status */}
-        <header className="sticky top-0 z-30 flex h-12 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5">
+        {/* Top header: Menu + Title (+ Staging badge) + SSE status */}
+        <header className="sticky top-0 z-30 flex min-h-12 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               ref={menuBtnRef}
@@ -542,9 +580,26 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <IconMenu width={18} height={18} />
             </button>
-            <span className="truncate text-sm font-semibold lg:hidden">
-              {t('app.name')}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 lg:hidden">
+              <span className="truncate text-sm font-semibold">
+                {t('app.name')}
+              </span>
+              {isStaging ? (
+                <Badge tone="warning" data-testid="staging-badge">
+                  {t('env.stagingBadge')}
+                </Badge>
+              ) : null}
+            </div>
+            {collapsed && isStaging ? (
+              <div className="hidden lg:flex items-center gap-2 min-w-0">
+                <span className="truncate text-sm font-semibold tracking-tight">
+                  {t('app.name')}
+                </span>
+                <Badge tone="warning" data-testid="staging-badge">
+                  {t('env.stagingBadge')}
+                </Badge>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0 ml-auto">

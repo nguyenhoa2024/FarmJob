@@ -1,5 +1,10 @@
 import { useApp } from '../context/AppContext.tsx';
-import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import {
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react';
 import {
   IconCheck,
   IconChevronDown,
@@ -34,7 +39,7 @@ export function Button({
 
   if (variant === 'primary') {
     variantCls =
-      'bg-[var(--accent)] text-white border border-transparent hover:bg-[var(--accent-hover)]';
+      'bg-[var(--accent-solid)] text-white border border-transparent hover:bg-[var(--accent-solid-hover)]';
   } else if (variant === 'danger') {
     variantCls =
       'bg-[var(--status-err-bg)] text-[var(--status-err)] border border-[var(--status-err-border)] hover:opacity-90';
@@ -60,11 +65,12 @@ export function Badge({
   tone = 'neutral',
   children,
   className = '',
+  ...rest
 }: {
   tone?: BadgeTone;
   children: ReactNode;
   className?: string;
-}) {
+} & HTMLAttributes<HTMLSpanElement>) {
   let cls =
     'bg-[var(--bg-subtle)] text-[var(--fg-secondary)] border-[var(--border-subtle)]';
   if (tone === 'success') {
@@ -84,6 +90,7 @@ export function Badge({
   return (
     <span
       className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium leading-snug border whitespace-nowrap ${cls} ${className}`}
+      {...rest}
     >
       {children}
     </span>

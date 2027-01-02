@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLiveLoad } from '../lib/useLiveLoad.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ApiError, apiClient } from '../lib/api.ts';
+import { parseWhole } from '../lib/numbers.ts';
 import { canEditSettings } from '../lib/permissions.ts';
 import type { Settings, SettingsPatch } from '../types/api.ts';
 import {
@@ -30,44 +31,47 @@ export function SettingsScreen() {
 
   const [settings, setSettings] = useState<Settings | null>(null);
 
-  const [heartbeatSec, setHeartbeatSec] = useState(60);
-  const [offlineSec, setOfflineSec] = useState(180);
+  const [heartbeatSec, setHeartbeatSec] = useState('60');
+  const [offlineSec, setOfflineSec] = useState('180');
   const [minAppVersion, setMinAppVersion] = useState('');
-  const [cpuAlert, setCpuAlert] = useState(90);
-  const [memAlert, setMemAlert] = useState(90);
-  const [diskAlert, setDiskAlert] = useState(80);
-  const [retentionDays, setRetentionDays] = useState(90);
+  const [cpuAlert, setCpuAlert] = useState('90');
+  const [memAlert, setMemAlert] = useState('90');
+  const [diskAlert, setDiskAlert] = useState('80');
+  const [retentionDays, setRetentionDays] = useState('90');
 
   const [saving, setSaving] = useState(false);
   const [validationKey, setValidationKey] = useState<
-    'settings.validationOfflineRatio' | 'settings.validationVersionFormat' | null
+    | 'settings.validationOfflineRatio'
+    | 'settings.validationVersionFormat'
+    | 'settings.validationWholeNumber'
+    | null
   >(null);
   const [saveErr, setSaveErr] = useState<unknown>(null);
   const [conflictReloaded, setConflictReloaded] = useState(false);
 
   const applySettingsToForm = useCallback((s: Settings) => {
     setSettings(s);
-    setHeartbeatSec(s.heartbeat_interval_seconds);
-    setOfflineSec(s.offline_after_seconds);
+    setHeartbeatSec(String(s.heartbeat_interval_seconds));
+    setOfflineSec(String(s.offline_after_seconds));
     setMinAppVersion(s.min_app_version ?? '');
-    setCpuAlert(s.cpu_alert_percent);
-    setMemAlert(s.memory_alert_percent);
-    setDiskAlert(s.disk_alert_percent);
-    setRetentionDays(s.activity_retention_days);
+    setCpuAlert(String(s.cpu_alert_percent));
+    setMemAlert(String(s.memory_alert_percent));
+    setDiskAlert(String(s.disk_alert_percent));
+    setRetentionDays(String(s.activity_retention_days));
   }, []);
 
   const dirty =
     settings !== null &&
-    (heartbeatSec !== settings.heartbeat_interval_seconds ||
-      offlineSec !== settings.offline_after_seconds ||
+    (heartbeatSec !== String(settings.heartbeat_interval_seconds) ||
+      offlineSec !== String(settings.offline_after_seconds) ||
       minAppVersion !== (settings.min_app_version ?? '') ||
-      cpuAlert !== settings.cpu_alert_percent ||
-      memAlert !== settings.memory_alert_percent ||
-      diskAlert !== settings.disk_alert_percent ||
-      retentionDays !== settings.activity_retention_days);
+      cpuAlert !== String(settings.cpu_alert_percent) ||
+      memAlert !== String(settings.memory_alert_percent) ||
+      diskAlert !== String(settings.disk_alert_percent) ||
+      retentionDays !== String(settings.activity_retention_days));
   const [incoming, setIncoming] = useState<Settings | null>(null); // newest version from the server
   const fetchSettings = useCallback((signal: AbortSignal) => apiClient.getSettings(signal), []);
-  const { loadErr, reload } = useLiveLoad(
+  const { loading, loadErr, reload } = useLiveLoad(
     true,
     fetchSettings,
     setIncoming,
@@ -90,16 +94,31 @@ export function SettingsScreen() {
     setSaveErr(null);
     setConflictReloaded(false);
 
+    const cpuNum = parseWhole(cpuAlert, 10, 100);
+    const memNum = parseWhole(memAlert, 10, 100);
+    const diskNum = parseWhole(diskAlert, 10, 100);
+    const retentionNum = parseWhole(retentionDays, 7, 730);
+    if (cpuNum === null || memNum === null || diskNum === null || retentionNum === null) {
+      setValidationKey('settings.validationWholeNumber');
+      return;
+    }
+
     const patch: SettingsPatch = {
       version: settings.version,
-      cpu_alert_percent: cpuAlert,
-      memory_alert_percent: memAlert,
-      disk_alert_percent: diskAlert,
-      activity_retention_days: retentionDays,
+      cpu_alert_percent: cpuNum,
+      memory_alert_percent: memNum,
+      disk_alert_percent: diskNum,
+      activity_retention_days: retentionNum,
     };
 
     if (devicesEnabled) {
-      if (offlineSec < 2 * heartbeatSec) {
+      const hbNum = parseWhole(heartbeatSec, 5, 3600);
+      const offlineNum = parseWhole(offlineSec, 30, 86400);
+      if (hbNum === null || offlineNum === null) {
+        setValidationKey('settings.validationWholeNumber');
+        return;
+      }
+      if (offlineNum < 2 * hbNum) {
         setValidationKey('settings.validationOfflineRatio');
         return;
       }
@@ -108,8 +127,8 @@ export function SettingsScreen() {
         setValidationKey('settings.validationVersionFormat');
         return;
       }
-      patch.heartbeat_interval_seconds = heartbeatSec;
-      patch.offline_after_seconds = offlineSec;
+      patch.heartbeat_interval_seconds = hbNum;
+      patch.offline_after_seconds = offlineNum;
       patch.min_app_version = trimmedMinVer === '' ? null : trimmedMinVer;
     }
 
@@ -183,7 +202,7 @@ export function SettingsScreen() {
       : null;
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -208,7 +227,7 @@ export function SettingsScreen() {
           }}
           className="self-start sm:self-auto"
         >
-          <IconRefresh width={14} height={14} />
+          <IconRefresh width={14} height={14} className={loading ? 'animate-spin' : ''} />
           <span>{t('common.refresh')}</span>
         </Button>
       </div>
@@ -253,12 +272,21 @@ export function SettingsScreen() {
       ) : null}
 
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+        <div
+          className={
+            devicesEnabled ? 'grid grid-cols-1 gap-4 xl:grid-cols-2 items-start' : 'space-y-4'
+          }
+        >
         <section className={`p-4 space-y-4 ${PANEL_CLS}`}>
           <h2 className="text-sm font-semibold">
             {t('settings.section.thresholds')}
           </h2>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div
+            className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+              devicesEnabled ? '' : 'xl:grid-cols-4'
+            }`}
+          >
             <div>
               <label
                 htmlFor="cfg-cpu-alert"
@@ -274,9 +302,7 @@ export function SettingsScreen() {
                 max={100}
                 disabled={!editable || saving}
                 value={cpuAlert}
-                onChange={(e) =>
-                  setCpuAlert(Number.parseInt(e.target.value, 10) || 10)
-                }
+                onChange={(e) => setCpuAlert(e.target.value)}
                 className={`${INPUT_CLS} tabular-nums`}
               />
             </div>
@@ -296,9 +322,7 @@ export function SettingsScreen() {
                 max={100}
                 disabled={!editable || saving}
                 value={memAlert}
-                onChange={(e) =>
-                  setMemAlert(Number.parseInt(e.target.value, 10) || 10)
-                }
+                onChange={(e) => setMemAlert(e.target.value)}
                 className={`${INPUT_CLS} tabular-nums`}
               />
             </div>
@@ -318,9 +342,7 @@ export function SettingsScreen() {
                 max={100}
                 disabled={!editable || saving}
                 value={diskAlert}
-                onChange={(e) =>
-                  setDiskAlert(Number.parseInt(e.target.value, 10) || 10)
-                }
+                onChange={(e) => setDiskAlert(e.target.value)}
                 className={`${INPUT_CLS} tabular-nums`}
               />
             </div>
@@ -340,9 +362,7 @@ export function SettingsScreen() {
                 max={730}
                 disabled={!editable || saving}
                 value={retentionDays}
-                onChange={(e) =>
-                  setRetentionDays(Number.parseInt(e.target.value, 10) || 7)
-                }
+                onChange={(e) => setRetentionDays(e.target.value)}
                 className={`${INPUT_CLS} tabular-nums`}
               />
               <p className="mt-1 text-xs text-[var(--fg-muted)]">
@@ -375,9 +395,7 @@ export function SettingsScreen() {
                   max={3600}
                   disabled={!editable || saving}
                   value={heartbeatSec}
-                  onChange={(e) =>
-                    setHeartbeatSec(Number.parseInt(e.target.value, 10) || 5)
-                  }
+                  onChange={(e) => setHeartbeatSec(e.target.value)}
                   className={`${INPUT_CLS} tabular-nums`}
                 />
                 <p className="mt-1 text-xs text-[var(--fg-muted)]">
@@ -400,9 +418,7 @@ export function SettingsScreen() {
                   max={86400}
                   disabled={!editable || saving}
                   value={offlineSec}
-                  onChange={(e) =>
-                    setOfflineSec(Number.parseInt(e.target.value, 10) || 30)
-                  }
+                  onChange={(e) => setOfflineSec(e.target.value)}
                   className={`${INPUT_CLS} tabular-nums`}
                 />
                 <p className="mt-1 text-xs text-[var(--fg-muted)]">
@@ -433,10 +449,11 @@ export function SettingsScreen() {
             </div>
           </section>
         ) : null}
+        </div>
 
         {editable ? (
           <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={saving}>
+            <Button type="submit" variant="primary" disabled={saving || !dirty}>
               {saving ? t('common.saving') : t('common.save')}
             </Button>
           </div>

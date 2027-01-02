@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { buildApp } from '../src/app.ts'
-import { hash, iso, type Row } from '../src/db.ts'
+import { hash, iso, password, type Row } from '../src/db.ts'
 
 function server(t: TestContext) {
   const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent', devicesEnabled: true }, loops: false })
@@ -61,4 +61,19 @@ test('streams are limited per session and per user', async t => {
   // the cookie changed under a tab that still belongs to the old session
   assert.equal(await open({ ...bob, 'x-csrf-token': sessions[0]['x-csrf-token'] }), 403)
   assert.equal(await open({ cookie: bob.cookie }), 200)
+})
+
+test('staging and production sessions live side by side on one host name', async t => {
+  const jar: string[] = []
+  for (const environment of ['production', 'staging'] as const) {
+    const app = buildApp({ config: { dbPath: ':memory:', logLevel: 'silent', environment }, loops: false })
+    t.after(() => app.close())
+    app.store.addUser('admin', await password('password-123'), 'admin', iso(Date.now()))
+    const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'admin', password: 'password-123' } })
+    jar.push(String(r.headers['set-cookie']).split(';')[0])
+    const me = await app.inject({ url: '/api/v1/auth/me', headers: { cookie: jar.join('; ') } })
+    assert.deepEqual([me.statusCode, me.json().environment], [200, environment])
+    if (environment === 'staging') assert.equal((await app.inject({ url: '/api/v1/auth/me', headers: { cookie: jar[0] } })).statusCode, 401)
+  }
+  assert.notEqual(jar[0].split('=')[0], jar[1].split('=')[0])
 })

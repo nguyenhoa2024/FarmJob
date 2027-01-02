@@ -13,7 +13,7 @@ export function users(ctx: Context) {
       u.last_login_at = iso(now)
       repo.loggedIn(u.last_login_at, u.id)
       repo.startSession(hash(token), u.id, now, now)
-      res.setCookie('fj_session', token, { ...cookieOpts, maxAge: 604800 })
+      res.setCookie(ctx.sessionCookie, token, { ...cookieOpts, maxAge: 604800 })
       activity('auth.login', u, undefined, undefined, req.id)
       return session(u, token, now)
     }
@@ -23,7 +23,7 @@ export function users(ctx: Context) {
     }
     case '/auth/logout':
       repo.logout(sid)
-      res.clearCookie('fj_session', cookieOpts)
+      res.clearCookie(ctx.sessionCookie, cookieOpts)
       audit('auth.logout'); return empty()
     case '/auth/password':
       if (auth.password !== actor.password) fail(400, 'WRONG_PASSWORD')
