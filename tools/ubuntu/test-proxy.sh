@@ -39,7 +39,7 @@ const { chromium } = require("@playwright/test"), assert = require("node:assert/
     // Time from the change to the event, in the page. The server is silent otherwise, so nothing pushes a buffer out.
     const delays = await page.evaluate(async () => {
       const csrf = (await (await fetch("/api/v1/auth/me")).json()).csrf_token, t0 = performance.now(), r = await fetch("/api/v1/stream"), rd = r.body.getReader(), dec = new TextDecoder(); let text = "";
-      const until = async (s) => { while (!text.includes(s)) { const { value, done } = await rd.read(); if (done) throw Error("closed"); text += dec.decode(value, { stream: true }); } return performance.now(); };
+      const until = async (s) => { const end = performance.now() + 10000; while (!text.includes(s)) { const { value, done } = await Promise.race([rd.read(), new Promise((_, no) => setTimeout(no, Math.max(0, end - performance.now()), Error(`no event with ${s} in 10 s`)))]); if (done) throw Error("closed"); text += dec.decode(value, { stream: true }); } return performance.now(); };
       const out = [(await until(": connected")) - t0];
       for (const n of ["proxy.one", "proxy.two", "proxy.three"]) { const t = performance.now(), u = await (await fetch("/api/v1/users", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify({ username: n, password: "first-password-1", role: "viewer" }) })).json(); out.push((await until(u.id)) - t); await new Promise((x) => setTimeout(x, 700)); }
       await rd.cancel(); return [r.headers.get("content-encoding"), ...out.map(Math.round)]; });
