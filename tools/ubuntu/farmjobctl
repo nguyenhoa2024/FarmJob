@@ -5,6 +5,7 @@
 #   farmjobctl rollback            point "current" back at the previous release; refuses when migrations differ
 #   farmjobctl backup              verified online backup into .farmjob/backups
 #   farmjobctl copy-backups [dest] copy new backups to another disk or machine (/path or user@host:/path; default OFFSITE_DEST), compare them
+#                                  first use of a local disk: add --first-time, which marks the disk so that a missing one is noticed
 #   farmjobctl restore <file>      verify a backup and write it next to the live database as a new file
 #   farmjobctl status              releases, active release and health
 #   farmjobctl check               read-only look at everything a start needs; exit 1 when something is missing
@@ -101,10 +102,15 @@ rollback)
   switch "$back" "$from"; echo "active: $back. Restart the FarmJob process." ;;
 backup) backup ;;
 copy-backups) # adds files, never changes or deletes any at the destination
-  same=; if [[ ${3:-} == --same-disk ]]; then same=1; fi
-  dest=${2:-${OFFSITE_DEST:-}}; if [[ $dest == --if-configured ]]; then dest=${OFFSITE_DEST:-}; [[ -n $dest ]] || { echo "OFFSITE_DEST is not set: backups stay on this disk only"; exit 0; }; fi
+  same=; first=; dest=; for a in "${@:2}"; do case $a in --same-disk) same=1 ;; --first-time) first=1 ;; *) dest=$a ;; esac; done
+  if [[ $dest == --if-configured ]]; then [[ -n ${OFFSITE_DEST:-} ]] || { echo "OFFSITE_DEST is not set: backups stay on this disk only"; exit 0; }; dest=; fi; dest=${dest:-${OFFSITE_DEST:-}}
   [[ $dest == /* || $dest =~ ^[A-Za-z0-9._@-]+:/ && $dest != -* ]] || fail "destination must be /path or user@host:/path"
-  if [[ $dest == /* ]]; then [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"; [[ $(stat -c %d "$dest") != $(stat -c %d "$BACKUP_DIR") ]] || [[ -n $same ]] || fail "$dest is on the same disk as the backups. Is the other disk mounted? To copy anyway: copy-backups $dest --same-disk"; fi
+  if [[ $dest == /* ]]; then # the marker lives on the other disk: no marker, no disk
+    [[ -d $dest ]] || fail "$dest does not exist. Is the disk mounted?"
+    [[ -n $same || $(stat -Lc %d -- "$dest") != $(stat -Lc %d -- "$BACKUP_DIR") ]] || fail "$dest is on the same disk as the backups. Is the other disk mounted? To copy anyway add --same-disk"
+    mark=$dest/.farmjob-offsite; [[ -z $first || -e $mark || -L $mark ]] || (set -C; echo "FarmJob copies its backups here" >"$mark")
+    [[ -f $mark && ! -L $mark ]] || fail "$dest has no .farmjob-offsite file, so the other disk is probably not mounted. First use of this disk: check that it is mounted, then run copy-backups $dest --first-time"
+  fi
   args=(-rt --chmod=F600 --timeout=300 -e "${RSYNC_RSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}" --include='/farmjob-*.db' --exclude='*')
   rsync "${args[@]}" --ignore-existing -- "$BACKUP_DIR/" "$dest/" || fail "copy failed"
   diff=$(rsync "${args[@]}" --checksum --dry-run --out-format=%n -- "$BACKUP_DIR/" "$dest/") || fail "copied, but the comparison failed: do not rely on this copy"

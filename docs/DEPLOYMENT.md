@@ -113,7 +113,7 @@ Dữ liệu ghi sau thời điểm backup sẽ không có trong file này.
 ## 4. Backup và restore
 
 - Backup: nút trong trang Sao lưu cơ sở dữ liệu (Admin), `tools/ubuntu/farmjobctl backup`, hoặc timer hằng ngày trong khoảng 03:20 đến 03:30. File được kiểm tra toàn vẹn trước khi hiện trong danh sách.
-- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Đặt `OFFSITE_DEST` trong `backend.env` để timer tự chép sang ổ hoặc máy khác, ví dụ `/mnt/usb/farmjob` hoặc `user@may-khac:/backup/farmjob`. Với máy khác cần SSH key không hỏi mật khẩu. Chạy thử: `tools/ubuntu/farmjobctl copy-backups`. Lệnh so từng tệp sau khi chép, không ghi đè và không xóa gì ở nơi nhận. Nếu nơi nhận nằm cùng ổ với backup, thường do ổ ngoài chưa được gắn, lệnh báo lỗi và không chép.
+- Backup nằm cùng ổ đĩa nên không bảo vệ khi hỏng ổ. Đặt `OFFSITE_DEST` trong `backend.env` để timer tự chép sang ổ hoặc máy khác, ví dụ `/mnt/usb/farmjob` hoặc `user@may-khac:/backup/farmjob`. Với máy khác cần SSH key không hỏi mật khẩu. Lần đầu với ổ gắn ngoài: gắn ổ, kiểm tra bằng `findmnt -T <đường dẫn>`, rồi chạy `tools/ubuntu/farmjobctl copy-backups <đường dẫn> --first-time`. Lệnh đặt file đánh dấu `.farmjob-offsite` lên ổ đó; những lần sau không thấy file này thì báo lỗi, vì ổ chưa được gắn. Chạy thử: `tools/ubuntu/farmjobctl copy-backups`. Lệnh so từng tệp sau khi chép, không ghi đè và không xóa gì ở nơi nhận. Nếu nơi nhận nằm cùng ổ với backup, thường do ổ ngoài chưa được gắn, lệnh báo lỗi và không chép.
 - Hệ thống không tự xóa backup cũ, cần theo dõi dung lượng.
 - File backup chứa hash mật khẩu và nhật ký. Giữ quyền 0600.
 
