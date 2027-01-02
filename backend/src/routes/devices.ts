@@ -86,8 +86,32 @@ function generateSubnetIps(baseIp: string, prefix: number): string[] {
 
 function parseIpRange(range: string): string[] {
   const ips: string[] = []
-  const trimmed = range.trim()
-  if (!trimmed) return ips
+  for (const raw of range.split(/[\n,;]+/)) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    parseOneLine(trimmed, ips)
+  }
+  return ips
+}
+
+function parseOneLine(trimmed: string, ips: string[]): void {
+  // Wildcard: "192.168.5.*"
+  const wildcard4 = trimmed.match(/^(\d+)\.(\d+)\.(\d+)\.\*$/)
+  if (wildcard4) {
+    const [, a, b, c] = wildcard4
+    for (let i = 1; i < 255; i++) ips.push(`${a}.${b}.${c}.${i}`)
+    return
+  }
+
+  // Double wildcard: "192.168.*.*"
+  const wildcard34 = trimmed.match(/^(\d+)\.(\d+)\.\*\.\*$/)
+  if (wildcard34) {
+    const [, a, b] = wildcard34
+    for (let c = 0; c <= 15; c++) {
+      for (let d = 1; d < 255; d++) ips.push(`${a}.${b}.${c}.${d}`)
+    }
+    return
+  }
 
   // CIDR: "192.168.5.0/24"
   const cidrMatch = trimmed.match(/^(\d+\.\d+\.\d+)\.(\d+)\/(\d+)$/)
@@ -97,7 +121,7 @@ function parseIpRange(range: string): string[] {
     if (prefix >= 24) {
       for (let i = 1; i < 255; i++) ips.push(`${base}.${i}`)
     }
-    return ips
+    return
   }
 
   // Range with last octet: "192.168.5.1-254"
@@ -107,7 +131,7 @@ function parseIpRange(range: string): string[] {
     const start = Math.max(1, Math.min(254, Number(rangeMatch[2])))
     const end = Math.max(start, Math.min(254, Number(rangeMatch[3])))
     for (let i = start; i <= end; i++) ips.push(`${base}.${i}`)
-    return ips
+    return
   }
 
   // Range with full IPs: "192.168.5.1-192.168.5.254"
@@ -119,7 +143,7 @@ function parseIpRange(range: string): string[] {
       const end = Math.max(start, Math.min(254, b4))
       for (let i = start; i <= end; i++) ips.push(`${a1}.${a2}.${a3}.${i}`)
     }
-    return ips
+    return
   }
 
   // Multi-segment: "192.168.5-6.1-254"
@@ -133,16 +157,13 @@ function parseIpRange(range: string): string[] {
     for (let c = cStart; c <= cEnd; c++) {
       for (let d = dStart; d <= dEnd; d++) ips.push(`${a}.${b}.${c}.${d}`)
     }
-    return ips
+    return
   }
 
   // Single IP: "192.168.5.21"
   if (/^\d+\.\d+\.\d+\.\d+$/.test(trimmed)) {
     ips.push(trimmed)
-    return ips
   }
-
-  return ips
 }
 
 function detectLocalSubnets(): string[] {

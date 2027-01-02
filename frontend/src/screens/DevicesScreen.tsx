@@ -219,6 +219,8 @@ export function DevicesScreen() {
   const [scanIpRange, setScanIpRange] = useState('');
   const [scanSubnets, setScanSubnets] = useState<string[]>([]);
   const [scanProbed, setScanProbed] = useState(0);
+  const [scanPrefix, setScanPrefix] = useState('192.168');
+  const [scanSelectedDevices, setScanSelectedDevices] = useState<Set<string>>(new Set());
 
   // Inline edit name/note/group dialog
   const [editTarget, setEditTarget] = useState<Device | null>(null);
@@ -661,12 +663,33 @@ export function DevicesScreen() {
       await apiClient.addManualDevice({ name: item.name, ip: item.ip, model: item.model || undefined });
       pushToast({ kind: 'success', message: t('devices.addedToast') });
       setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
+      setScanSelectedDevices((prev) => { const n = new Set(prev); n.delete(item.ip); return n; });
       reload();
     } catch (err) {
       pushToast({ kind: 'error', message: tError(err), requestId: err instanceof ApiError ? err.requestId : null });
     } finally {
       setScanAddingIp(null);
     }
+  };
+
+  const handleScanAddSelected = async () => {
+    const toAdd = scanResults.filter((r) => scanSelectedDevices.has(r.ip) && !r.already_added);
+    if (toAdd.length === 0) return;
+    setScanAddingIp('batch');
+    let added = 0;
+    for (const item of toAdd) {
+      try {
+        await apiClient.addManualDevice({ name: item.name, ip: item.ip, model: item.model || undefined });
+        setScanResults((prev) => prev.map((r) => r.ip === item.ip ? { ...r, already_added: true } : r));
+        added++;
+      } catch { /* skip duplicates */ }
+    }
+    setScanSelectedDevices(new Set());
+    if (added > 0) {
+      pushToast({ kind: 'success', message: `Đã thêm ${added} thiết bị` });
+      reload();
+    }
+    setScanAddingIp(null);
   };
 
   const filterChips: FilterChip[] = [];
@@ -752,7 +775,7 @@ export function DevicesScreen() {
                 <span>{t('devices.addDevice')}</span>
               </Button>
               <Button
-                onClick={() => { setScanOpen(true); if (scanSubnets.length === 0) void handleScanLan(); }}
+                onClick={() => { setScanOpen(true); setScanResults([]); setScanProbed(0); setScanSelectedDevices(new Set()); }}
                 data-testid="scan-lan-btn"
               >
                 <IconSearch width={14} height={14} />
@@ -1843,137 +1866,172 @@ export function DevicesScreen() {
       {/* Scan LAN Dialog — XXTouch style */}
       <Dialog
         open={scanOpen}
-        title={t('devices.scanLanTitle')}
+        title="Quét & thêm thiết bị (theo IP)"
         closeLabel={t('common.close')}
         busy={scanning}
         onClose={() => setScanOpen(false)}
         maxWidthClass={isMobile ? 'max-w-full' : 'max-w-2xl'}
       >
-        {/* IP Range input */}
-        <div className="space-y-2 mb-4">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
-            Dải IP (port {ENGINE_SCAN_PORT})
+        {/* IP / dải cần quét — textarea */}
+        <div className="space-y-3 mb-4">
+          <label className="block text-[13px] font-medium text-[var(--fg-secondary)]">
+            IP / dải cần quét
           </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="192.168.5.1-254"
-              value={scanIpRange}
-              onChange={(e) => setScanIpRange(e.target.value)}
-              disabled={scanning}
-              className={`${INPUT_CLS} flex-1 font-mono text-sm`}
-            />
-            <Button
-              variant="primary"
-              disabled={scanning}
-              onClick={() => void handleScanLan()}
-            >
-              {scanning ? (
-                <IconRefresh width={14} height={14} className="animate-spin" />
-              ) : (
-                <IconSearch width={14} height={14} />
-              )}
-              <span>{scanning ? 'Đang quét…' : 'Quét'}</span>
-            </Button>
-          </div>
+          <textarea
+            rows={3}
+            placeholder={"192.168.5.*\n192.168.6.1-254\n192.168.7.21"}
+            value={scanIpRange}
+            onChange={(e) => setScanIpRange(e.target.value)}
+            disabled={scanning}
+            className={`${INPUT_CLS} font-mono text-sm leading-relaxed`}
+          />
 
-          {/* Detected subnet chips */}
-          {scanSubnets.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-[var(--fg-muted)]">Mạng:</span>
-              {scanSubnets.map((subnet) => (
+          {/* Chọn nhanh lớp mạng — prefix + octet buttons */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] text-[var(--fg-secondary)] shrink-0">Chọn nhanh lớp mạng:</span>
+              <input
+                type="text"
+                value={scanPrefix}
+                onChange={(e) => setScanPrefix(e.target.value.replace(/[^0-9.]/g, ''))}
+                disabled={scanning}
+                className={`${INPUT_CLS} w-24 font-mono text-sm text-center`}
+              />
+              <span className="text-[var(--fg-muted)] font-mono">.</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {Array.from({ length: 16 }, (_, i) => (
                 <button
-                  key={subnet}
+                  key={i}
                   type="button"
                   disabled={scanning}
-                  onClick={() => { setScanIpRange(subnet); void handleScanLan(subnet); }}
-                  className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-mono cursor-pointer transition-colors ${
-                    scanIpRange === subnet
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] text-[var(--fg-muted)] hover:border-[var(--accent)]'
-                  }`}
+                  onClick={() => {
+                    const line = `${scanPrefix}.${i}.*`;
+                    setScanIpRange((prev) => prev ? prev + '\n' + line : line);
+                  }}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[13px] font-mono text-[var(--fg-primary)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] cursor-pointer transition-colors disabled:opacity-50"
                 >
-                  {subnet}
+                  {i}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={scanning}
+                onClick={() => {
+                  const line = `${scanPrefix}.*.*`;
+                  setScanIpRange((prev) => prev ? prev + '\n' + line : line);
+                }}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[13px] font-mono text-[var(--fg-muted)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] cursor-pointer transition-colors disabled:opacity-50"
+              >
+                *
+              </button>
             </div>
-          ) : null}
-
-          {/* Format hints */}
-          <div className="text-[10px] text-[var(--fg-muted)] leading-relaxed">
-            VD: <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5.1-254</code> · <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5.0/24</code> · <code className="font-mono bg-[var(--bg-subtle)] px-1 rounded">192.168.5-6.1-254</code>
           </div>
+
+          {/* Nút Quét */}
+          <Button
+            variant="primary"
+            disabled={scanning || !scanIpRange.trim()}
+            onClick={() => void handleScanLan()}
+          >
+            {scanning ? (
+              <IconRefresh width={14} height={14} className="animate-spin" />
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+            )}
+            <span>{scanning ? 'Đang quét…' : 'Quét'}</span>
+          </Button>
         </div>
 
         {/* Scan state */}
         {scanning ? (
-          <div className="space-y-3 py-4">
-            <div className="flex items-center justify-center gap-3">
-              <div className="relative h-12 w-12">
-                <div className="absolute inset-0 animate-ping rounded-full bg-[var(--accent)] opacity-20" />
-                <div className="relative flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)]">
-                  <IconSearch width={22} height={22} className="text-[var(--accent)]" />
-                </div>
-              </div>
-              <div>
-                <p className="text-sm font-medium text-[var(--fg-primary)]">Đang quét {scanIpRange || 'mạng LAN'}…</p>
-                <p className="text-xs text-[var(--fg-muted)]">Port 46960 · XXTouch/DCInject engine</p>
-              </div>
+          <div className="space-y-3 py-4 border-t border-[var(--border-subtle)]">
+            <div className="flex items-center gap-3">
+              <div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--accent)]" />
+              <p className="text-sm text-[var(--fg-secondary)]">Đang quét port {ENGINE_SCAN_PORT}…</p>
             </div>
-            <div className="mx-auto h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div className="h-full rounded-full bg-[var(--accent)] animate-[scan_1.5s_ease-in-out_infinite]" />
             </div>
             <style>{`@keyframes scan { 0% { width: 0%; margin-left: 0; } 50% { width: 60%; margin-left: 20%; } 100% { width: 0%; margin-left: 100%; } }`}</style>
           </div>
         ) : scanResults.length === 0 && scanProbed > 0 ? (
-          <div className="flex flex-col items-center gap-2 py-6">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-xl">📡</div>
-            <p className="text-sm text-[var(--fg-secondary)]">Không tìm thấy thiết bị nào</p>
-            <p className="text-xs text-[var(--fg-muted)]">Đã quét {scanProbed} IP · Thử dải IP khác</p>
+          <div className="flex items-center gap-2 py-4 border-t border-[var(--border-subtle)]">
+            <span className="text-sm text-[var(--fg-muted)]">Không tìm thấy thiết bị nào · Đã quét {scanProbed} IP</span>
           </div>
         ) : scanResults.length > 0 ? (
-          <>
-            {/* Summary bar */}
-            <div className="flex items-center justify-between mb-3 rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+          <div className="border-t border-[var(--border-subtle)] pt-3">
+            {/* Summary */}
+            <div className="flex items-center justify-between mb-3">
               <span className="text-xs text-[var(--fg-secondary)]">
-                <strong className="font-semibold">{scanResults.length}</strong> thiết bị / <span className="tabular-nums">{scanProbed}</span> IP đã quét
+                <strong className="font-semibold">{scanResults.length}</strong> thiết bị / <span className="tabular-nums">{scanProbed}</span> IP
               </span>
-              <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
-                {scanResults.filter(r => !r.already_added).length} mới
-              </span>
+              {scanResults.some(r => !r.already_added) ? (
+                <label className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={scanResults.filter(r => !r.already_added).every(r => scanSelectedDevices.has(r.ip))}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setScanSelectedDevices(new Set(scanResults.filter(r => !r.already_added).map(r => r.ip)));
+                      } else {
+                        setScanSelectedDevices(new Set());
+                      }
+                    }}
+                    className="accent-[var(--accent)]"
+                  />
+                  Chọn tất cả
+                </label>
+              ) : null}
             </div>
 
             {/* Device list */}
-            <div className="max-h-[50vh] space-y-2 overflow-y-auto">
+            <div className="max-h-[45vh] space-y-1.5 overflow-y-auto">
               {scanResults.map((item) => {
                 const bat = item.battery ?? -1;
                 const batPct = bat >= 0 ? Math.min(bat, 100) : -1;
                 const batColor = batPct > 50 ? '#34d399' : batPct > 20 ? '#fbbf24' : '#f87171';
+                const isSelected = scanSelectedDevices.has(item.ip);
                 return (
                   <div
                     key={item.ip}
-                    className={`rounded-xl border p-3 transition-colors ${
+                    className={`rounded-xl border p-2.5 transition-colors ${
                       item.already_added
                         ? 'border-emerald-500/30 bg-emerald-500/5'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/30'
+                        : isSelected
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
+                      {/* Checkbox for non-added devices */}
+                      {!item.already_added ? (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {
+                            setScanSelectedDevices((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(item.ip)) n.delete(item.ip); else n.add(item.ip);
+                              return n;
+                            });
+                          }}
+                          className="h-4 w-4 accent-[var(--accent)] shrink-0"
+                        />
+                      ) : (
+                        <span className="flex h-4 w-4 items-center justify-center shrink-0 text-emerald-400">
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                        </span>
+                      )}
+
                       {/* Device icon */}
-                      <div className="relative shrink-0">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-xl">
-                          📱
-                        </div>
-                        <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 ${
-                          item.already_added
-                            ? 'border-emerald-500/10 bg-emerald-400'
-                            : 'border-[var(--bg-surface)] bg-blue-400'
-                        }`} />
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-lg">
+                        📱
                       </div>
 
                       {/* Info */}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-sm text-[var(--fg-primary)] truncate">{item.name}</span>
                           {item.model ? (
                             <span className="shrink-0 inline-flex items-center rounded bg-[var(--bg-subtle)] px-1.5 py-px text-[10px] font-medium text-[var(--fg-muted)]">
@@ -1981,49 +2039,46 @@ export function DevicesScreen() {
                             </span>
                           ) : null}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0 text-[11px] text-[var(--fg-muted)]">
                           <span className="font-mono">{item.ip}:{item.port}</span>
                           {item.os_version ? <span>iOS {item.os_version}</span> : null}
                           {item.engine_version ? <span className="font-mono">v{item.engine_version}</span> : null}
+                          {batPct >= 0 ? (
+                            <span className="inline-flex items-center gap-0.5">
+                              <span className="inline-block h-2 w-5 overflow-hidden rounded-sm border border-current opacity-40" style={{ color: batColor }}>
+                                <span className="block h-full rounded-sm" style={{ width: `${batPct}%`, backgroundColor: batColor }} />
+                              </span>
+                              <span className="font-mono tabular-nums" style={{ color: batColor }}>{batPct}%</span>
+                            </span>
+                          ) : null}
                         </div>
                       </div>
 
-                      {/* Right: battery + action */}
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        {batPct >= 0 ? (
-                          <div className="flex items-center gap-1">
-                            <div className="relative h-2.5 w-7 overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-                              <div className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${batPct}%`, backgroundColor: batColor }} />
-                            </div>
-                            <span className="text-[10px] font-mono tabular-nums" style={{ color: batColor }}>{batPct}%</span>
-                          </div>
-                        ) : null}
-                        {item.already_added ? (
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-400">
-                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                            Đã thêm
-                          </span>
-                        ) : (
-                          <Button
-                            compact
-                            variant="primary"
-                            disabled={scanAddingIp === item.ip}
-                            onClick={() => void handleScanAdd(item)}
-                          >
-                            {scanAddingIp === item.ip ? '…' : t('devices.scanLanAdd')}
-                          </Button>
-                        )}
-                      </div>
+                      {/* Already added label */}
+                      {item.already_added ? (
+                        <span className="text-[11px] font-semibold text-emerald-400 shrink-0">Đã thêm</span>
+                      ) : null}
                     </div>
                   </div>
                 );
               })}
             </div>
-          </>
+          </div>
         ) : null}
 
-        <div className="flex justify-end gap-2 pt-3">
-          <Button onClick={() => setScanOpen(false)}>{t('common.close')}</Button>
+        {/* Bottom actions */}
+        <div className="flex items-center justify-end gap-2 pt-3">
+          <Button onClick={() => setScanOpen(false)}>Đóng</Button>
+          {scanSelectedDevices.size > 0 ? (
+            <Button
+              variant="primary"
+              disabled={scanAddingIp === 'batch'}
+              onClick={() => void handleScanAddSelected()}
+            >
+              <IconPlus width={14} height={14} />
+              <span>{scanAddingIp === 'batch' ? 'Đang thêm…' : `Thêm đã chọn (${scanSelectedDevices.size})`}</span>
+            </Button>
+          ) : null}
         </div>
       </Dialog>
 
