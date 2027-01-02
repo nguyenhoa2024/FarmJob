@@ -813,6 +813,9 @@ export const en: Record<TranslationKey, string> = {
   'apiDocs.auth.public': 'Public',
   'apiDocs.auth.session': 'Session + CSRF',
   'apiDocs.auth.device': 'Device Bearer',
+  'apiDocs.requestExample': 'Request Example',
+  'apiDocs.responseExample': 'Response Example',
+  'apiDocs.errorCodes': 'Error Codes',
   'apiDocs.emptyTitle': 'No matching API operations',
   'apiDocs.emptyDesc': 'Adjust your search query.',
 

@@ -28,11 +28,15 @@ export interface ApiOperationDoc {
   method: string;
   summary: string;
   authKind: 'public' | 'device' | 'session';
+  role: string;
   parameters: ResolvedParameter[];
   requestContentType: string | null;
   requestSchema: Record<string, unknown> | null;
   requestFields: SchemaFieldRow[];
+  requestExample: string | null;
   responses: ResolvedResponseDoc[];
+  responseExample: string | null;
+  errorCodes: string[];
 }
 
 export interface ApiPathGroup {
@@ -206,6 +210,48 @@ export function flattenSchemaFields(
     }
   }
   return rows;
+}
+
+function generateExample(schema: Record<string, unknown> | null | undefined, depth = 0): unknown {
+  if (!schema || depth > 3) return null;
+  if (schema.example !== undefined) return schema.example;
+  if (Array.isArray(schema.enum)) return schema.enum[0];
+  if (schema.const !== undefined) return schema.const;
+  const t = schema.type;
+  if (t === 'string') {
+    if (schema.format === 'date-time') return '2027-01-01T00:00:00.000Z';
+    if (typeof schema.pattern === 'string' && schema.pattern.includes('\\d')) return '1234567890';
+    return '';
+  }
+  if (t === 'integer' || t === 'number') return typeof schema.default === 'number' ? schema.default : 1;
+  if (t === 'boolean') return typeof schema.default === 'boolean' ? schema.default : false;
+  if (t === 'array') {
+    const items = schema.items && typeof schema.items === 'object' ? schema.items as Record<string, unknown> : null;
+    const item = generateExample(items, depth + 1);
+    return item !== null ? [item] : [];
+  }
+  if (schema.properties && typeof schema.properties === 'object') {
+    const obj: Record<string, unknown> = {};
+    const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
+    for (const [k, v] of Object.entries(schema.properties as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object') continue;
+      const ps = v as Record<string, unknown>;
+      if (/password|secret|token|cipher/i.test(k)) continue;
+      if (required.has(k) || Object.keys(schema.properties as object).length <= 6) {
+        obj[k] = generateExample(ps, depth + 1);
+      }
+    }
+    return obj;
+  }
+  return null;
+}
+
+const ROLE_MAP: Record<string, string> = {};
+
+function detectRole(path: string, method: string): string {
+  if (path.startsWith('/integrations') || (method === 'delete' && path !== '/groups/{id}') || path === '/system/backups' || path.startsWith('/users') || path === '/activity/export.csv' || (path === '/settings' && method === 'patch')) return 'admin';
+  if (path === '/imports' || path === '/enrollment-codes' || path.endsWith('/export.csv') || (method !== 'get' && /^\/(accounts|pages|groups|devices|alerts)/.test(path))) return 'operator';
+  return 'viewer';
 }
 
 export function extractApiPathGroups(
@@ -382,17 +428,29 @@ export function extractApiPathGroups(
         }
       }
 
+      const role = authKind === 'session' ? detectRole(apiPath, method) : authKind === 'device' ? 'device' : 'none';
+      const reqEx = requestSchema ? generateExample(requestSchema) : null;
+      const requestExample = reqEx !== null ? JSON.stringify(reqEx, null, 2) : null;
+      const successResp = responses.find(r => r.status.startsWith('2') && r.schema);
+      const respEx = successResp?.schema ? generateExample(successResp.schema) : null;
+      const responseExample = respEx !== null ? JSON.stringify(respEx, null, 2) : null;
+      const errorCodes = responses.filter(r => Number(r.status) >= 400).map(r => `${r.status} ${r.description}`).filter(Boolean);
+
       operations.push({
         id: `${method.toUpperCase()} ${apiPath}`,
         path: apiPath,
         method: method.toUpperCase(),
         summary,
         authKind,
+        role,
         parameters,
         requestContentType,
         requestSchema,
         requestFields,
+        requestExample,
         responses,
+        responseExample,
+        errorCodes,
       });
     }
 

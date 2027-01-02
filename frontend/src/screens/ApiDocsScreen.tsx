@@ -9,6 +9,7 @@ import {
 import {
   Badge,
   Button,
+  CopyButton,
   EmptyState,
   ErrorState,
   INPUT_CLS,
@@ -20,6 +21,18 @@ import {
   IconRefresh,
   IconSearch,
 } from '../components/icons.tsx';
+
+function CodeBlock({ code, label }: { code: string; label: string }) {
+  return (
+    <div className="relative rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)]">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-muted)]">{label}</span>
+        <CopyButton text={code} />
+      </div>
+      <pre className="p-3 text-[12px] font-mono text-[var(--fg-secondary)] overflow-x-auto max-h-48 whitespace-pre">{code}</pre>
+    </div>
+  );
+}
 
 function methodTone(method: string): 'accent' | 'success' | 'warning' | 'danger' | 'neutral' {
   if (method === 'GET') return 'accent';
@@ -256,9 +269,15 @@ export function ApiDocsScreen() {
                             <code className="font-mono text-[13px] font-semibold text-[var(--fg-primary)] break-all">
                               {op.path}
                             </code>
+                            <CopyButton text={`${parsed.baseUrl}${op.path}`} />
                             <Badge tone="neutral">
                               {t(`apiDocs.auth.${op.authKind}`)}
                             </Badge>
+                            {op.role && op.role !== 'none' && op.role !== 'device' ? (
+                              <Badge tone={op.role === 'admin' ? 'danger' : op.role === 'operator' ? 'warning' : 'accent'}>
+                                {op.role}
+                              </Badge>
+                            ) : null}
                           </div>
                           {op.summary ? (
                             <p className="text-[13px] text-[var(--fg-secondary)]">
@@ -373,6 +392,18 @@ export function ApiDocsScreen() {
                             </div>
                           ) : null}
 
+                          {/* Examples */}
+                          {op.requestExample || op.responseExample ? (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              {op.requestExample ? (
+                                <CodeBlock code={op.requestExample} label={t('apiDocs.requestExample')} />
+                              ) : null}
+                              {op.responseExample ? (
+                                <CodeBlock code={op.responseExample} label={t('apiDocs.responseExample')} />
+                              ) : null}
+                            </div>
+                          ) : null}
+
                           {/* Responses */}
                           <div className="space-y-2">
                             <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
@@ -425,6 +456,20 @@ export function ApiDocsScreen() {
                               })}
                             </div>
                           </div>
+
+                          {/* Error Codes */}
+                          {op.errorCodes.length > 0 ? (
+                            <div className="space-y-1.5">
+                              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--fg-muted)]">
+                                {t('apiDocs.errorCodes')}
+                              </h3>
+                              <div className="flex flex-wrap gap-1.5">
+                                {op.errorCodes.map((code) => (
+                                  <Badge key={code} tone="warning">{code}</Badge>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
                         </div>
                       ) : null}
                     </article>

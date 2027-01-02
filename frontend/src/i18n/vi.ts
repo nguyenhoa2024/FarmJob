@@ -811,6 +811,9 @@ export const vi = {
   'apiDocs.auth.public': 'Công khai',
   'apiDocs.auth.session': 'Phiên đăng nhập + CSRF',
   'apiDocs.auth.device': 'Bearer Token thiết bị',
+  'apiDocs.requestExample': 'Ví dụ Request',
+  'apiDocs.responseExample': 'Ví dụ Response',
+  'apiDocs.errorCodes': 'Mã lỗi',
   'apiDocs.emptyTitle': 'Không tìm thấy endpoint phù hợp',
   'apiDocs.emptyDesc': 'Thử từ khóa tìm kiếm khác.',
 
