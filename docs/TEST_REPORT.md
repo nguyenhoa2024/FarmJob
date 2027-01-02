@@ -8,7 +8,7 @@ Ngày 02/01/2027, máy Ubuntu của dự án, Node v26.15.1, Chromium của Play
 | SERVER | Công cụ release: `bash tools/ubuntu/test-farmjobctl.sh` | 20/20 |
 | SERVER | Diễn tập triển khai: `bash tools/ubuntu/test-stage.sh`. Build, kích hoạt, crash, nâng cấp, rollback, backup, phục hồi | 12/12, RAM cao nhất 86 MB |
 | SERVER | HTTPS qua nginx thật: `NGINX=<đường dẫn> bash tools/ubuntu/test-proxy.sh` | 7/7 |
-| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài của server từ 23,7 xuống 22,5 MiB, tab từ 3,5 lên 3,8 MB |
+| SERVER, UI | Rò rỉ bộ nhớ: `node tests/soak.ts`. 15.912 lần mở luồng, 26.520 lượt đọc danh sách | 2/2. Heap và bộ nhớ ngoài của server từ 23,7 xuống 22,5 MiB, tab từ 3,5 lên 3,8 MiB |
 | API | Backend trên SQLite thật: `npm test` trong `backend/` | 35/35 |
 | UI | Unit: `npm test` trong `frontend/` | 36/36 |
 | UI | Playwright với máy chủ giả: `npm run e2e` trong `frontend/` | 7/7 |
